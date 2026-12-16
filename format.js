@@ -135,3 +135,25 @@ export function gerarToken() {
   const b = crypto.getRandomValues(new Uint8Array(24));
   return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * Máscara de valor enquanto a pessoa digita: põe os pontos de milhar e aceita uma vírgula
+ * com até 2 casas. "1500" -> "1.500" · "1500,5" -> "1.500,5" · ",5" -> "0,5".
+ */
+export function mascararValor(texto) {
+  const t = String(texto ?? '').replace(/[^\d,]/g, '');
+  const temVirgula = t.includes(',');
+  const [intBruto, ...resto] = t.split(',');
+  let int = intBruto.replace(/^0+(?=\d)/, '').slice(0, 12);
+  if (!int && temVirgula) int = '0';
+  const dec = resto.join('').slice(0, 2);
+  const intFmt = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return temVirgula ? `${intFmt},${dec}` : intFmt;
+}
+
+/** Valor pronto para o campo, sempre com centavos: 1234.5 -> "1.234,50". */
+export function formatarValorCampo(n) {
+  if (!Number.isFinite(n)) return '';
+  const [i, d] = Math.abs(n).toFixed(2).split('.');
+  return `${n < 0 ? '-' : ''}${i.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${d}`;
+}

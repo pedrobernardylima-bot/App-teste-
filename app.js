@@ -1,6 +1,6 @@
 import {
   moeda, moedaSinal, numero, arred, parseValorBR, hojeISO, mesISO, nomeMes, dataLonga, dataCurta, momento,
-  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev,
+  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev, mascararValor, formatarValorCampo,
 } from './format.js';
 import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
 import { interpretar } from './parser.js';
@@ -13,7 +13,7 @@ import {
   rendimentoEstimado, definirValor, reserva,
 } from './patrimonio.js';
 
-const VERSAO = '1.6.2';
+const VERSAO = '1.6.3';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -505,7 +505,7 @@ function renderOrcamentoEdicao(rasc) {
   const entradas = new Set([...st.prefs.categoriasEntrada, 'Investimentos']);
   const cats = [...new Set([...st.prefs.categorias, ...Object.keys(orc), ...gastos.keys()])]
     .sort((a, b) => (entradas.has(a) - entradas.has(b)) || ((media.get(b) || 0) - (media.get(a) || 0)));
-  const valorCampo = c => (c in rasc ? rasc[c] : (orc[c] > 0 ? String(orc[c]).replace('.', ',') : ''));
+  const valorCampo = c => (c in rasc ? rasc[c] : (orc[c] > 0 ? formatarValorCampo(orc[c]) : ''));
   const soma = cats.reduce((s, c) => { const v = parseValorBR(valorCampo(c)); return s + (v > 0 ? v : 0); }, 0);
 
   $('#view').innerHTML = `
@@ -962,7 +962,7 @@ function renderPatrimonioEdicao(rasc) {
   const campo = item => {
     if (item.id in rasc) return rasc[item.id];
     const v = item.valores[m];
-    return v !== undefined ? String(v).replace('.', ',') : '';
+    return v !== undefined ? formatarValorCampo(v) : '';
   };
   $('#btnNovo').hidden = true;
   $('#view').innerHTML = `
@@ -977,7 +977,7 @@ function renderPatrimonioEdicao(rasc) {
           const ultimo = l && l.mesRef !== m ? `${moeda(l.valor)} em ${mesCurtoPat(l.mesRef)}` : '';
           return `<label class="orc-campo">
             <span class="orc-campo-nome">${esc(i.nome)}${ultimo ? `<span class="orc-media">último ${ultimo}</span>` : ''}</span>
-            <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input data-pat-id="${esc(i.id)}" inputmode="decimal" autocomplete="off" placeholder="${l ? esc(String(l.valor).replace('.', ',')) : '—'}" value="${esc(campo(i))}" aria-label="Valor de ${esc(i.nome)} em ${esc(nomeMes(m))}"></span>
+            <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input data-pat-id="${esc(i.id)}" inputmode="decimal" autocomplete="off" placeholder="${l ? esc(formatarValorCampo(l.valor)) : '—'}" value="${esc(campo(i))}" aria-label="Valor de ${esc(i.nome)} em ${esc(nomeMes(m))}"></span>
           </label>`;
         }).join('')}</div>`;
       }).join('')}
@@ -1018,7 +1018,7 @@ function abrirPat(item = null) {
   f.nome.value = item?.nome || '';
   f.instituicao.value = item?.instituicao || '';
   const v = item ? valorNoMes(item, st.mes) : null;
-  f.valor.value = v ? v.valor.toFixed(2).replace('.', ',') : '';
+  f.valor.value = v ? formatarValorCampo(v.valor) : '';
   $('#patHist').hidden = !item;
   if (item) {
     const hist = Object.entries(item.valores).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 6);
@@ -1084,7 +1084,7 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   const tipo = t ? (t.valor > 0 ? 'entrada' : 'saida') : (previaCap?.tipo || 'saida');
   f.tipo.value = tipo;
   const v = t ? Math.abs(t.valor) : previaCap?.valor;
-  f.valor.value = v ? v.toFixed(2).replace('.', ',') : '';
+  f.valor.value = v ? formatarValorCampo(v) : '';
   f.descricao.value = base.descricao || '';
   f.data.value = base.data || (st.mes === mesISO() ? hojeISO() : `${st.mes}-01`);
   f.conta.value = base.conta || '';
@@ -1304,7 +1304,7 @@ const acoes = {
   'orc-media': () => {
     const { media } = mediaTresMeses(st.mes);
     document.querySelectorAll('[data-orc-cat]').forEach(i => {
-      if (!i.value.trim() && media.get(i.dataset.orcCat)) i.value = String(media.get(i.dataset.orcCat));
+      if (!i.value.trim() && media.get(i.dataset.orcCat)) i.value = formatarValorCampo(media.get(i.dataset.orcCat));
     });
     gravarRascunhoOrc({ mes: st.mes, valores: rascunhoOrcAtual() }); atualizarSomaOrc();
   },
@@ -1547,6 +1547,43 @@ function iniciar() {
     }
   }
   $('#dlgTx').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+  // campos de valor: pontos de milhar enquanto digita; ao sair, vírgula e centavos ("1.500,00")
+  const campoValor = el => el instanceof HTMLInputElement && el.inputMode === 'decimal';
+  document.addEventListener('input', e => {
+    const el = e.target;
+    if (!campoValor(el)) return;
+    let v = el.value;
+    let pos = el.selectionStart ?? v.length;
+    // colado ou preenchido de uma vez: lê o número e reescreve (aceita "12.50" e "R$ 1.234,56")
+    if ((e.data && e.data.length > 1) || /^insertFrom|insertReplacement/.test(e.inputType || '')) {
+      const n = parseValorBR(v);
+      el.value = !Number.isFinite(n) ? mascararValor(v) : Number.isInteger(n) ? mascararValor(String(Math.abs(n))) : formatarValorCampo(Math.abs(n));
+      return;
+    }
+    // no teclado com ponto, o ponto digitado vale como vírgula (se ainda não houver uma)
+    if (e.data === '.' && pos > 0) {
+      const temVirgula = (v.slice(0, pos - 1) + v.slice(pos)).includes(',');
+      v = v.slice(0, pos - 1) + (temVirgula ? '' : ',') + v.slice(pos);
+      if (temVirgula) pos--;
+    }
+    const noFim = pos >= v.length;
+    const antes = v.slice(0, pos).replace(/[^\d,]/g, '').length;
+    const novo = mascararValor(v);
+    if (novo === el.value) return;
+    el.value = novo;
+    let p = novo.length;
+    if (!noFim) { p = 0; for (let k = 0; p < novo.length && k < antes; p++) if (/[\d,]/.test(novo[p])) k++; }
+    try { el.setSelectionRange(p, p); } catch { /* ignora */ }
+  }, true);
+  document.addEventListener('focusout', e => {
+    const el = e.target;
+    if (!campoValor(el) || !el.value.trim()) return;
+    const n = parseValorBR(el.value);
+    if (!Number.isFinite(n)) return;
+    const fmt = formatarValorCampo(Math.abs(n));
+    if (fmt !== el.value) { el.value = fmt; el.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
 
   const view = $('#view');
   view.addEventListener('click', async e => {
