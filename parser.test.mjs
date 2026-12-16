@@ -115,3 +115,27 @@ test('categorias de entrada', async () => {
   assert.deepEqual(categoriasDoTipo(prefs, 'entrada'), ['Salário', 'Bônus', 'Transferências', 'Outros']);
   assert.deepEqual(categoriasDoTipo(prefs, 'saida'), ['Mercado', 'Outros']);
 });
+
+test('forma de pagamento pelo texto do aviso', async () => {
+  const { inferirPagamento, montarTransacao } = await import('./processamento.js');
+  assert.equal(inferirPagamento('Compra de R$ 32,50 aprovada em PADARIA REAL para o cartão final 1234', 'saida'), 'credito');
+  assert.equal(inferirPagamento('Compra no crédito de R$ 89,90 em LOJA X', 'saida'), 'credito');
+  assert.equal(inferirPagamento('Apple Pay: compra de R$ 32,50 em Padaria Real', 'saida'), 'credito');
+  assert.equal(inferirPagamento('Compra no débito de R$ 20,00 em MERCADO', 'saida'), 'dinheiro');
+  assert.equal(inferirPagamento('Compra aprovada no cartão de débito final 9999', 'saida'), 'dinheiro');
+  assert.equal(inferirPagamento('Pix enviado: R$ 50,00 para Maria Silva', 'saida'), 'dinheiro');
+  assert.equal(inferirPagamento('Pagamento de R$ 10,00 realizado', 'saida'), null);
+  assert.equal(inferirPagamento('Crédito de salário R$ 4.800,00', 'entrada'), null);
+  const t = montarTransacao({ tipo: 'saida', valor: 12, descricao: 'Padaria', data: '2026-12-10', conta: '' }, { regras: [] }, 'c1', 'Compra no crédito R$ 12,00 Padaria');
+  assert.equal(t.pagamento, 'credito');
+});
+
+test('descrição não leva "cartão final 1234" junto do nome da loja', () => {
+  const quando = new Date('2026-12-16T12:00:00');
+  for (const [txt, esperado] of [
+    ['Compra aprovada no crédito: R$ 32,50 em UBER TRIP cartão final 1234', 'Uber Trip'],
+    ['Compra no crédito de R$ 89,90 em LOJA ABC cartão final 4321', 'Loja Abc'],
+    ['Compra de R$ 15,00 em PADARIA REAL final 9876', 'Padaria Real'],
+    ['Compra de R$ 40,00 aprovada em CARTOLA BAR', 'Cartola Bar'],
+  ]) assert.equal(interpretar(txt, quando).descricao, esperado, txt);
+});

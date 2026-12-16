@@ -5,6 +5,16 @@ import { categorizar } from './categorias.js';
 import { gerarId, moeda } from './format.js';
 
 /** Monta um lançamento a partir do resultado do interpretador. */
+/** Forma de pagamento: 'credito' | 'dinheiro' | null. Pelo texto do aviso; só para saídas. */
+export const PAGAMENTOS = { credito: 'Cartão de crédito', dinheiro: 'Dinheiro' };
+export function inferirPagamento(texto, tipo) {
+  if (tipo !== 'saida') return null;
+  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/\bdebito\b|\bpix\b|\bsaque\b|\bdinheiro\b|\btransferencia\b|\bted\b|\bboleto\b/.test(t)) return 'dinheiro';
+  if (/\bcredito\b|\bcartao\b|apple pay|\bfatura\b|\bparcela/.test(t)) return 'credito';
+  return null;
+}
+
 export function montarTransacao(r, prefs, capturaId, textoOriginal = '') {
   return {
     id: gerarId(),
@@ -13,6 +23,7 @@ export function montarTransacao(r, prefs, capturaId, textoOriginal = '') {
     valor: r.tipo === 'saida' ? -Math.abs(r.valor) : Math.abs(r.valor),
     categoria: categorizar(r.descricao, r.tipo, prefs.regras || [], textoOriginal),
     conta: r.conta || '',
+    pagamento: inferirPagamento(textoOriginal || r.descricao, r.tipo),
     origem: 'captura',
     captura_id: capturaId || null,
   };

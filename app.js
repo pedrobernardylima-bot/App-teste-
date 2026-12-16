@@ -5,7 +5,7 @@ import {
 import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
 import { interpretar } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
-import { processarPendentes } from './processamento.js';
+import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
 import { gerarSerie, rotuloParcela, estaEProximas, descreverSerie } from './recorrencia.js';
 import {
@@ -13,7 +13,7 @@ import {
   rendimentoEstimado, definirValor, reserva,
 } from './patrimonio.js';
 
-const VERSAO = '1.5.0';
+const VERSAO = '1.6.1';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -197,6 +197,9 @@ function renderResumo() {
   const totAgend = arred(agendados.reduce((s, t) => s + t.valor, 0));
   const ent = arred(lista.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0));
   const sai = arred(-lista.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0));
+  const somaPag = p => arred(-lista.filter(t => t.valor < 0 && t.pagamento === p).reduce((s, t) => s + t.valor, 0));
+  const pagCred = somaPag('credito'), pagDin = somaPag('dinheiro');
+  const porPag = pagCred || pagDin ? `<div class="kpi-sub">crédito ${moeda(pagCred)} · dinheiro ${moeda(pagDin)}${arred(sai - pagCred - pagDin) > 0 ? ` · sem forma ${moeda(arred(sai - pagCred - pagDin))}` : ''}</div>` : '';
   const saldo = arred(ent - sai);
   const hoje = hojeISO();
   const mesAtual = mesISO();
@@ -251,7 +254,7 @@ function renderResumo() {
       <div class="kpi-row">
         <div class="kpi"><div class="kpi-rot">Entradas</div><div class="kpi-val pos" id="kEnt">${moeda(ent)}</div></div>
         <div class="kpi"><div class="kpi-rot">Saídas</div><div class="kpi-val neg" id="kSai">${moeda(-sai)}</div>
-          ${compara ? `<div class="kpi-sub">${esc(compara)}</div>` : ''}</div>
+          ${compara ? `<div class="kpi-sub">${esc(compara)}</div>` : ''}${porPag}</div>
       </div>
       <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
       ${agendados.length ? `<p class="nota">Ainda agendado até o fim do mês: <b class="${clsValor(totAgend)}">${moedaSinal(totAgend)}</b> em ${numero(agendados.length)} ${agendados.length === 1 ? 'lançamento' : 'lançamentos'} (parcelas, repetições ou datas futuras). Não entra nos números acima até a data chegar. <button class="link" data-acao="ver-agendados">Ver</button></p>` : ''}
@@ -548,6 +551,7 @@ function filtrados() {
     if (st.filtro === 'saidas' && t.valor >= 0) return false;
     if (st.filtro === 'entradas' && t.valor <= 0) return false;
     if (st.filtro === 'capturados' && t.origem !== 'captura') return false;
+    if ((st.filtro === 'credito' || st.filtro === 'dinheiro') && (t.valor >= 0 || t.pagamento !== st.filtro)) return false;
     if (st.filtroCat && t.categoria !== st.filtroCat) return false;
     if (st.filtro === 'agendados' && t.data <= hojeISO()) return false;
     if (q && !semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q)) return false;
@@ -556,7 +560,7 @@ function filtrados() {
 }
 
 function renderLancamentos() {
-  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['agendados', 'Agendados'], ['capturados', 'Capturados']];
+  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['credito', 'Crédito'], ['dinheiro', 'Dinheiro'], ['agendados', 'Agendados'], ['capturados', 'Capturados']];
   $('#view').innerHTML = `
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
@@ -593,7 +597,7 @@ function renderLista() {
             <span class="item-ic" aria-hidden="true">${esc((t.categoria || '?').slice(0, 2))}</span>
             <span class="item-meio">
               <span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${rotuloParcela(t) ? `<span class="item-parc">${rotuloParcela(t)}</span>` : ''}${t.origem === 'captura' ? '<span class="etq">auto</span>' : ''}${t.data > hoje ? '<span class="etq etq-agend">agendado</span>' : ''}</span>
-              <span class="item-sub" style="display:block">${esc([t.categoria, t.conta].filter(Boolean).join(' · '))}</span>
+              <span class="item-sub" style="display:block">${esc([t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : '', t.conta].filter(Boolean).join(' · '))}</span>
             </span>
             <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>
           </button>`).join('')}
@@ -1060,9 +1064,20 @@ function preencherCategorias(sel, atual, tipo = 'saida') {
   sel.innerHTML = cats.map(c => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
 }
 
+// forma de pagamento: a última usada vira a sugestão do próximo lançamento
+const LS_PAG = 'fin:pagamento:v1';
+const PAG_CURTO = { credito: 'Crédito', dinheiro: 'Dinheiro' };
+function ultimoPagamento() { try { return localStorage.getItem(LS_PAG) || 'dinheiro'; } catch { return 'dinheiro'; } }
+function marcarPagamento(v) {
+  $('#formTx').querySelectorAll('input[name=pagamento]').forEach(x => { x.checked = x.value === v; });
+}
+function atualizarPagamento() {
+  $('#pagWrap').hidden = $('#formTx').tipo.value !== 'saida';
+}
+
 function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   const f = $('#formTx');
-  formCtx = { t, captura, catManual: !!t || !!captura };
+  formCtx = { t, captura, catManual: !!t || !!captura, pagManual: !!t };
   f.reset();
   $('#txErro').hidden = true;
   const base = t || previaCap || {};
@@ -1079,6 +1094,9 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : 'Novo lançamento';
   $('#txExcluir').hidden = !t;
   // repetição só ao criar um lançamento manual; escopo só ao editar parte de uma série
+  // lançamento antigo sem forma de pagamento fica sem nada marcado
+  marcarPagamento(t ? t.pagamento : captura ? inferirPagamento(captura.texto, tipo) || ultimoPagamento() : ultimoPagamento());
+  atualizarPagamento();
   $('#repWrap').hidden = !!(t || captura);
   f.rep.value = 'nao'; f.repN.value = '2'; f.repBase.value = 'total';
   atualizarRepeticao();
@@ -1113,6 +1131,7 @@ function serieDoFormulario() {
   const base = {
     data: f.data.value, descricao: f.descricao.value.trim(), categoria: f.categoria.value, conta: f.conta.value.trim(),
     valor: f.tipo.value === 'saida' ? -v : v, origem: 'manual', captura_id: null,
+    pagamento: f.tipo.value === 'saida' ? (f.pagamento.value || null) : null,
   };
   return { serie: gerarSerie(base, { modo, n, valorEhTotal: f.repBase.value === 'total' }) };
 }
@@ -1120,6 +1139,8 @@ function serieDoFormulario() {
 function atualizarRepeticao() {
   const f = $('#formTx');
   const modo = f.rep.value;
+  // compra parcelada costuma ser no cartão
+  if (modo === 'parcelada' && formCtx && !formCtx.pagManual && f.tipo.value === 'saida') marcarPagamento('credito');
   $('#repOpts').hidden = modo === 'nao' || $('#repWrap').hidden;
   $('#repBaseWrap').hidden = modo !== 'parcelada';
   $('#repNRot').textContent = modo === 'parcelada' ? 'Parcelas' : 'Por quantos meses';
@@ -1151,6 +1172,7 @@ async function salvarForm(e) {
     valor: arred(tipo === 'saida' ? -Math.abs(v) : Math.abs(v)),
     categoria: f.categoria.value,
     conta: f.conta.value.trim(),
+    pagamento: tipo === 'saida' ? (f.pagamento.value || null) : null,
     origem: antigo?.origem || (captura ? 'captura' : 'manual'),
     captura_id: antigo?.captura_id || captura?.id || null,
   };
@@ -1161,7 +1183,7 @@ async function salvarForm(e) {
   let lote = [t];
   if (antigo?.serie_id && f.escopo.value === 'seguintes') {
     lote = estaEProximas(antigo, st.tx).map(x => x.id === antigo.id ? t
-      : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta });
+      : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta, pagamento: t.pagamento });
   }
   const btn = $('#txSalvar');
   btn.disabled = true;
@@ -1176,7 +1198,9 @@ async function salvarForm(e) {
       await salvarPrefs();
     }
     $('#dlgTx').close();
-    toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
+    if (t.pagamento) try { localStorage.setItem(LS_PAG, t.pagamento); } catch { /* ignora */ }
+    if (t.pagamento && store.semPagamento) toast('Salvo, mas sem a forma de pagamento: rode o schema.sql atualizado no SQL Editor do Supabase para guardá-la.', true);
+    else toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
       : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
     if (!antigo && !t.data.startsWith(st.mes)) st.mes = t.data.slice(0, 7);
     await carregar({ silencioso: true });
@@ -1222,7 +1246,7 @@ async function importarBackup(e) {
   try {
     const j = JSON.parse(await arq.text());
     const lista = (j.transacoes || []).filter(t => t && t.id && t.data && Number.isFinite(Number(t.valor)))
-      .map(t => ({ id: t.id, data: t.data, descricao: t.descricao || '', valor: Number(t.valor), categoria: t.categoria || 'Outros', conta: t.conta || '', origem: ['manual', 'captura', 'importado'].includes(t.origem) ? t.origem : 'importado', captura_id: null,
+      .map(t => ({ id: t.id, data: t.data, descricao: t.descricao || '', valor: Number(t.valor), categoria: t.categoria || 'Outros', conta: t.conta || '', pagamento: PAGAMENTOS[t.pagamento] ? t.pagamento : null, origem: ['manual', 'captura', 'importado'].includes(t.origem) ? t.origem : 'importado', captura_id: null,
         ...(t.serie_id && t.parcela && t.parcelas ? { serie_id: t.serie_id, parcela: Number(t.parcela), parcelas: Number(t.parcelas), recorrencia: t.recorrencia === 'mensal' ? 'mensal' : 'parcelada' } : {}) }));
     if (!lista.length && !j.prefs) throw new Error('O arquivo não tem lançamentos.');
     await store.salvarTransacoes(lista);
@@ -1441,9 +1465,9 @@ const acoes = {
   },
 
   'exportar-csv': () => {
-    const linhas = [['data', 'descricao', 'valor', 'categoria', 'conta', 'origem', 'parcela']];
+    const linhas = [['data', 'descricao', 'valor', 'categoria', 'conta', 'pagamento', 'origem', 'parcela']];
     for (const t of [...st.tx].sort((a, b) => a.data.localeCompare(b.data))) {
-      linhas.push([t.data, t.descricao, String(t.valor).replace('.', ','), t.categoria, t.conta, t.origem, rotuloParcela(t)]);
+      linhas.push([t.data, t.descricao, String(t.valor).replace('.', ','), t.categoria, t.conta, PAGAMENTOS[t.pagamento] || '', t.origem, rotuloParcela(t)]);
     }
     const csv = '﻿' + linhas.map(l => l.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     baixar(`financas-${hojeISO()}.csv`, csv, 'text/csv;charset=utf-8');
@@ -1503,10 +1527,12 @@ function iniciar() {
       : categoriaPadrao(tipo);
     preencherCategorias(f.categoria, cat, tipo);
     atualizarLembrar();
+    atualizarPagamento();
   };
   $('#formTx').descricao.addEventListener('input', sugerir);
   $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', trocarTipo));
   $('#formTx').categoria.addEventListener('change', () => { if (formCtx) formCtx.catManual = true; atualizarLembrar(); });
+  $('#formTx').querySelectorAll('input[name=pagamento]').forEach(x => x.addEventListener('change', () => { if (formCtx) formCtx.pagManual = true; }));
   for (const n of ['rep', 'repN', 'repBase', 'valor', 'data', 'tipo']) {
     const els = $('#formTx').elements[n];
     for (const el of (els.length !== undefined && !els.tagName ? [...els] : [els])) {
