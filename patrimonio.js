@@ -56,6 +56,8 @@ export function normalizarPatrimonio(p) {
     liquidez: i.grupo === 'investimento' && LIQUIDEZ[i.liquidez] ? i.liquidez : '',
     inicio: i.grupo === 'investimento' && DATA.test(i.inicio || '') ? i.inicio : '',
     fim: i.grupo === 'investimento' && DATA.test(i.fim || '') && !(DATA.test(i.inicio || '') && i.fim < i.inicio) ? i.fim : '',
+    // quanto foi aplicado no início (0 = não informado)
+    aplicado: i.grupo === 'investimento' && Number.isFinite(Number(i.aplicado)) && Number(i.aplicado) > 0 ? arred(Number(i.aplicado)) : 0,
     valores: Object.fromEntries(Object.entries(i.valores || {})
       .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && Number(v) >= 0)
       .map(([m, v]) => [m, arred(Number(v))])),
@@ -138,6 +140,31 @@ export function rendimentoEstimado(itens, m, aportes, resgates) {
   if (!antes) return null;
   const rend = arred(agora - antes - aportes + resgates);
   return { antes, agora, rend, pct: rend / antes };
+}
+
+/** Ganho de um investimento desde a aplicação: { aplicado, ganho, pct } ou null se não informado. */
+export function ganhoDesdeAplicacao(item, valor) {
+  if (item.grupo !== 'investimento' || !(item.aplicado > 0) || !Number.isFinite(valor)) return null;
+  const ganho = arred(valor - item.aplicado);
+  return { aplicado: item.aplicado, ganho, pct: ganho / item.aplicado };
+}
+
+/**
+ * Soma dos investimentos com valor inicial informado, no mês: quanto foi aplicado, quanto vale e o ganho.
+ * Itens zerados (resgatados ou vencidos) ficam de fora: o ganho deles já não está na carteira.
+ */
+export function resumoAplicado(itens, m) {
+  let aplicado = 0, atual = 0, n = 0;
+  for (const i of itens) {
+    if (i.grupo !== 'investimento' || !(i.aplicado > 0)) continue;
+    const v = valorNoMes(i, m);
+    if (!v || v.valor <= 0) continue;
+    aplicado += i.aplicado; atual += v.valor; n++;
+  }
+  if (!n) return null;
+  aplicado = arred(aplicado); atual = arred(atual);
+  const ganho = arred(atual - aplicado);
+  return { aplicado, atual, ganho, pct: ganho / aplicado, n };
 }
 
 /** Grava o valor do mês num item (devolve um item novo). */
