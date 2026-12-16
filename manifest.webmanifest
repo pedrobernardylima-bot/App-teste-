@@ -1,0 +1,16 @@
+{
+  "name": "Finanças pessoais",
+  "short_name": "Finanças",
+  "description": "Lançamentos manuais e captura automática de avisos do banco.",
+  "lang": "pt-BR",
+  "start_url": "./#resumo",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F4F6F9",
+  "theme_color": "#F4F6F9",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
