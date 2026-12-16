@@ -51,3 +51,13 @@ test('estaEProximas', () => {
   const avulso = { id: 'x', data: '2026-12-10', valor: -5 };
   assert.deepEqual(estaEProximas(avulso, todas), [avulso]);
 });
+
+test('série inteira, a partir de qualquer parcela', async () => {
+  const { serieInteira } = await import('./recorrencia.js');
+  const s = gerarSerie({ data: '2026-11-10', descricao: 'TV', valor: -300, categoria: 'Compras', conta: '' }, { modo: 'parcelada', n: 3, valorEhTotal: true });
+  const outra = { id: 'x', serie_id: 'outra', parcela: 1 };
+  const todas = [s[2], outra, s[0], s[1]];
+  assert.deepEqual(serieInteira(s[1], todas).map(t => t.parcela), [1, 2, 3]);
+  const avulso = { id: 'y' };
+  assert.deepEqual(serieInteira(avulso, todas), [avulso]);
+});

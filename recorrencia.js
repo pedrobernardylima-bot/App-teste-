@@ -63,6 +63,12 @@ export function estaEProximas(t, todas) {
     .sort((a, b) => (a.parcela || 0) - (b.parcela || 0));
 }
 
+/** Todos os lançamentos da série, em ordem (ou só o próprio, se não for série). */
+export function serieInteira(t, todas) {
+  if (!t?.serie_id) return [t];
+  return todas.filter(x => x.serie_id === t.serie_id).sort((a, b) => (a.parcela || 0) - (b.parcela || 0));
+}
+
 const mesCurto = iso => `${mesAbrev(Number(iso.slice(5, 7)))}/${iso.slice(0, 4)}`;
 
 /** Frase de prévia para o formulário: "10 parcelas de R$ 120,00 (total R$ 1.200,00), de dez/2026 a set/2027". */

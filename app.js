@@ -7,13 +7,13 @@ import { interpretar } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
-import { gerarSerie, rotuloParcela, estaEProximas, descreverSerie } from './recorrencia.js';
+import { gerarSerie, rotuloParcela, estaEProximas, serieInteira, descreverSerie } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva,
 } from './patrimonio.js';
 
-const VERSAO = '1.6.3';
+const VERSAO = '1.6.4';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1180,10 +1180,11 @@ async function salvarForm(e) {
   // série nova (parcelado / todo mês)
   const rs = !antigo && !captura ? serieDoFormulario() : null;
   if (rs?.erro) { err.textContent = rs.erro; err.hidden = false; f.repN.focus(); return; }
-  // edição de série: "esta e as próximas" leva descrição, valor, categoria e conta; a data muda só nesta
+  // edição de série: "esta e as próximas" e "toda a série" levam descrição, valor, categoria, conta e pagamento;
+  // a data muda só nesta
   let lote = [t];
-  if (antigo?.serie_id && f.escopo.value === 'seguintes') {
-    lote = estaEProximas(antigo, st.tx).map(x => x.id === antigo.id ? t
+  if (antigo?.serie_id && (f.escopo.value === 'seguintes' || f.escopo.value === 'serie')) {
+    lote = (f.escopo.value === 'serie' ? serieInteira : estaEProximas)(antigo, st.tx).map(x => x.id === antigo.id ? t
       : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta, pagamento: t.pagamento });
   }
   const btn = $('#txSalvar');
@@ -1213,15 +1214,20 @@ async function salvarForm(e) {
 async function excluirForm() {
   const t = formCtx?.t;
   if (!t) return;
-  const alvo = t.serie_id && $('#formTx').escopo.value === 'seguintes' ? estaEProximas(t, st.tx) : [t];
-  const pergunta = alvo.length > 1
+  const escopo = t.serie_id ? $('#formTx').escopo.value : 'esta';
+  const alvo = escopo === 'seguintes' ? estaEProximas(t, st.tx) : escopo === 'serie' ? serieInteira(t, st.tx) : [t];
+  const hoje = hojeISO();
+  const jaForam = alvo.filter(x => x.data <= hoje).length;
+  const pergunta = escopo === 'serie' && alvo.length > 1
+    ? `Excluir toda a série "${t.descricao || t.categoria}": ${numero(alvo.length)} lançamentos, de ${dataCurta(alvo[0].data)} de ${alvo[0].data.slice(0, 4)} a ${dataCurta(alvo.at(-1).data)} de ${alvo.at(-1).data.slice(0, 4)}?${jaForam ? ` Isso inclui ${numero(jaForam)} que já ${jaForam === 1 ? 'aconteceu' : 'aconteceram'}.` : ''}`
+    : alvo.length > 1
     ? `Excluir "${t.descricao || t.categoria}" ${rotuloParcela(t)} e as ${alvo.length - 1} seguintes (${numero(alvo.length)} lançamentos)?`
     : `Excluir "${t.descricao || t.categoria}"${rotuloParcela(t) ? ` ${rotuloParcela(t)}` : ''} (${moedaSinal(t.valor)})?`;
   if (!confirm(pergunta)) return;
   try {
     await store.excluirTransacoes(alvo.map(x => x.id));
     $('#dlgTx').close();
-    toast(alvo.length > 1 ? `${numero(alvo.length)} lançamentos excluídos` : 'Lançamento excluído');
+    toast(escopo === 'serie' && alvo.length > 1 ? `Série excluída: ${numero(alvo.length)} lançamentos` : alvo.length > 1 ? `${numero(alvo.length)} lançamentos excluídos` : 'Lançamento excluído');
     await carregar({ silencioso: true });
   } catch (ex) { toast(ex.message, true); }
 }
