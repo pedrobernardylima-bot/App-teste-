@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Finanças</title>
+  <meta name="description" content="Gerenciador de finanças pessoais com lançamento manual e captura automática de avisos do banco.">
+  <meta name="theme-color" content="#F4F6F9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Finanças">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <div class="top-mes" role="group" aria-label="Mês">
+        <button class="top-seta" id="mesAnt" aria-label="Mês anterior">‹</button>
+        <h1 id="mesNome">…</h1>
+        <button class="top-seta" id="mesProx" aria-label="Próximo mês">›</button>
+      </div>
+      <button class="top-modo" id="modoChip" title="Onde os dados estão guardados"></button>
+    </div>
+  </header>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <button class="fab" id="btnNovo" aria-label="Novo lançamento"><span aria-hidden="true">+</span> Lançar</button>
+
+  <nav class="tabs" aria-label="Seções">
+    <button data-aba="resumo" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-7M22 19H2"/></svg>Resumo</button>
+    <button data-aba="lancamentos" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Lançamentos</button>
+    <button data-aba="capturas" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>Capturas<span class="tab-badge" id="badgeRevisar" hidden></span></button>
+    <button data-aba="ajustes" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>Ajustes</button>
+  </nav>
+
+  <dialog id="dlgTx" class="sheet" aria-labelledby="txTitulo">
+    <form id="formTx" method="dialog" novalidate>
+      <div class="sheet-cab">
+        <h2 id="txTitulo">Novo lançamento</h2>
+        <button type="button" class="btn-icone" id="txFechar" aria-label="Fechar">×</button>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Tipo">
+        <label class="seg-op seg-saida"><input type="radio" name="tipo" value="saida" checked><span>Saída</span></label>
+        <label class="seg-op seg-entrada"><input type="radio" name="tipo" value="entrada"><span>Entrada</span></label>
+      </div>
+      <label class="campo campo-valor">
+        <span>Valor</span>
+        <div class="valor-wrap"><span class="valor-rs">R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" required></div>
+      </label>
+      <label class="campo"><span>Descrição</span><input name="descricao" autocomplete="off" placeholder="Ex.: Mercado, Uber, Salário" maxlength="80"></label>
+      <div class="campo-linha">
+        <label class="campo"><span>Data</span><input name="data" type="date" required></label>
+        <label class="campo"><span>Categoria</span><select name="categoria"></select></label>
+      </div>
+      <label class="campo"><span>Conta ou cartão</span><input name="conta" list="listaContas" autocomplete="off" placeholder="Opcional" maxlength="60"></label>
+      <datalist id="listaContas"></datalist>
+      <label class="check" id="txLembrarWrap" hidden><input type="checkbox" name="lembrar"> <span id="txLembrarTxt"></span></label>
+      <p class="tx-origem" id="txOrigem" hidden></p>
+      <p class="erro-campo" id="txErro" role="alert" hidden></p>
+      <div class="sheet-acoes">
+        <button type="button" class="btn btn-perigo" id="txExcluir" hidden>Excluir</button>
+        <button type="submit" class="btn btn-prim" id="txSalvar">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

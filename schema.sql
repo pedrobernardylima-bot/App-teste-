@@ -1,0 +1,112 @@
+-- Finanças pessoais: tabelas no Supabase.
+-- Cole tudo no SQL Editor do projeto (Supabase → SQL Editor → New query) e clique em Run.
+-- Pode rodar de novo sem perder dados.
+
+create extension if not exists pgcrypto;
+
+-- Lançamentos (valor negativo = saída, positivo = entrada)
+create table if not exists public.transacoes (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  data        date not null,
+  descricao   text not null default '',
+  valor       numeric(14, 2) not null,
+  categoria   text not null default 'Outros',
+  conta       text not null default '',
+  origem      text not null default 'manual' check (origem in ('manual', 'captura', 'importado')),
+  captura_id  uuid,
+  criado_em   timestamptz not null default now()
+);
+create index if not exists transacoes_user_data on public.transacoes (user_id, data desc);
+
+-- Textos recebidos pelo Atalho do iPhone (SMS, e-mail, Apple Pay), antes de virarem lançamento
+create table if not exists public.capturas (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  texto         text not null check (length(texto) <= 4000),
+  origem        text not null default 'atalho',
+  remetente     text,
+  recebido_em   timestamptz not null default now(),
+  status        text not null default 'pendente' check (status in ('pendente', 'revisar', 'lancada', 'ignorada')),
+  motivo        text,
+  transacao_id  uuid
+);
+create index if not exists capturas_user_recebido on public.capturas (user_id, recebido_em desc);
+
+-- Categorias e regras de categorização
+create table if not exists public.preferencias (
+  user_id  uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  dados    jsonb not null default '{}'::jsonb
+);
+
+-- Chave secreta que o Atalho usa para enviar capturas sem login
+create table if not exists public.tokens_captura (
+  user_id  uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  token    text not null unique check (length(token) >= 32)
+);
+
+-- Cada pessoa só vê e altera o que é seu
+alter table public.transacoes     enable row level security;
+alter table public.capturas       enable row level security;
+alter table public.preferencias   enable row level security;
+alter table public.tokens_captura enable row level security;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['transacoes', 'capturas', 'preferencias', 'tokens_captura'] loop
+    execute format('drop policy if exists "dono" on public.%I', t);
+    execute format(
+      'create policy "dono" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
+  end loop;
+end $$;
+
+-- Porta de entrada do Atalho: recebe o texto com o token, sem login.
+-- O app interpreta e lança quando abre (ou a cada 30 s enquanto está aberto).
+create or replace function public.capturar(
+  p_token     text,
+  p_texto     text,
+  p_origem    text default 'atalho',
+  p_remetente text default null
+) returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid;
+  v_id   uuid;
+  v_txt  text := left(btrim(coalesce(p_texto, '')), 4000);
+begin
+  select user_id into v_user from public.tokens_captura where token = p_token;
+  if v_user is null then
+    raise exception 'token de captura inválido' using errcode = '28000';
+  end if;
+  if v_txt = '' then
+    raise exception 'texto vazio' using errcode = '22023';
+  end if;
+
+  -- mesmo texto nos últimos 5 minutos (automação disparada duas vezes): não duplica
+  select id into v_id from public.capturas
+   where user_id = v_user and texto = v_txt and recebido_em > now() - interval '5 minutes'
+   limit 1;
+  if v_id is not null then
+    return v_id;
+  end if;
+
+  -- limite simples contra abuso caso o token vaze
+  if (select count(*) from public.capturas where user_id = v_user and recebido_em > now() - interval '1 hour') >= 200 then
+    raise exception 'limite de capturas por hora atingido' using errcode = '54000';
+  end if;
+
+  insert into public.capturas (user_id, texto, origem, remetente)
+  values (v_user, v_txt, left(coalesce(nullif(btrim(p_origem), ''), 'atalho'), 30), left(p_remetente, 120))
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+revoke all on function public.capturar(text, text, text, text) from public;
+grant execute on function public.capturar(text, text, text, text) to anon, authenticated;
+
+grant select, insert, update, delete on public.transacoes, public.capturas, public.preferencias, public.tokens_captura to authenticated;

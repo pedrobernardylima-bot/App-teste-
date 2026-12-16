@@ -1,0 +1,851 @@
+import {
+  moeda, moedaSinal, numero, arred, parseValorBR, hojeISO, mesISO, nomeMes, dataLonga, dataCurta, momento,
+  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken,
+} from './format.js';
+import { CATEGORIAS_PADRAO, categorizar } from './categorias.js';
+import { interpretar } from './parser.js';
+import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
+import { processarPendentes } from './processamento.js';
+import { desenharSaldo } from './grafico.js';
+
+const VERSAO = '1.0.2';
+const $ = s => document.querySelector(s);
+const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let conf = lerConf();
+let store = criarStore(conf);
+
+const st = {
+  mes: mesISO(),
+  aba: 'resumo',
+  tx: [],
+  caps: [],
+  prefs: { categorias: [...CATEGORIAS_PADRAO], regras: [] },
+  token: '',
+  busca: '',
+  filtro: 'todos',
+  filtroCat: '',
+  estado: 'ok',      // ok | sync | erro
+  erro: '',
+  carregou: false,
+  kpiAnt: {},
+  abaAnimada: new Set(),
+};
+
+// ------------------------------------------------------------ dados
+
+async function carregar({ silencioso = false } = {}) {
+  if (store instanceof NuvemStore && !store.pronto()) {
+    st.tx = []; st.caps = []; st.estado = 'erro';
+    st.erro = 'Modo nuvem sem login. Entre na sua conta em Ajustes.';
+    st.carregou = true; render(); return;
+  }
+  if (!silencioso) { st.estado = 'sync'; atualizarChip(); }
+  try {
+    const [tx, caps, prefs] = await Promise.all([store.listarTransacoes(), store.listarCapturas(), store.lerPrefs()]);
+    st.tx = tx; st.caps = caps;
+    st.prefs = {
+      categorias: prefs.categorias?.length ? prefs.categorias : [...CATEGORIAS_PADRAO],
+      regras: prefs.regras || [],
+    };
+    if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
+    if (caps.some(c => c.status === 'pendente')) {
+      const r = await processarPendentes(store, st.prefs, st.tx);
+      if (r.lancadas || r.revisar || r.ignoradas) {
+        [st.tx, st.caps] = await Promise.all([store.listarTransacoes(), store.listarCapturas()]);
+        if (r.lancadas) toast(`${numero(r.lancadas)} ${r.lancadas === 1 ? 'lançamento capturado' : 'lançamentos capturados'} automaticamente`);
+        else if (r.revisar) toast(`${numero(r.revisar)} ${r.revisar === 1 ? 'aviso precisa' : 'avisos precisam'} de revisão em Capturas`);
+      }
+    }
+    st.estado = 'ok'; st.erro = '';
+  } catch (e) {
+    st.estado = 'erro'; st.erro = e.message || String(e);
+    if (!silencioso) toast(st.erro, true);
+  }
+  st.carregou = true;
+  render();
+}
+
+async function salvarPrefs() {
+  try { await store.salvarPrefs(st.prefs); } catch (e) { toast(e.message, true); }
+}
+
+function trocarStore(novaConf) {
+  conf = novaConf; salvarConf(conf);
+  store = criarStore(conf);
+  st.token = '';
+  return carregar();
+}
+
+// ------------------------------------------------------------ interface comum
+
+function toast(msg, erro = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('erro', erro);
+  t.classList.add('on');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('on'), erro ? 5200 : 3200);
+}
+
+function atualizarChip() {
+  const c = $('#modoChip');
+  c.className = 'top-modo';
+  if (st.estado === 'sync') { c.textContent = 'Sincronizando…'; c.classList.add('sync'); return; }
+  if (store instanceof NuvemStore) {
+    if (!store.pronto()) { c.textContent = 'Nuvem · entrar'; c.classList.add('erro'); return; }
+    if (st.estado === 'erro') { c.textContent = 'Sem conexão'; c.classList.add('erro'); return; }
+    c.textContent = 'Nuvem'; c.classList.add('ok'); return;
+  }
+  c.textContent = 'Neste aparelho';
+}
+
+function render() {
+  atualizarChip();
+  const mesTela = st.aba === 'resumo' || st.aba === 'lancamentos';
+  $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : (st.aba === 'capturas' ? 'Capturas' : 'Ajustes');
+  $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
+  $('#btnNovo').hidden = !mesTela;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
+  const nRev = st.caps.filter(c => c.status === 'revisar').length;
+  const badge = $('#badgeRevisar');
+  badge.hidden = !nRev; badge.textContent = nRev;
+
+  const view = $('#view');
+  const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
+  if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
+  ({ resumo: renderResumo, lancamentos: renderLancamentos, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
+  if (animarAba) {
+    st.abaAnimada.add(st.aba);
+    view.classList.add('cascata');
+    setTimeout(() => view.classList.remove('cascata'), 900);
+  }
+}
+
+function irPara(aba) {
+  st.aba = aba;
+  if (location.hash.slice(1) !== aba) history.replaceState(null, '', `#${aba}`);
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+const clsValor = v => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
+const txDoMes = (m = st.mes) => st.tx.filter(t => t.data.startsWith(m));
+
+function contaAte(el, alvo, chave, fmt) {
+  const de = st.kpiAnt[chave] ?? 0;
+  st.kpiAnt[chave] = alvo;
+  if (!movimento() || de === alvo) { el.textContent = fmt(alvo); return; }
+  const t0 = performance.now(), dur = 1200;
+  const passo = now => {
+    const p = Math.min(1, (now - t0) / dur);
+    const e = 1 - (1 - p) ** 3;
+    el.textContent = fmt(de + (alvo - de) * e);
+    if (p < 1) requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+
+// ------------------------------------------------------------ Resumo
+
+function renderResumo() {
+  const lista = txDoMes();
+  const ent = arred(lista.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0));
+  const sai = arred(-lista.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0));
+  const saldo = arred(ent - sai);
+  const hoje = hojeISO();
+  const mesAtual = mesISO();
+  const passado = st.mes < mesAtual, futuro = st.mes > mesAtual;
+
+  // comparação com o mês anterior (até o mesmo dia, se for o mês corrente)
+  const ant = somarMes(st.mes, -1);
+  const diaLimite = st.mes === mesAtual ? Number(hoje.slice(8)) : 31;
+  const saiAnt = -txDoMes(ant).filter(t => t.valor < 0 && Number(t.data.slice(8)) <= diaLimite).reduce((s, t) => s + t.valor, 0);
+  let compara = '';
+  if (saiAnt > 0 && sai > 0) {
+    const pct = Math.round(((sai - saiAnt) / saiAnt) * 100);
+    const quando = st.mes === mesAtual ? 'no mesmo ponto do mês passado' : 'no mês anterior';
+    compara = pct === 0 ? `igual ${quando}` : `${pct > 0 ? '+' : ''}${numero(pct)}% vs. ${quando}`;
+  }
+
+  // alerta em três estados
+  let alerta;
+  const verbo = passado ? 'fechou' : 'está';
+  if (!lista.length) {
+    alerta = ['neutro', futuro ? `Nenhum lançamento em ${nomeMes(st.mes)}.` : `Nenhum lançamento em ${nomeMes(st.mes)} ainda. Toque em <b>Lançar</b> ou configure a captura automática.`];
+  } else if (ent === 0) {
+    alerta = ['lim', `Saíram <b>${moeda(sai)}</b> e não ${passado ? 'entrou' : 'entrou ainda'} nada neste mês.`];
+  } else if (sai > ent) {
+    alerta = ['crit', `As saídas passaram as entradas em <b>${moeda(sai - ent)}</b>. O mês ${verbo} no vermelho${passado ? '' : ' até aqui'}.`];
+  } else if (sai / ent >= 0.85) {
+    alerta = ['lim', `As saídas ${passado ? 'consumiram' : 'já consomem'} <b>${numero(Math.round(sai / ent * 100))}%</b> das entradas. ${passado ? 'Sobraram' : 'Sobram'} ${moeda(ent - sai)}.`];
+  } else {
+    alerta = ['ok', `${passado ? 'Sobraram' : 'Sobram'} <b>${moeda(ent - sai)}</b>, ${numero(Math.round((ent - sai) / ent * 100))}% das entradas. O mês ${verbo} no azul${passado ? '' : ' até aqui'}.`];
+  }
+
+  // categorias de saída
+  const porCat = new Map();
+  for (const t of lista) if (t.valor < 0) porCat.set(t.categoria || 'Outros', (porCat.get(t.categoria || 'Outros') || 0) - t.valor);
+  const cats = [...porCat.entries()].sort((a, b) => b[1] - a[1]);
+  const maxCat = cats[0]?.[1] || 1;
+
+  const nRev = st.caps.filter(c => c.status === 'revisar').length;
+  const nCap = lista.filter(t => t.origem === 'captura').length;
+
+  $('#view').innerHTML = `
+    ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
+    <section class="card">
+      <div class="kpi-cab">
+        <div>
+          <p class="kpi-rot">Saldo do mês${passado ? '' : ' até agora'}</p>
+          <p class="kpi-big ${clsValor(saldo)}"><span class="conta-num" id="kSaldo">${moedaSinal(saldo)}</span></p>
+        </div>
+      </div>
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-rot">Entradas</div><div class="kpi-val pos" id="kEnt">${moeda(ent)}</div></div>
+        <div class="kpi"><div class="kpi-rot">Saídas</div><div class="kpi-val neg" id="kSai">${moeda(-sai)}</div>
+          ${compara ? `<div class="kpi-sub">${esc(compara)}</div>` : ''}</div>
+      </div>
+      <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
+    </section>
+
+    ${nRev ? `<section class="card"><div class="alerta alerta-lim" style="margin:0"><span><b>${numero(nRev)} ${nRev === 1 ? 'aviso capturado precisa' : 'avisos capturados precisam'}</b> da sua confirmação antes de virar lançamento. <button class="link" data-acao="ir" data-aba="capturas">Revisar</button></span></div></section>` : ''}
+
+    ${lista.length ? `
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Saldo acumulado no mês</h2></div>
+      <div class="graf" id="grafSaldo"></div>
+      <p class="nota">Soma de entradas e saídas dia a dia${st.mes === mesAtual ? ', até hoje' : ''}. Toque no gráfico para ver cada dia.</p>
+    </section>
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Para onde foi o dinheiro</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
+      ${cats.length ? `<div class="bars ${movimento() ? 'anim' : ''}" id="barras">
+        ${cats.map(([c, v]) => `
+          <button class="bar" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(-v)}">
+            <span class="bar-nome">${esc(c)}</span>
+            <span class="bar-trilha"><span class="bar-fill" style="--w:${(v / maxCat * 100).toFixed(1)}%"></span></span>
+            <span class="bar-val">${moeda(-v)}<span class="bar-pct">${numero(Math.round(v / sai * 100))}%</span></span>
+          </button>`).join('')}
+      </div>
+      <p class="nota">As categorias somam todas as saídas do mês. Toque numa para ver os lançamentos.</p>` : '<p class="vazio">Nenhuma saída neste mês.</p>'}
+    </section>` : ''}
+
+    <p class="nota" style="padding:0 4px">Calculado com ${numero(lista.length)} ${lista.length === 1 ? 'lançamento' : 'lançamentos'} de ${nomeMes(st.mes)}${lista.length ? `: ${numero(lista.length - nCap)} manuais e ${numero(nCap)} capturados automaticamente` : ''}. Pagamentos de fatura de cartão não entram, para não contar as compras duas vezes.</p>
+  `;
+
+  contaAte($('#kSaldo'), saldo, `saldo:${st.mes}`, moedaSinal);
+  contaAte($('#kEnt'), ent, `ent:${st.mes}`, moeda);
+  contaAte($('#kSai'), -sai, `sai:${st.mes}`, moeda);
+
+  if (lista.length) {
+    const ultimoDia = st.mes === mesAtual ? Number(hoje.slice(8)) : diasNoMes(st.mes);
+    const pontos = [];
+    let acum = 0;
+    for (let d = 1; d <= ultimoDia; d++) {
+      const iso = `${st.mes}-${String(d).padStart(2, '0')}`;
+      const doDia = lista.filter(t => t.data === iso);
+      const mov = arred(doDia.reduce((s, t) => s + t.valor, 0));
+      acum = arred(acum + mov);
+      pontos.push({ iso, saldo: acum, mov, n: doDia.length });
+    }
+    const g = $('#grafSaldo');
+    const chave = `${st.mes}:${lista.length}:${saldo}`;
+    desenharSaldo(g, pontos, { animar: movimento() && st.grafAnt !== chave });
+    st.grafAnt = chave;
+    st.grafPontos = pontos;
+    const b = $('#barras');
+    if (b && b.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
+  }
+}
+
+// ------------------------------------------------------------ Lançamentos
+
+function filtrados() {
+  const q = semAcento(st.busca.trim());
+  return txDoMes().filter(t => {
+    if (st.filtro === 'saidas' && t.valor >= 0) return false;
+    if (st.filtro === 'entradas' && t.valor <= 0) return false;
+    if (st.filtro === 'capturados' && t.origem !== 'captura') return false;
+    if (st.filtroCat && t.categoria !== st.filtroCat) return false;
+    if (q && !semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q)) return false;
+    return true;
+  }).sort((a, b) => b.data.localeCompare(a.data) || String(b.criado_em || '').localeCompare(String(a.criado_em || '')));
+}
+
+function renderLancamentos() {
+  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['capturados', 'Capturados']];
+  $('#view').innerHTML = `
+    <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
+    <div class="filtros" role="group" aria-label="Filtro">
+      ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
+      ${st.filtroCat ? `<button class="chip on" data-acao="limpar-cat" aria-label="Remover filtro de categoria">${esc(st.filtroCat)} ×</button>` : ''}
+    </div>
+    <div id="lista"></div>`;
+  renderLista();
+}
+
+function renderLista() {
+  const l = filtrados();
+  const el = $('#lista');
+  if (!el) return;
+  if (!l.length) {
+    const temNoMes = txDoMes().length;
+    el.innerHTML = `<div class="card"><p class="vazio"><strong>${temNoMes ? 'Nada com esse filtro' : 'Nenhum lançamento neste mês'}</strong>${temNoMes ? 'Mude a busca ou o filtro para ver os outros lançamentos.' : 'Toque em Lançar para registrar um gasto ou uma entrada. Os avisos capturados do banco aparecem aqui sozinhos.'}</p></div>`;
+    return;
+  }
+  const ent = l.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0);
+  const sai = l.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0);
+  const grupos = new Map();
+  for (const t of l) { if (!grupos.has(t.data)) grupos.set(t.data, []); grupos.get(t.data).push(t); }
+  el.innerHTML = `
+    <p class="nota" style="margin:0 4px 12px">${numero(l.length)} ${l.length === 1 ? 'lançamento' : 'lançamentos'} · entradas <span class="pos">${moeda(ent)}</span> · saídas <span class="neg">${moeda(sai)}</span></p>
+    ${[...grupos.entries()].map(([dia, ts]) => {
+      const tot = ts.reduce((s, t) => s + t.valor, 0);
+      return `<div class="dia">
+        <div class="dia-cab"><span>${esc(dataLonga(dia))}</span><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>
+        <div class="card dia-lista" style="padding:4px 0">
+          ${ts.map(t => `
+          <button class="item" data-acao="editar" data-id="${esc(t.id)}">
+            <span class="item-ic" aria-hidden="true">${esc((t.categoria || '?').slice(0, 2))}</span>
+            <span class="item-meio">
+              <span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${t.origem === 'captura' ? '<span class="etq">auto</span>' : ''}</span>
+              <span class="item-sub" style="display:block">${esc([t.categoria, t.conta].filter(Boolean).join(' · '))}</span>
+            </span>
+            <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>
+          </button>`).join('')}
+        </div>
+      </div>`;
+    }).join('')}`;
+}
+
+// ------------------------------------------------------------ Capturas
+
+function rotuloOrigem(o) {
+  return ({ sms: 'SMS', email: 'E-mail', wallet: 'Apple Pay', colado: 'Colado', atalho: 'Atalho', teste: 'Teste', manual: 'Manual' })[o] || o || 'Atalho';
+}
+
+function previa(c) {
+  const r = interpretar(c.texto, { recebidoEm: c.recebido_em, remetente: c.remetente || '' });
+  if (r.ignorar) return `<div class="cap-res"><span class="texto" style="margin:0">Não parece transação</span></div>`;
+  const v = r.tipo === 'saida' ? -r.valor : r.valor;
+  return `<div class="cap-res"><span><b>${esc(r.descricao)}</b> <span class="nota" style="margin:0">· ${esc(dataCurta(r.data))}${r.conta ? ` · ${esc(r.conta)}` : ''}</span></span><span class="item-val ${clsValor(v)}">${r.valor ? moedaSinal(v) : '—'}</span></div>`;
+}
+
+function renderCapturas() {
+  const nuvemOk = store instanceof NuvemStore && store.pronto();
+  const revisar = st.caps.filter(c => c.status === 'revisar');
+  const recentes = st.caps.filter(c => c.status === 'lancada' || c.status === 'ignorada').slice(0, 30);
+  const txPorId = new Map(st.tx.map(t => [t.id, t]));
+  const ultima = st.caps.find(c => c.origem !== 'colado');
+
+  const estado = nuvemOk && st.token
+    ? `<div class="alerta alerta-ok" style="margin-top:0"><span><b>Captura automática ligada.</b> ${ultima ? `Último aviso recebido ${esc(momento(ultima.recebido_em))}.` : 'Nenhum aviso recebido ainda: confira o Atalho no iPhone.'}</span></div>`
+    : nuvemOk
+      ? `<div class="alerta alerta-lim" style="margin-top:0"><span><b>Falta criar a chave do Atalho.</b> <button class="link" data-acao="ir" data-aba="ajustes">Abrir Ajustes</button></span></div>`
+      : `<div class="alerta alerta-neutro" style="margin-top:0"><span><b>Captura automática desligada.</b> Ela precisa do modo nuvem (Supabase, gratuito). Enquanto isso, você pode colar avisos abaixo. <button class="link" data-acao="ir" data-aba="ajustes">Configurar</button></span></div>`;
+
+  $('#view').innerHTML = `
+    <section class="card">
+      ${estado}
+      <p class="texto" style="margin-top:12px">O iPhone não deixa nenhum app ler as notificações de outros apps. Por isso a captura usa o app <b>Atalhos</b>: automações de <b>SMS</b>, <b>e-mail</b> e <b>Apple Pay</b> enviam o texto para cá, e o app lança sozinho. Notificações push do app do banco não chegam: ative os alertas por SMS ou e-mail no seu banco.</p>
+      ${nuvemOk ? `<div class="btns"><button class="btn btn-peq" data-acao="verificar">Verificar agora</button></div>` : ''}
+    </section>
+
+    ${revisar.length ? `<section class="card">
+      <h2 class="sec">Para revisar · ${numero(revisar.length)}</h2>
+      ${revisar.map(c => `
+        <div class="cap">
+          <div class="cap-cab"><span>${esc(rotuloOrigem(c.origem))}${c.remetente ? ` · ${esc(c.remetente)}` : ''}</span><span>${esc(momento(c.recebido_em))}</span></div>
+          <div class="cap-txt">${esc(c.texto)}</div>
+          ${previa(c)}
+          ${c.motivo ? `<div class="cap-motivo">${esc(c.motivo)}</div>` : ''}
+          <div class="cap-acoes">
+            <button class="btn btn-prim btn-peq" data-acao="lancar-cap" data-id="${esc(c.id)}">Conferir e lançar</button>
+            <button class="btn btn-peq" data-acao="ignorar-cap" data-id="${esc(c.id)}">Ignorar</button>
+          </div>
+        </div>`).join('')}
+    </section>` : ''}
+
+    <section class="card">
+      <h2 class="sec">Colar um aviso</h2>
+      <p class="texto">Copie o texto de um SMS, e-mail ou notificação e cole aqui. Serve também para testar como o app entende o aviso do seu banco.</p>
+      <textarea id="colar" placeholder="Ex.: Compra de R$ 45,90 APROVADA em IFOOD para o cartão final 1234." maxlength="2000"></textarea>
+      <div id="colarPrevia"></div>
+      <div class="btns" style="margin-top:10px"><button class="btn btn-prim" data-acao="colar">Interpretar e lançar</button></div>
+    </section>
+
+    <section class="card">
+      <h2 class="sec">Recebidos recentemente</h2>
+      ${recentes.length ? recentes.map(c => {
+        const t = txPorId.get(c.transacao_id);
+        return `<div class="cap">
+          <div class="cap-cab"><span>${esc(rotuloOrigem(c.origem))}${c.remetente ? ` · ${esc(c.remetente)}` : ''} ${c.status === 'lancada' ? '<span class="etq etq-pos">lançado</span>' : '<span class="etq etq-cinza">ignorado</span>'}</span><span>${esc(momento(c.recebido_em))}</span></div>
+          <div class="cap-txt">${esc(c.texto)}</div>
+          ${c.status === 'lancada'
+            ? (t ? `<div class="cap-res"><span>${esc(t.descricao)} <span class="nota" style="margin:0">· ${esc(t.categoria)}</span></span><span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span></div>
+                   <div class="cap-acoes"><button class="btn btn-peq" data-acao="editar" data-id="${esc(t.id)}">Editar lançamento</button></div>`
+                 : '<div class="nota" style="margin:0">O lançamento foi excluído.</div>')
+            : `<div class="cap-motivo" style="color:var(--muted)">${esc(c.motivo || 'Ignorado')}</div>
+               <div class="cap-acoes"><button class="btn btn-peq" data-acao="lancar-cap" data-id="${esc(c.id)}">Lançar mesmo assim</button></div>`}
+        </div>`;
+      }).join('') : '<p class="vazio">Nada recebido ainda. Os avisos que chegarem pelo Atalho, ou que você colar acima, aparecem aqui.</p>'}
+    </section>`;
+
+  const ta = $('#colar');
+  ta.addEventListener('input', () => {
+    const p = $('#colarPrevia');
+    if (!ta.value.trim()) { p.innerHTML = ''; return; }
+    const r = interpretar(ta.value);
+    p.innerHTML = r.ignorar
+      ? `<p class="cap-motivo" style="color:var(--muted)">Não vou lançar: ${esc(r.motivo)}.</p>`
+      : `<div style="margin-top:10px">${previa({ texto: ta.value, recebido_em: new Date().toISOString() })}${r.confianca !== 'alta' ? `<div class="cap-motivo">${esc(r.motivo || 'Confira os dados')}: vai para revisão.</div>` : ''}</div>`;
+  });
+}
+
+// ------------------------------------------------------------ Ajustes
+
+function urlCaptura() { return `${store.url}/rest/v1/rpc/capturar`; }
+
+function renderAjustes() {
+  const nuvem = conf.modo === 'nuvem';
+  const logado = store instanceof NuvemStore && store.pronto();
+  const local = new LocalStore();
+  const corpoExemplo = st.token ? JSON.stringify({ p_token: st.token, p_texto: '(texto da mensagem)', p_origem: 'sms', p_remetente: '(remetente)' }, null, 2) : '';
+
+  $('#view').innerHTML = `
+    <section class="card">
+      <h2 class="sec">Onde guardar os dados</h2>
+      <div class="seg" role="radiogroup" aria-label="Modo">
+        <label class="seg-op seg-modo"><input type="radio" name="modo" value="local" ${!nuvem ? 'checked' : ''}><span>Neste aparelho</span></label>
+        <label class="seg-op seg-modo"><input type="radio" name="modo" value="nuvem" ${nuvem ? 'checked' : ''}><span>Nuvem (Supabase)</span></label>
+      </div>
+      ${!nuvem ? `<p class="texto">Os dados ficam só neste navegador. Bom para começar, mas o Atalho do iPhone não consegue mandar avisos para cá, e apagar os dados do Safari apaga tudo. Para a captura automática, use a nuvem.</p>` : `
+      <p class="texto">Crie um projeto grátis em <b>supabase.com</b>, rode o arquivo <code>schema.sql</code> no SQL Editor e copie a URL e a chave <b>anon public</b> (ou <b>publishable</b>) em Project Settings → API.</p>
+      <label class="campo"><span>URL do projeto</span><input id="cfUrl" placeholder="https://xxxx.supabase.co" value="${esc(conf.url)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="campo"><span>Chave pública (anon / publishable)</span><input id="cfChave" placeholder="eyJ… ou sb_publishable_…" value="${esc(conf.chave)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="btns" style="margin-bottom:14px"><button class="btn" data-acao="salvar-conexao">Salvar conexão</button></div>
+      ${conf.url && conf.chave ? (logado ? `
+        <div class="alerta alerta-ok" style="margin-top:0"><span>Conectado como <b>${esc(store.email)}</b>.</span></div>
+        <div class="btns" style="margin-top:12px"><button class="btn btn-peq" data-acao="sair">Sair da conta</button></div>` : `
+        <h2 class="sec" style="margin-top:6px">Sua conta</h2>
+        <label class="campo"><span>E-mail</span><input id="lgEmail" type="email" autocomplete="username" autocapitalize="off"></label>
+        <label class="campo"><span>Senha</span><input id="lgSenha" type="password" autocomplete="current-password"></label>
+        <div class="btns"><button class="btn btn-prim" data-acao="entrar">Entrar</button><button class="btn" data-acao="cadastrar">Criar conta</button></div>`) : ''}`}
+    </section>
+
+    <section class="card">
+      <h2 class="sec">Captura automática no iPhone</h2>
+      ${!logado ? '<p class="texto">Disponível no modo nuvem, depois de entrar na conta.</p>' : `
+      ${st.token ? `
+        <p class="texto">Use estes dados na ação <b>Obter conteúdo de URL</b> do Atalho. A chave do Atalho é secreta: quem tiver ela consegue mandar avisos para a sua conta.</p>
+        <label class="campo"><span>URL</span><code class="cod">${esc(urlCaptura())}</code></label>
+        <label class="campo"><span>Cabeçalho apikey</span><code class="cod">${esc(store.chave)}</code></label>
+        <label class="campo"><span>Chave do Atalho (p_token)</span><code class="cod">${esc(st.token)}</code></label>
+        <div class="btns">
+          <button class="btn btn-prim btn-peq" data-acao="copiar-atalho">Copiar tudo</button>
+          <button class="btn btn-peq" data-acao="testar-atalho">Testar envio</button>
+          <button class="btn btn-peq" data-acao="gerar-token">Trocar chave</button>
+        </div>
+        ${guiaAtalho(corpoExemplo)}` : `
+        <p class="texto">Gere a chave que o Atalho usa para enviar os avisos sem precisar de login.</p>
+        <div class="btns"><button class="btn btn-prim" data-acao="gerar-token">Gerar chave do Atalho</button></div>`}`}
+    </section>
+
+    <section class="card">
+      <h2 class="sec">Regras de categoria</h2>
+      <p class="texto">Se a descrição contém o termo, o lançamento capturado vai para a categoria. Suas regras valem antes das regras prontas (iFood → Alimentação, Uber → Transporte…).</p>
+      <div>${st.prefs.regras.length ? st.prefs.regras.map((r, i) => `
+        <div class="regra"><span><code>${esc(r.termo)}</code> → ${esc(r.categoria)}</span><button class="btn-icone" style="width:30px;height:30px;font-size:18px" data-acao="rem-regra" data-i="${i}" aria-label="Remover regra ${esc(r.termo)}">×</button></div>`).join('')
+        : '<p class="vazio">Nenhuma regra sua ainda. Ao editar um lançamento, marque "usar sempre esta categoria" para criar uma.</p>'}</div>
+      <div class="linha-form" style="margin-top:12px">
+        <label class="campo"><span>Termo</span><input id="rgTermo" placeholder="ex.: padaria do zé" maxlength="40"></label>
+        <label class="campo"><span>Categoria</span><select id="rgCat">${st.prefs.categorias.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+        <button class="btn" data-acao="add-regra">Adicionar</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="sec">Categorias</h2>
+      <div class="chips">${st.prefs.categorias.map((c, i) => `<span class="chip-x">${esc(c)}<button data-acao="rem-cat" data-i="${i}" aria-label="Remover ${esc(c)}">×</button></span>`).join('')}</div>
+      <div class="linha-form" style="margin-top:12px">
+        <label class="campo"><span>Nova categoria</span><input id="ctNova" maxlength="30"></label>
+        <button class="btn" data-acao="add-cat">Adicionar</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="sec">Dados</h2>
+      <div class="btns">
+        <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
+        <button class="btn btn-peq" data-acao="exportar-json">Baixar backup</button>
+        <label class="btn btn-peq" style="display:inline-flex;align-items:center">Restaurar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
+        ${logado && local._ler().transacoes.length ? `<button class="btn btn-peq" data-acao="migrar">Enviar ${numero(local._ler().transacoes.length)} lançamentos deste aparelho para a nuvem</button>` : ''}
+        ${!nuvem ? '<button class="btn btn-peq btn-perigo" data-acao="apagar-local">Apagar dados deste aparelho</button>' : ''}
+      </div>
+      <p class="nota">O backup leva lançamentos, categorias e regras. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
+    </section>
+
+    <section class="card card-plano">
+      <h2 class="sec">O que este app não faz</h2>
+      <p class="texto">Não lê notificações push no iPhone (a Apple não permite), não se conecta ao banco (Open Finance) e não faz previsão do mês: mostra só o que foi lançado. Versão ${VERSAO}.</p>
+    </section>`;
+
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', () => {
+    trocarStore({ ...conf, modo: r.value });
+  }));
+  $('#importar')?.addEventListener('change', importarBackup);
+}
+
+function guiaAtalho(corpo) {
+  return `
+  <details class="guia">
+    <summary>Como montar o Atalho (5 minutos)</summary>
+    <ol>
+      <li>No iPhone, abra <b>Atalhos</b> → aba <b>Automação</b> → <b>+</b>.</li>
+      <li>Escolha o gatilho:
+        <br>· <b>Mensagem</b>: “Remetente” = número do banco, ou “Mensagem contém” = <code>R$</code>.
+        <br>· <b>Transação</b> (Carteira/Apple Pay): marque seus cartões.
+        <br>· <b>E-mail</b>: “Remetente” = e-mail de alertas do banco.</li>
+      <li>Marque <b>Executar Imediatamente</b> (e desligue “Notificar ao Executar”, se quiser).</li>
+      <li>Ação <b>Obter Conteúdo do URL</b>: cole a URL acima. Toque em <b>Mostrar Mais</b>:
+        <br>· Método: <b>POST</b>
+        <br>· Cabeçalhos: <b>apikey</b> = a chave pública acima
+        <br>· Corpo da Solicitação: <b>JSON</b>, com os campos:
+        <code class="cod">${esc(corpo)}</code>
+        Em <b>p_texto</b>, use a variável <b>Conteúdo</b> da mensagem (SMS/e-mail). Para Apple Pay, escreva <code>Apple Pay: compra de</code> + variável <b>Valor</b> + <code>em</code> + variável <b>Comerciante</b>. Em <b>p_origem</b>: <code>sms</code>, <code>email</code> ou <code>wallet</code>.</li>
+      <li>Toque em <b>Testar envio</b> aqui para conferir a conexão. Depois, faça uma compra pequena: ela aparece em Capturas quando você abrir o app.</li>
+    </ol>
+    <p class="nota">O passo a passo com imagens está no arquivo ATALHOS.md do projeto.</p>
+  </details>`;
+}
+
+// ------------------------------------------------------------ formulário
+
+let formCtx = null;
+
+function preencherCategorias(sel, atual) {
+  const cats = [...st.prefs.categorias];
+  if (atual && !cats.includes(atual)) cats.push(atual);
+  sel.innerHTML = cats.map(c => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
+}
+
+function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
+  const f = $('#formTx');
+  formCtx = { t, captura, catManual: !!t || !!captura };
+  f.reset();
+  $('#txErro').hidden = true;
+  const base = t || previaCap || {};
+  const tipo = t ? (t.valor > 0 ? 'entrada' : 'saida') : (previaCap?.tipo || 'saida');
+  f.tipo.value = tipo;
+  const v = t ? Math.abs(t.valor) : previaCap?.valor;
+  f.valor.value = v ? v.toFixed(2).replace('.', ',') : '';
+  f.descricao.value = base.descricao || '';
+  f.data.value = base.data || (st.mes === mesISO() ? hojeISO() : `${st.mes}-01`);
+  f.conta.value = base.conta || '';
+  const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto) : 'Outros');
+  preencherCategorias(f.categoria, cat);
+  $('#listaContas').innerHTML = [...new Set(st.tx.map(x => x.conta).filter(Boolean))].slice(0, 30).map(c => `<option value="${esc(c)}">`).join('');
+  $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : 'Novo lançamento';
+  $('#txExcluir').hidden = !t;
+  const origem = $('#txOrigem');
+  const capTexto = captura?.texto || (t?.captura_id && st.caps.find(c => c.id === t.captura_id)?.texto);
+  origem.hidden = !capTexto;
+  origem.textContent = capTexto ? `Aviso original: ${capTexto}` : '';
+  atualizarLembrar();
+  const dlg = $('#dlgTx');
+  dlg.showModal();
+  // foco na hora (sem atraso): um foco atrasado roubava o cursor de quem já estava digitando em outro campo
+  if (!t && !captura) f.valor.focus();
+}
+
+function atualizarLembrar() {
+  const f = $('#formTx');
+  const d = f.descricao.value.trim();
+  $('#txLembrarWrap').hidden = !d;
+  $('#txLembrarTxt').textContent = `Usar sempre ${f.categoria.value} para “${d.slice(0, 40)}”`;
+}
+
+async function salvarForm(e) {
+  e.preventDefault();
+  const f = $('#formTx');
+  const err = $('#txErro');
+  const v = parseValorBR(f.valor.value);
+  if (!Number.isFinite(v) || v <= 0) { err.textContent = 'Informe um valor maior que zero, como 45,90.'; err.hidden = false; f.valor.focus(); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.data.value)) { err.textContent = 'Escolha a data.'; err.hidden = false; return; }
+  const tipo = f.tipo.value;
+  const { t: antigo, captura } = formCtx || {};
+  const t = {
+    ...(antigo || {}),
+    id: antigo?.id || gerarId(),
+    data: f.data.value,
+    descricao: f.descricao.value.trim(),
+    valor: arred(tipo === 'saida' ? -Math.abs(v) : Math.abs(v)),
+    categoria: f.categoria.value,
+    conta: f.conta.value.trim(),
+    origem: antigo?.origem || (captura ? 'captura' : 'manual'),
+    captura_id: antigo?.captura_id || captura?.id || null,
+  };
+  const btn = $('#txSalvar');
+  btn.disabled = true;
+  try {
+    await store.salvarTransacao(t);
+    if (captura) await store.atualizarCaptura(captura.id, { status: 'lancada', transacao_id: t.id, motivo: null });
+    if (f.lembrar.checked && t.descricao) {
+      const termo = semAcento(t.descricao).trim();
+      st.prefs.regras = [{ termo, categoria: t.categoria }, ...st.prefs.regras.filter(r => r.termo !== termo)];
+      await salvarPrefs();
+    }
+    $('#dlgTx').close();
+    toast(antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
+    if (!antigo && !t.data.startsWith(st.mes)) st.mes = t.data.slice(0, 7);
+    await carregar({ silencioso: true });
+  } catch (ex) {
+    err.textContent = ex.message || 'Não foi possível salvar. Tente de novo.'; err.hidden = false;
+  } finally { btn.disabled = false; }
+}
+
+async function excluirForm() {
+  const t = formCtx?.t;
+  if (!t || !confirm(`Excluir "${t.descricao || t.categoria}" (${moedaSinal(t.valor)})?`)) return;
+  try {
+    await store.excluirTransacao(t.id);
+    $('#dlgTx').close();
+    toast('Lançamento excluído');
+    await carregar({ silencioso: true });
+  } catch (ex) { toast(ex.message, true); }
+}
+
+// ------------------------------------------------------------ ações
+
+async function copiar(txt, msg = 'Copiado') {
+  try { await navigator.clipboard.writeText(txt); toast(msg); }
+  catch { prompt('Copie o texto:', txt); }
+}
+
+function baixar(nome, conteudo, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function importarBackup(e) {
+  const arq = e.target.files?.[0];
+  if (!arq) return;
+  try {
+    const j = JSON.parse(await arq.text());
+    const lista = (j.transacoes || []).filter(t => t && t.id && t.data && Number.isFinite(Number(t.valor)))
+      .map(t => ({ id: t.id, data: t.data, descricao: t.descricao || '', valor: Number(t.valor), categoria: t.categoria || 'Outros', conta: t.conta || '', origem: ['manual', 'captura', 'importado'].includes(t.origem) ? t.origem : 'importado', captura_id: null }));
+    if (!lista.length && !j.prefs) throw new Error('O arquivo não tem lançamentos.');
+    await store.salvarTransacoes(lista);
+    if (j.prefs) {
+      st.prefs.categorias = [...new Set([...st.prefs.categorias, ...(j.prefs.categorias || [])])];
+      const termos = new Set(st.prefs.regras.map(r => r.termo));
+      st.prefs.regras = [...st.prefs.regras, ...(j.prefs.regras || []).filter(r => r.termo && !termos.has(r.termo))];
+      await salvarPrefs();
+    }
+    toast(`${numero(lista.length)} lançamentos restaurados`);
+    await carregar({ silencioso: true });
+  } catch (ex) {
+    toast(`Não consegui ler o backup: ${ex.message}`, true);
+  }
+  e.target.value = '';
+}
+
+const acoes = {
+  ir: b => irPara(b.dataset.aba),
+  'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
+  'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
+  filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
+  editar: b => { const t = st.tx.find(x => x.id === b.dataset.id); if (t) abrirForm({ t }); },
+
+  'lancar-cap': b => {
+    const c = st.caps.find(x => x.id === b.dataset.id);
+    if (!c) return;
+    const r = interpretar(c.texto, { recebidoEm: c.recebido_em, remetente: c.remetente || '' });
+    abrirForm({ previaCap: r.ignorar ? { tipo: 'saida', valor: 0, descricao: '', data: c.recebido_em.slice(0, 10), conta: '' } : r, captura: c });
+  },
+  'ignorar-cap': async b => {
+    await store.atualizarCaptura(b.dataset.id, { status: 'ignorada', motivo: 'Ignorado por você' });
+    await carregar({ silencioso: true });
+  },
+  verificar: () => carregar(),
+  colar: async () => {
+    const txt = $('#colar').value.trim();
+    if (!txt) { toast('Cole o texto do aviso primeiro.', true); return; }
+    try {
+      await store.adicionarCaptura({ texto: txt, origem: 'colado' });
+      const antes = st.tx.length;
+      await carregar({ silencioso: true });
+      if (st.tx.length === antes) {
+        const c = st.caps[0];
+        toast(c?.status === 'revisar' ? 'Precisa de revisão: veja abaixo' : `Não lançado: ${c?.motivo || 'não parece transação'}`);
+      }
+    } catch (ex) { toast(ex.message, true); }
+  },
+
+  'salvar-conexao': () => {
+    const url = $('#cfUrl').value.trim(), chave = $('#cfChave').value.trim();
+    if (!/^https:\/\/.+/.test(url)) { toast('A URL deve começar com https:// (ex.: https://xxxx.supabase.co)', true); return; }
+    if (chave.length < 20) { toast('Cole a chave pública completa.', true); return; }
+    trocarStore({ ...conf, modo: 'nuvem', url, chave }).then(() => toast('Conexão salva. Agora entre ou crie sua conta.'));
+  },
+  entrar: async () => {
+    try {
+      await store.entrar($('#lgEmail').value.trim(), $('#lgSenha').value);
+      toast('Conectado'); await carregar();
+    } catch (ex) { toast(ex.message, true); }
+  },
+  cadastrar: async () => {
+    try {
+      const ok = await store.cadastrar($('#lgEmail').value.trim(), $('#lgSenha').value);
+      if (ok) { toast('Conta criada'); await carregar(); }
+      else toast('Conta criada. Confirme pelo link no seu e-mail e depois toque em Entrar.');
+    } catch (ex) { toast(ex.message, true); }
+  },
+  sair: () => { store.sair(); st.token = ''; carregar(); },
+
+  'gerar-token': async () => {
+    if (st.token && !confirm('Trocar a chave? Os Atalhos com a chave antiga param de funcionar até você atualizar.')) return;
+    try {
+      const tk = gerarToken();
+      await store.salvarToken(tk);
+      st.token = tk; toast('Chave do Atalho criada'); render();
+    } catch (ex) { toast(ex.message, true); }
+  },
+  'copiar-atalho': () => copiar(`URL: ${urlCaptura()}\napikey: ${store.chave}\np_token: ${st.token}`, 'Dados do Atalho copiados'),
+  'testar-atalho': async () => {
+    try {
+      const r = await fetch(urlCaptura(), {
+        method: 'POST',
+        headers: { apikey: store.chave, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_token: st.token, p_texto: `Teste do Atalho ${new Date().toLocaleString('pt-BR')}`, p_origem: 'teste' }),
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(/does not exist|Could not find the function/i.test(j.message || '') ? 'A função capturar não existe. Rode schema.sql de novo.' : (j.message || `Erro ${r.status}`));
+      }
+      toast('Envio de teste chegou. A conexão do Atalho funciona.');
+      await carregar({ silencioso: true });
+    } catch (ex) { toast(`Teste falhou: ${ex.message}`, true); }
+  },
+
+  'add-regra': async () => {
+    const termo = semAcento($('#rgTermo').value).trim();
+    if (termo.length < 2) { toast('Escreva um termo com pelo menos 2 letras.', true); return; }
+    st.prefs.regras = [{ termo, categoria: $('#rgCat').value }, ...st.prefs.regras.filter(r => r.termo !== termo)];
+    await salvarPrefs(); render();
+  },
+  'rem-regra': async b => { st.prefs.regras.splice(Number(b.dataset.i), 1); await salvarPrefs(); render(); },
+  'add-cat': async () => {
+    const n = $('#ctNova').value.trim();
+    if (!n) return;
+    if (st.prefs.categorias.some(c => semAcento(c) === semAcento(n))) { toast('Essa categoria já existe.', true); return; }
+    st.prefs.categorias.push(n); await salvarPrefs(); render();
+  },
+  'rem-cat': async b => {
+    const c = st.prefs.categorias[Number(b.dataset.i)];
+    const usados = st.tx.filter(t => t.categoria === c).length;
+    if (usados && !confirm(`${numero(usados)} lançamentos usam "${c}". Eles continuam com essa categoria. Remover da lista?`)) return;
+    st.prefs.categorias.splice(Number(b.dataset.i), 1); await salvarPrefs(); render();
+  },
+
+  'exportar-csv': () => {
+    const linhas = [['data', 'descricao', 'valor', 'categoria', 'conta', 'origem']];
+    for (const t of [...st.tx].sort((a, b) => a.data.localeCompare(b.data))) {
+      linhas.push([t.data, t.descricao, String(t.valor).replace('.', ','), t.categoria, t.conta, t.origem]);
+    }
+    const csv = '﻿' + linhas.map(l => l.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    baixar(`financas-${hojeISO()}.csv`, csv, 'text/csv;charset=utf-8');
+  },
+  'exportar-json': () => baixar(`financas-backup-${hojeISO()}.json`,
+    JSON.stringify({ app: 'financas-pessoais', versao: VERSAO, exportado_em: new Date().toISOString(), transacoes: st.tx, prefs: st.prefs }, null, 2),
+    'application/json'),
+  migrar: async () => {
+    const local = new LocalStore();
+    const lista = local._ler().transacoes;
+    if (!confirm(`Enviar ${numero(lista.length)} lançamentos deste aparelho para a nuvem?`)) return;
+    try {
+      await store.salvarTransacoes(lista);
+      const d = local._ler(); d.transacoes = []; local._gravar(d);
+      toast('Lançamentos enviados para a nuvem'); await carregar();
+    } catch (ex) { toast(ex.message, true); }
+  },
+  'apagar-local': async () => {
+    if (!confirm('Apagar todos os lançamentos, capturas e ajustes deste aparelho? Baixe um backup antes, se quiser guardar.')) return;
+    await new LocalStore().apagarTudo(); st.kpiAnt = {}; await carregar(); toast('Dados apagados');
+  },
+};
+
+// ------------------------------------------------------------ inicialização
+
+function iniciar() {
+  const h = location.hash.slice(1);
+  if (['resumo', 'lancamentos', 'capturas', 'ajustes'].includes(h)) st.aba = h;
+
+  document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => irPara(b.dataset.aba)));
+  $('#mesAnt').addEventListener('click', () => { st.mes = somarMes(st.mes, -1); render(); });
+  $('#mesProx').addEventListener('click', () => { st.mes = somarMes(st.mes, 1); render(); });
+  $('#modoChip').addEventListener('click', () => irPara('ajustes'));
+  $('#btnNovo').addEventListener('click', () => abrirForm());
+  $('#txFechar').addEventListener('click', () => $('#dlgTx').close());
+  $('#txExcluir').addEventListener('click', excluirForm);
+  $('#formTx').addEventListener('submit', salvarForm);
+  // sugere a categoria enquanto digita, até a pessoa escolher uma
+  const sugerir = () => {
+    const f = $('#formTx');
+    if (formCtx && !formCtx.catManual && f.descricao.value.trim()) {
+      preencherCategorias(f.categoria, categorizar(f.descricao.value, f.tipo.value, st.prefs.regras));
+    }
+    atualizarLembrar();
+  };
+  $('#formTx').descricao.addEventListener('input', sugerir);
+  $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', sugerir));
+  $('#formTx').categoria.addEventListener('change', () => { if (formCtx) formCtx.catManual = true; atualizarLembrar(); });
+  $('#dlgTx').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+  const view = $('#view');
+  view.addEventListener('click', async e => {
+    const b = e.target.closest('[data-acao]');
+    if (!b || !acoes[b.dataset.acao]) return;
+    e.preventDefault();
+    await acoes[b.dataset.acao](b);
+  });
+  view.addEventListener('input', e => {
+    if (e.target.id === 'busca') { st.busca = e.target.value; renderLista(); }
+  });
+
+  addEventListener('hashchange', () => {
+    const a = location.hash.slice(1);
+    if (a !== st.aba && acoes && ['resumo', 'lancamentos', 'capturas', 'ajustes'].includes(a)) { st.aba = a; render(); }
+  });
+
+  // redesenha o gráfico com geometria própria quando a largura muda
+  let larg = innerWidth;
+  addEventListener('resize', () => {
+    if (Math.abs(innerWidth - larg) < 8) return;
+    larg = innerWidth;
+    const g = $('#grafSaldo');
+    if (g && st.grafPontos) desenharSaldo(g, st.grafPontos, { animar: false });
+  });
+
+  // novos avisos: ao voltar para o app e a cada 30 s com o app aberto
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && store.pronto()) carregar({ silencioso: true });
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open) {
+      carregar({ silencioso: true });
+    }
+  }, 30000);
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  render();
+  carregar();
+}
+
+iniciar();
