@@ -121,6 +121,22 @@
         <label class="campo"><span>Classe</span><select name="classe"></select></label>
         <label class="campo"><span>Instituição</span><input name="instituicao" autocomplete="off" placeholder="Opcional" maxlength="40"></label>
       </div>
+      <div id="patInvWrap">
+        <label class="campo"><span>Liquidez</span><select name="liquidez">
+          <option value="">Não informar</option>
+          <option value="diaria">Diária (D+0)</option>
+          <option value="d1">D+1</option>
+          <option value="d2">D+2 a D+5</option>
+          <option value="d30">Até 30 dias</option>
+          <option value="mais30">Mais de 30 dias</option>
+          <option value="vencimento">Só no vencimento</option>
+        </select></label>
+        <div class="campo-linha">
+          <label class="campo"><span>Data de início</span><input name="inicio" type="date"></label>
+          <label class="campo"><span>Vencimento</span><input name="fim" type="date"></label>
+        </div>
+        <p class="tx-origem" style="margin-top:-6px">Deixe o vencimento em branco se não tiver (ações, fundos, poupança).</p>
+      </div>
       <label class="campo campo-valor">
         <span id="patValorRot">Valor</span>
         <div class="valor-wrap"><span class="valor-rs">R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
