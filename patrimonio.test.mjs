@@ -93,9 +93,25 @@ test('valor inicial investido: normaliza, ganho e resumo', async () => {
   assert.equal(p.itens[0].aplicado, 10000);
   assert.equal(p.itens[2].aplicado, 0);
   assert.equal(p.itens[4].aplicado, 0);
-  assert.deepEqual(ganhoDesdeAplicacao(p.itens[0], 10500), { aplicado: 10000, ganho: 500, pct: 0.05 });
+  assert.deepEqual(ganhoDesdeAplicacao(p.itens[0], 10500), { aplicado: 10000, ganho: 500, pct: 0.05, mensal: null });
   assert.equal(ganhoDesdeAplicacao(p.itens[4], 50), null);
   const r = resumoAplicado(p.itens, '2026-01');
   assert.equal(r.aplicado, 15000); assert.equal(r.atual, 14500); assert.equal(r.ganho, -500); assert.equal(r.n, 2);
   assert.equal(resumoAplicado(p.itens, '2025-12'), null);
+});
+
+test('rentabilidade mensal desde o início', async () => {
+  const { normalizarPatrimonio, ganhoDesdeAplicacao, rentabilidadeMensal } = await import('./patrimonio.js');
+  const [i] = normalizarPatrimonio({ itens: [{ id: 'a', nome: 'CDB', grupo: 'investimento', classe: 'Renda fixa', aplicado: 10000, inicio: '2025-12-31', valores: { '2026-12': 11200 } }] }).itens;
+  // 12% em 1 ano = ~0,949% ao mês
+  const r = rentabilidadeMensal(i, 11200, '2026-12', '2026-12-31');
+  assert.ok(Math.abs(r - (Math.pow(1.12, 1 / 12) - 1)) < 1e-4, String(r));
+  // limitado a hoje
+  assert.ok(rentabilidadeMensal(i, 11200, '2026-12', '2026-06-30') > r);
+  // sem início usa o primeiro mês com valor; menos de 15 dias não calcula
+  const sem = { ...i, inicio: '' };
+  assert.equal(rentabilidadeMensal(sem, 11200, '2026-12', '2026-12-10'), null);
+  assert.ok(rentabilidadeMensal(sem, 11200, '2026-12', '2026-12-31') > 0.1);
+  assert.equal(ganhoDesdeAplicacao(i, 11200).mensal, null);
+  assert.ok(ganhoDesdeAplicacao(i, 9000, '2026-12', '2026-12-31').mensal < 0);
 });

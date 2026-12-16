@@ -1,6 +1,6 @@
 // Service worker: o app abre sem internet. Arquivos do app vêm da rede quando possível (pega atualizações)
 // e do cache quando offline. Chamadas ao Supabase nunca passam pelo cache.
-const CACHE = 'financas-v1.8.0';
+const CACHE = 'financas-v1.9.0';
 const ARQUIVOS = [
   './', './index.html', './app.css', './manifest.webmanifest',
   './app.js', './format.js', './parser.js', './categorias.js', './store.js',

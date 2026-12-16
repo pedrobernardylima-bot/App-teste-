@@ -357,3 +357,4 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .venc-nome{font-weight:600;font-size:14px;min-width:0}
 .venc-ja .venc-nome .nota{color:var(--amb);font-weight:600}
 .pat-ganho{display:block;font-family:var(--b);font-size:11.5px;font-weight:600;margin-top:2px}
+.pat-ganho.pat-am{font-weight:500;margin-top:0;opacity:.85}

@@ -13,7 +13,7 @@ import {
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
 } from './patrimonio.js';
 
-const VERSAO = '1.8.0';
+const VERSAO = '1.9.0';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -822,11 +822,13 @@ function gravarRascunhoPat(r) { try { if (r) localStorage.setItem(LS_PAT_RASCUNH
 
 const mesCurtoPat = m => `${mesAbrev(Number(m.slice(5, 7)))}/${m.slice(2, 4)}`;
 const nomeMesSo = m => nomeMes(m).split(' ')[0];
-// "+512,30 (+5,1%)" embaixo do valor do investimento
+// "+512,30 (+5,1%)" e "+0,85% ao mês" embaixo do valor do investimento
 function ganhoHTML(l) {
-  const g = ganhoDesdeAplicacao(l.item, l.valor);
+  const g = ganhoDesdeAplicacao(l.item, l.valor, l.mesRef, hojeISO());
   if (!g || l.valor <= 0) return '';
-  return `<span class="pat-ganho ${clsValor(g.ganho)}">${moedaSinal(g.ganho).replace('R$\u00a0', '').replace('R$ ', '')} (${g.ganho > 0 ? '+' : ''}${numero(g.pct * 100, 1)}%)</span>`;
+  // ao mês as taxas são pequenas: duas casas abaixo de 10%
+  const pct = (x, casas = 1) => `${x > 0 ? '+' : ''}${numero(x * 100, casas)}%`;
+  return `<span class="pat-ganho ${clsValor(g.ganho)}">${moedaSinal(g.ganho).replace('R$\u00a0', '').replace('R$ ', '')} (${pct(g.pct)})</span>${g.mensal !== null ? `<span class="pat-ganho pat-am ${clsValor(g.mensal)}" title="Rentabilidade média ao mês desde o início">${pct(g.mensal, Math.abs(g.mensal) < 0.1 ? 2 : 1)} ao mês</span>` : ''}`;
 }
 const dataBR = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
