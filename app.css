@@ -343,3 +343,4 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .orc-fill.pat-fill{background:linear-gradient(90deg,#22D3EE,var(--accent))}
 /* "Aplicar a" com três opções: o texto pode quebrar em duas linhas em tela estreita */
 .seg-escopo .seg-op span{height:100%;display:flex;align-items:center;justify-content:center;line-height:1.2;padding:8px 4px;font-size:13px}
+.seg-op input:disabled+span{opacity:.4}

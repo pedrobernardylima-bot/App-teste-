@@ -61,3 +61,10 @@ test('série inteira, a partir de qualquer parcela', async () => {
   const avulso = { id: 'y' };
   assert.deepEqual(serieInteira(avulso, todas), [avulso]);
 });
+
+test('agendadas da série: só as com data depois de hoje', async () => {
+  const { agendadasDaSerie } = await import('./recorrencia.js');
+  const s = gerarSerie({ data: '2026-11-10', descricao: 'Sofá', valor: -1200, categoria: 'Compras', conta: '' }, { modo: 'parcelada', n: 4, valorEhTotal: true });
+  assert.deepEqual(agendadasDaSerie(s[0], s, '2026-12-16').map(t => t.parcela), [3, 4]);
+  assert.deepEqual(agendadasDaSerie(s[3], s, '2027-03-01').map(t => t.parcela), []);
+});

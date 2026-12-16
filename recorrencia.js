@@ -69,6 +69,11 @@ export function serieInteira(t, todas) {
   return todas.filter(x => x.serie_id === t.serie_id).sort((a, b) => (a.parcela || 0) - (b.parcela || 0));
 }
 
+/** Lançamentos da série com data depois de hoje (ainda não aconteceram), em ordem. */
+export function agendadasDaSerie(t, todas, hoje) {
+  return serieInteira(t, todas).filter(x => x.data > hoje);
+}
+
 const mesCurto = iso => `${mesAbrev(Number(iso.slice(5, 7)))}/${iso.slice(0, 4)}`;
 
 /** Frase de prévia para o formulário: "10 parcelas de R$ 120,00 (total R$ 1.200,00), de dez/2026 a set/2027". */
