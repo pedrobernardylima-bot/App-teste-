@@ -23,12 +23,39 @@ export const CLASSES = {
 
 export const CLASSE_RESERVA = 'Reserva de emergência';
 
+/** Em quanto tempo o dinheiro de um investimento volta para a conta. */
+export const LIQUIDEZ = {
+  diaria: 'Diária (D+0)',
+  d1: 'D+1',
+  d2: 'D+2 a D+5',
+  d30: 'Até 30 dias',
+  mais30: 'Mais de 30 dias',
+  vencimento: 'Só no vencimento',
+};
+/** Faixas para o resumo: o que dá para resgatar rápido e o que fica preso. */
+export const FAIXAS_LIQUIDEZ = [
+  { id: 'rapida', nome: 'Em até 1 dia', inclui: ['diaria', 'd1'] },
+  { id: 'curta', nome: 'Em até 30 dias', inclui: ['d2', 'd30'] },
+  { id: 'longa', nome: 'Mais de 30 dias', inclui: ['mais30', 'vencimento'] },
+  { id: 'sem', nome: 'Liquidez não informada', inclui: [''] },
+];
+/** Sugestão de liquidez pela classe (a pessoa pode trocar). */
+export function liquidezPadrao(classe) {
+  return { 'Reserva de emergência': 'diaria', 'Tesouro Direto': 'd1', 'Ações': 'd2', 'Fundos imobiliários': 'd2', 'Exterior': 'd2',
+    'Cripto': 'diaria', 'Fundos': 'd30', 'Previdência': 'mais30', 'Renda fixa': 'vencimento' }[classe] || '';
+}
+const DATA = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Patrimônio vazio / normaliza o que veio das preferências. */
 export function normalizarPatrimonio(p) {
   const itens = Array.isArray(p?.itens) ? p.itens.filter(i => i && i.id && GRUPOS[i.grupo]).map(i => ({
     id: String(i.id), nome: String(i.nome || ''), grupo: i.grupo,
     classe: CLASSES[i.grupo].includes(i.classe) ? i.classe : CLASSES[i.grupo].at(-1),
     instituicao: String(i.instituicao || ''),
+    // só investimentos têm liquidez e datas
+    liquidez: i.grupo === 'investimento' && LIQUIDEZ[i.liquidez] ? i.liquidez : '',
+    inicio: i.grupo === 'investimento' && DATA.test(i.inicio || '') ? i.inicio : '',
+    fim: i.grupo === 'investimento' && DATA.test(i.fim || '') && !(DATA.test(i.inicio || '') && i.fim < i.inicio) ? i.fim : '',
     valores: Object.fromEntries(Object.entries(i.valores || {})
       .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && Number(v) >= 0)
       .map(([m, v]) => [m, arred(Number(v))])),
@@ -124,4 +151,31 @@ export function reserva(itens, m, gastoMensal, metaMeses) {
     .reduce((s, i) => s + (valorNoMes(i, m)?.valor || 0), 0));
   const meta = arred(gastoMensal * metaMeses);
   return { valor, meta, meses: gastoMensal > 0 ? valor / gastoMensal : null, falta: arred(Math.max(0, meta - valor)) };
+}
+
+/** Investimentos do mês por faixa de liquidez (só faixas com valor). */
+export function resumoLiquidez(itens, m) {
+  const tot = new Map();
+  for (const item of itens) {
+    if (item.grupo !== 'investimento') continue;
+    const v = valorNoMes(item, m)?.valor || 0;
+    if (v <= 0) continue;
+    const f = FAIXAS_LIQUIDEZ.find(x => x.inclui.includes(item.liquidez || '')) || FAIXAS_LIQUIDEZ.at(-1);
+    tot.set(f.id, arred((tot.get(f.id) || 0) + v));
+  }
+  const total = arred([...tot.values()].reduce((a, b) => a + b, 0));
+  return FAIXAS_LIQUIDEZ.filter(f => tot.get(f.id)).map(f => ({ ...f, valor: tot.get(f.id), pct: total ? tot.get(f.id) / total : 0 }));
+}
+
+/**
+ * Investimentos com vencimento: os já vencidos (ainda com saldo) e os que vencem até `dias` depois de hoje.
+ * @returns {{item, valor, fim, dias:number, vencido:boolean}[]} do mais próximo para o mais distante
+ */
+export function vencimentos(itens, hoje, dias = 180, m = hoje.slice(0, 7)) {
+  const dia = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
+  return itens.filter(i => i.grupo === 'investimento' && i.fim)
+    .map(i => ({ item: i, valor: valorNoMes(i, m)?.valor || 0, fim: i.fim, dias: dia(i.fim) - dia(hoje) }))
+    .filter(x => x.valor > 0 && x.dias <= dias)
+    .map(x => ({ ...x, vencido: x.dias < 0 }))
+    .sort((a, b) => a.dias - b.dias);
 }

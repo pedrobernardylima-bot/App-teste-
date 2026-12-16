@@ -50,3 +50,33 @@ test('definir valor e reserva', () => {
   assert.deepEqual([r.valor, r.meta, r.meses, r.falta], [6000, 18000, 2, 12000]);
   assert.equal(normalizarPatrimonio(null).metaMeses, 6);
 });
+
+test('liquidez e datas só em investimentos, com validação', async () => {
+  const { normalizarPatrimonio, liquidezPadrao } = await import('./patrimonio.js');
+  const n = normalizarPatrimonio({ itens: [
+    { id: 'a', nome: 'CDB', grupo: 'investimento', classe: 'Renda fixa', liquidez: 'vencimento', inicio: '2026-01-10', fim: '2028-01-10', valores: {} },
+    { id: 'b', nome: 'X', grupo: 'investimento', classe: 'Ações', liquidez: 'qualquer', inicio: 'ontem', fim: '2025-01-01', valores: {} },
+    { id: 'c', nome: 'Carro', grupo: 'bem', classe: 'Veículo', liquidez: 'd1', fim: '2030-01-01', valores: {} },
+    { id: 'd', nome: 'Y', grupo: 'investimento', classe: 'Renda fixa', inicio: '2026-05-01', fim: '2026-04-01', valores: {} },
+  ] }).itens;
+  assert.deepEqual([n[0].liquidez, n[0].inicio, n[0].fim], ['vencimento', '2026-01-10', '2028-01-10']);
+  assert.deepEqual([n[1].liquidez, n[1].inicio, n[1].fim], ['', '', '2025-01-01']);
+  assert.deepEqual([n[2].liquidez, n[2].fim], ['', '']);
+  assert.equal(n[3].fim, ''); // vencimento antes do início é descartado
+  assert.equal(liquidezPadrao('Tesouro Direto'), 'd1');
+  assert.equal(liquidezPadrao('Imóvel'), '');
+});
+
+test('resumo de liquidez e vencimentos', async () => {
+  const { normalizarPatrimonio, resumoLiquidez, vencimentos } = await import('./patrimonio.js');
+  const it = normalizarPatrimonio({ itens: [
+    { id: 'a', nome: 'Selic', grupo: 'investimento', classe: 'Tesouro Direto', liquidez: 'd1', valores: { '2026-12': 6000 } },
+    { id: 'b', nome: 'CDB', grupo: 'investimento', classe: 'Renda fixa', liquidez: 'vencimento', fim: '2027-03-01', valores: { '2026-12': 3000 } },
+    { id: 'c', nome: 'LCI', grupo: 'investimento', classe: 'Renda fixa', fim: '2026-12-01', valores: { '2026-12': 1000 } },
+    { id: 'd', nome: 'Longo', grupo: 'investimento', classe: 'Renda fixa', liquidez: 'vencimento', fim: '2030-01-01', valores: { '2026-12': 500 } },
+    { id: 'e', nome: 'Zerado', grupo: 'investimento', classe: 'Renda fixa', fim: '2027-01-01', valores: { '2026-12': 0 } },
+  ] }).itens;
+  assert.deepEqual(resumoLiquidez(it, '2026-12').map(f => [f.id, f.valor]), [['rapida', 6000], ['longa', 3500], ['sem', 1000]]);
+  const v = vencimentos(it, '2026-12-16');
+  assert.deepEqual(v.map(x => [x.item.nome, x.dias, x.vencido]), [['LCI', -15, true], ['CDB', 75, false]]);
+});

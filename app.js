@@ -10,10 +10,10 @@ import { desenharSaldo } from './grafico.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
-  rendimentoEstimado, definirValor, reserva,
+  rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos,
 } from './patrimonio.js';
 
-const VERSAO = '1.6.6';
+const VERSAO = '1.7.0';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -822,6 +822,7 @@ function gravarRascunhoPat(r) { try { if (r) localStorage.setItem(LS_PAT_RASCUNH
 
 const mesCurtoPat = m => `${mesAbrev(Number(m.slice(5, 7)))}/${m.slice(2, 4)}`;
 const nomeMesSo = m => nomeMes(m).split(' ')[0];
+const dataBR = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
 /** Gasto médio mensal (saídas, sem aplicações) nos 3 meses anteriores que têm lançamentos. */
 function gastoMedioMensal(m) {
@@ -887,6 +888,18 @@ function renderPatrimonio() {
   else alerta = ['crit', `O patrimônio líquido caiu <b>${moeda(-varLiq)}</b>${rAnt.liquido > 0 ? ` (${numero(-varLiq / rAnt.liquido * 100, 1)}%)` : ''} em relação a ${esc(nomeMes(ant))}.`];
 
   const maxEvo = Math.max(...evo.map(x => Math.abs(x.liquido)), 1);
+  const liq = resumoLiquidez(pat.itens, m);
+  const venc = m === mesISO() ? vencimentos(pat.itens, hojeISO(), 180, m) : [];
+  const liqHTML = liq.length && (liq.length > 1 || liq[0].id !== 'sem' || venc.length) ? `<section class="card">
+      <h2 class="sec">Liquidez e vencimentos</h2>
+      <div class="orc-lista pat-aloc ${movimento() ? 'anim' : ''}" id="barrasLiq">
+        ${liq.map(f => `<div class="orc-item"><span class="orc-cab"><span class="orc-nome">${esc(f.nome)}</span><span class="orc-val"><b>${moeda(f.valor)}</b> · ${numero(Math.round(f.pct * 100))}%</span></span><span class="orc-trilha"><span class="orc-fill ${f.id === 'rapida' ? 'pat-fill' : f.id === 'sem' ? 'liq-sem' : 'liq-fill'}" style="--w:${(f.pct * 100).toFixed(1)}%"></span></span></div>`).join('')}
+      </div>
+      ${venc.length ? `<h3 class="sub-sec">Vencimentos nos próximos 6 meses</h3>
+        ${venc.map(x => `<button class="venc ${x.vencido ? 'venc-ja' : ''}" data-acao="pat-editar" data-id="${esc(x.item.id)}"><span class="venc-nome">${esc(x.item.nome)}<span class="nota" style="margin:0;display:block">${x.vencido ? `venceu em ${dataBR(x.fim)}` : x.dias === 0 ? 'vence hoje' : `vence em ${dataBR(x.fim)} · ${x.dias === 1 ? 'amanhã' : `daqui a ${numero(x.dias)} dias`}`}</span></span><span class="item-val">${moeda(x.valor)}</span></button>`).join('')}
+        ${venc.some(x => x.vencido) ? '<p class="nota">Vencido: o dinheiro já deve ter caído na conta. Atualize o valor para 0 ou para o novo investimento.</p>' : ''}` : ''}
+      <p class="nota">A liquidez diz em quanto tempo o dinheiro volta para a conta depois do resgate. "Mais de 30 dias" inclui o que só sai no vencimento. Edite um investimento para informar liquidez e vencimento.</p>
+    </section>` : '';
   const linhasGrupo = g => r.linhas.filter(l => l.item.grupo === g).sort((a, b) => b.valor - a.valor);
   const estRes = res.meses === null ? null : res.meses >= pat.metaMeses ? 'ok' : res.meses >= Math.min(3, pat.metaMeses / 2) ? 'lim' : 'crit';
 
@@ -914,6 +927,8 @@ function renderPatrimonio() {
       </div>
       <p class="nota">Rendimento estimado = saldo dos investimentos agora − saldo do mês anterior − o que você aplicou + o que resgatou. Para entrar na conta, lance as aplicações como saída e os resgates como entrada, na categoria Investimentos.</p>
     </section>` : ''}
+
+    ${liqHTML}
 
     <section class="card">
       <div class="sec-linha"><h2 class="sec">Reserva de emergência</h2>
@@ -943,7 +958,7 @@ function renderPatrimonio() {
           <span class="item-ic pat-ic-${g}" aria-hidden="true">${esc(l.item.classe.slice(0, 2))}</span>
           <span class="item-meio">
             <span class="item-tit" style="display:block">${esc(l.item.nome)}</span>
-            <span class="item-sub" style="display:block">${l.repetido ? `<span class="etq etq-cinza">valor de ${mesCurtoPat(l.mesRef)}</span>` : ''}${esc([l.item.classe, l.item.instituicao].filter(Boolean).join(' · '))}</span>
+            <span class="item-sub" style="display:block">${l.repetido ? `<span class="etq etq-cinza">valor de ${mesCurtoPat(l.mesRef)}</span>` : ''}${l.item.fim && l.item.fim < hojeISO() && l.valor > 0 ? '<span class="etq etq-amb">vencido</span>' : ''}${esc([l.item.classe, l.item.instituicao, LIQUIDEZ[l.item.liquidez], l.item.fim ? `${l.item.fim < hojeISO() ? 'venceu' : 'vence'} ${dataBR(l.item.fim)}` : ''].filter(Boolean).join(' · '))}</span>
           </span>
           <span class="item-val ${g === 'divida' && l.valor ? 'neg' : ''}">${g === 'divida' && l.valor ? '-' : ''}${moeda(l.valor)}</span>
         </button>`).join('')}`).join('')}
@@ -951,7 +966,7 @@ function renderPatrimonio() {
     </section>`;
 
   contaAte($('#kPat'), r.liquido, 'pat', moeda);
-  for (const id of ['#barrasAloc', '#barrasEvo']) {
+  for (const id of ['#barrasAloc', '#barrasEvo', '#barrasLiq']) {
     const b = $(id);
     if (b?.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
   }
@@ -1001,6 +1016,7 @@ function rascunhoPatAtual() {
 let patCtx = null;
 
 function preencherClassesPat(grupo, atual) {
+  $('#patInvWrap').hidden = grupo !== 'investimento';
   const sel = $('#formPat').classe;
   sel.innerHTML = CLASSES[grupo].map(c => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
   $('#patValorRot').textContent = `${grupo === 'divida' ? 'Quanto falta pagar' : 'Valor'} em ${nomeMes(st.mes)}`;
@@ -1019,6 +1035,10 @@ function abrirPat(item = null) {
   preencherClassesPat(grupo, item?.classe);
   f.nome.value = item?.nome || '';
   f.instituicao.value = item?.instituicao || '';
+  f.liquidez.value = item ? item.liquidez || '' : liquidezPadrao(f.classe.value);
+  f.inicio.value = item?.inicio || '';
+  f.fim.value = item?.fim || '';
+  patCtx.liqManual = !!item?.liquidez;
   const v = item ? valorNoMes(item, st.mes) : null;
   f.valor.value = v ? formatarValorCampo(v.valor) : '';
   $('#patHist').hidden = !item;
@@ -1038,8 +1058,11 @@ async function salvarPat(e) {
   const v = parseValorBR(f.valor.value);
   if (!nome) { err.textContent = 'Dê um nome ao item.'; err.hidden = false; f.nome.focus(); return; }
   if (!Number.isFinite(v) || v < 0) { err.textContent = 'Informe o valor, como 15.000,00 (pode ser 0).'; err.hidden = false; f.valor.focus(); return; }
+  const inv = f.grupo.value === 'investimento';
+  if (inv && f.inicio.value && f.fim.value && f.fim.value < f.inicio.value) { err.textContent = 'O vencimento não pode ser antes da data de início.'; err.hidden = false; f.fim.focus(); return; }
   const base = patCtx?.item || { id: gerarId(), valores: {} };
-  const item = definirValor({ ...base, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim() }, st.mes, v);
+  const item = definirValor({ ...base, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim(),
+    liquidez: inv ? f.liquidez.value : '', inicio: inv ? f.inicio.value : '', fim: inv ? f.fim.value : '' }, st.mes, v);
   const itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
   $('#dlgPat').close();
   await salvarPatrimonio(itens, patCtx?.item ? 'Item atualizado' : `"${nome}" adicionado ao patrimônio`);
@@ -1630,7 +1653,14 @@ function iniciar() {
   $('#formPat').addEventListener('submit', salvarPat);
   $('#patFechar').addEventListener('click', () => $('#dlgPat').close());
   $('#patExcluir').addEventListener('click', excluirPat);
-  $('#formPat').querySelectorAll('input[name=grupo]').forEach(x => x.addEventListener('change', () => preencherClassesPat($('#formPat').grupo.value)));
+  $('#formPat').querySelectorAll('input[name=grupo]').forEach(x => x.addEventListener('change', () => {
+    const f = $('#formPat');
+    preencherClassesPat(f.grupo.value);
+    if (patCtx && !patCtx.liqManual) f.liquidez.value = liquidezPadrao(f.classe.value);
+  }));
+  // a liquidez acompanha a classe até a pessoa escolher uma
+  $('#formPat').classe.addEventListener('change', () => { const f = $('#formPat'); if (patCtx && !patCtx.liqManual) f.liquidez.value = liquidezPadrao(f.classe.value); });
+  $('#formPat').liquidez.addEventListener('change', () => { if (patCtx) patCtx.liqManual = true; });
 
   addEventListener('hashchange', () => {
     const a = location.hash.slice(1);

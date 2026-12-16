@@ -348,3 +348,11 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 /* "Aplicar a" com três opções: o texto pode quebrar em duas linhas em tela estreita */
 .seg-escopo .seg-op span{height:100%;display:flex;align-items:center;justify-content:center;line-height:1.2;padding:8px 4px;font-size:13px}
 .seg-op input:disabled+span{opacity:.4}
+
+/* liquidez e vencimentos */
+.orc-fill.liq-fill{background:linear-gradient(90deg,#FBBF24,var(--amb))}
+.orc-fill.liq-sem{background:var(--faint)}
+.venc{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;border:0;background:none;text-align:left;
+  padding:10px 0;border-top:1px solid var(--line2);font:inherit;color:inherit}
+.venc-nome{font-weight:600;font-size:14px;min-width:0}
+.venc-ja .venc-nome .nota{color:var(--amb);font-weight:600}
