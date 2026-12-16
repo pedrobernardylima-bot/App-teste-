@@ -25,6 +25,8 @@ alter table public.transacoes add column if not exists parcela     smallint;
 alter table public.transacoes add column if not exists parcelas    smallint;
 alter table public.transacoes add column if not exists recorrencia text check (recorrencia in ('parcelada', 'mensal'));
 create index if not exists transacoes_serie on public.transacoes (user_id, serie_id) where serie_id is not null;
+-- forma de pagamento das saídas (v1.6)
+alter table public.transacoes add column if not exists pagamento text check (pagamento in ('credito', 'dinheiro'));
 
 -- Textos recebidos pelo Atalho do iPhone (SMS, e-mail, Apple Pay), antes de virarem lançamento
 create table if not exists public.capturas (

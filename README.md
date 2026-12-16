@@ -15,6 +15,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   Na nuvem, rode o `schema.sql` atualizado uma vez (pode repetir, não apaga nada).
 - **Categorias de entrada próprias**: ao escolher Entrada, o lançamento mostra Salário, Rendimentos, Décimo terceiro e
   Férias (mais Transferências e Outros). Em Ajustes você cria categorias novas de saída ou de entrada.
+- **Forma de pagamento**: cada saída pode ser marcada como cartão de crédito ou dinheiro. O app lembra a última
+  escolha, sugere crédito em compras parceladas e reconhece nos avisos capturados (crédito/cartão/Apple Pay ou
+  débito/Pix). Aparece na lista, nos filtros, no Resumo e na planilha. Na nuvem, rode o `schema.sql` atualizado uma vez.
 - **Patrimônio e investimentos**: cadastre contas, investimentos (renda fixa, Tesouro, ações, FIIs, previdência, cripto…),
   bens e dívidas, e atualize os saldos uma vez por mês. Mostra o patrimônio líquido e sua evolução, a divisão dos
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)

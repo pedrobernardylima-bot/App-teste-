@@ -64,6 +64,13 @@
       </div>
       <label class="campo"><span>Conta ou cartão</span><input name="conta" list="listaContas" autocomplete="off" placeholder="Opcional" maxlength="60"></label>
       <datalist id="listaContas"></datalist>
+      <div class="campo" id="pagWrap">
+        <span>Pagamento</span>
+        <div class="seg" role="radiogroup" aria-label="Forma de pagamento">
+          <label class="seg-op seg-modo"><input type="radio" name="pagamento" value="credito"><span>Cartão de crédito</span></label>
+          <label class="seg-op seg-modo"><input type="radio" name="pagamento" value="dinheiro"><span>Dinheiro</span></label>
+        </div>
+      </div>
       <div class="campo" id="repWrap">
         <span>Repetir</span>
         <div class="seg seg3" role="radiogroup" aria-label="Repetir">

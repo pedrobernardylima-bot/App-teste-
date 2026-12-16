@@ -31,7 +31,7 @@ const SAIDA = /\b(compras?|comprou|pagamentos?|pagou|pag[ao]|enviad[ao]|enviou|t
 // Pagar a fatura do cartão é mover dinheiro entre contas suas; as compras já foram lançadas.
 const PAGAMENTO_FATURA = /\b(pagamento (da|de) (sua )?fatura|fatura (foi )?paga|pagamento recebido.{0,30}fatura)/;
 
-const PALAVRA_FIM = '(?=\\s+(?:para o|para a|para seu|para sua|no cart|na cart|com o cart|com cart|no valor|de R\\$|R\\$|em \\d|no dia|dia \\d|as \\d|às \\d|via |\\d{1,2}\\/\\d{1,2})|[.;,!]\\s|[.;,!]?\\s*$|\\n)';
+const PALAVRA_FIM = '(?=\\s+(?:para o|para a|para seu|para sua|no cart|na cart|com o cart|com cart|cart[aã]o\\b|cartao\\b|final \\d|no valor|de R\\$|R\\$|em \\d|no dia|dia \\d|as \\d|às \\d|via |\\d{1,2}\\/\\d{1,2})|[.;,!]\\s|[.;,!]?\\s*$|\\n)';
 const NOME = '((?:[^\\n.;,!]|[.,](?=\\S))+?)';
 const PADROES_DESCRICAO = [
   new RegExp(`\\blocal:\\s*${NOME}${PALAVRA_FIM}`, 'i'),
@@ -53,6 +53,8 @@ function limparDescricao(s) {
   let d = String(s).replace(/\s+/g, ' ').trim()
     .replace(/^(?:o|a|os|as)\s+/i, '')
     .replace(/\s+(?:para o|no|na|com o|com)\s+cart.*$/i, '')
+    .replace(/\s+(?:cart[aã]o|cartao)\b.*$/i, '')
+    .replace(/\s+final\s+\d{3,4}\b.*$/i, '')
     .replace(/\s+(?:em|no dia|dia)\s+\d.*$/i, '')
     .replace(/[\s*\-–:]+$/, '')
     .trim();

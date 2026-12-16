@@ -69,7 +69,7 @@ export class LocalStore {
   async apagarTudo() { localStorage.removeItem(LS_DADOS); }
 }
 
-const COLUNA_FALTANDO = /column .*(serie_id|parcela|recorrencia).* does not exist|Could not find the '(serie_id|parcela|parcelas|recorrencia)' column/i;
+const COLUNA_FALTANDO = /column .*(serie_id|parcela|recorrencia|pagamento).* does not exist|Could not find the '(serie_id|parcela|parcelas|recorrencia|pagamento)' column/i;
 
 export class ErroNuvem extends Error {
   constructor(msg, status) { super(msg); this.status = status; }
@@ -166,17 +166,22 @@ export class NuvemStore {
 
   async listarTransacoes() {
     const base = 'id,data,descricao,valor,categoria,conta,origem,captura_id,criado_em';
-    let l;
-    try {
-      l = await this._todos(`transacoes?select=${base},serie_id,parcela,parcelas,recorrencia&order=data.desc,criado_em.desc`);
-      this.semSerie = false;
-    } catch (e) {
-      // banco criado antes das parcelas: funciona sem elas até rodar o schema.sql atualizado
-      if (!COLUNA_FALTANDO.test(e.message)) throw e;
-      this.semSerie = true;
-      l = await this._todos(`transacoes?select=${base}&order=data.desc,criado_em.desc`);
+    // colunas que vieram depois: um banco criado antes funciona sem elas até rodar o schema.sql atualizado
+    const extras = { serie: 'serie_id,parcela,parcelas,recorrencia', pagamento: 'pagamento' };
+    const faltam = new Set();
+    for (;;) {
+      const sel = [base, ...Object.entries(extras).filter(([k]) => !faltam.has(k)).map(([, v]) => v)].join(',');
+      try {
+        const l = await this._todos(`transacoes?select=${sel}&order=data.desc,criado_em.desc`);
+        this.semSerie = faltam.has('serie'); this.semPagamento = faltam.has('pagamento');
+        return l.map(t => ({ ...t, valor: Number(t.valor) }));
+      } catch (e) {
+        if (!COLUNA_FALTANDO.test(e.message)) throw e;
+        const k = /pagamento/.test(e.message) ? 'pagamento' : 'serie';
+        if (faltam.has(k)) throw e;
+        faltam.add(k);
+      }
     }
-    return l.map(t => ({ ...t, valor: Number(t.valor) }));
   }
   async salvarTransacao(t) { await this.salvarTransacoes([t]); }
   async salvarTransacoes(lista) {
@@ -184,9 +189,10 @@ export class NuvemStore {
     if (this.semSerie && lista.some(t => t.serie_id)) {
       throw new ErroNuvem('Para salvar parcelas e repetições na nuvem, rode o arquivo schema.sql atualizado no SQL Editor do Supabase (pode rodar de novo, não apaga nada).', 400);
     }
-    const linhas = lista.map(({ id, data, descricao, valor, categoria, conta, origem, captura_id, serie_id, parcela, parcelas, recorrencia }) => {
+    const linhas = lista.map(({ id, data, descricao, valor, categoria, conta, origem, captura_id, serie_id, parcela, parcelas, recorrencia, pagamento }) => {
       const l = { id, data, descricao, valor, categoria, conta: conta || '', origem: origem || 'manual', captura_id: captura_id || null };
       if (!this.semSerie) Object.assign(l, { serie_id: serie_id || null, parcela: parcela || null, parcelas: parcelas || null, recorrencia: recorrencia || null });
+      if (!this.semPagamento) l.pagamento = pagamento || null;
       return l;
     });
     for (let i = 0; i < linhas.length; i += 500) {
