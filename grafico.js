@@ -2,7 +2,7 @@
 
 import { compacto, moedaSinal, dataCurta, numero } from './format.js';
 
-function marcas(min, max, n = 4) {
+export function marcas(min, max, n = 4) {
   const span = max - min || Math.max(Math.abs(max), 1);
   const passoBruto = span / (n - 1);
   const mag = 10 ** Math.floor(Math.log10(passoBruto));

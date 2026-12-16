@@ -1,6 +1,6 @@
 import {
   moeda, moedaSinal, numero, arred, parseValorBR, hojeISO, mesISO, nomeMes, dataLonga, dataCurta, momento,
-  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev, mascararValor, formatarValorCampo,
+  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev, mascararValor, formatarValorCampo, compacto,
 } from './format.js';
 import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
 import { interpretar } from './parser.js';
@@ -12,9 +12,11 @@ import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
 } from './patrimonio.js';
+import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido } from './painel.js';
+import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '1.9.0';
-const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
+const VERSAO = '2.0.0';
+const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -142,7 +144,7 @@ function render() {
   atualizarChip();
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
-  const mesTela = ['resumo', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
+  const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
   $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : (st.aba === 'capturas' ? 'Capturas' : 'Ajustes');
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
   $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio';
@@ -154,7 +156,7 @@ function render() {
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ resumo: renderResumo, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
+  ({ resumo: renderResumo, painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
   restaurarRascunhos();
   if (animarAba) {
     st.abaAnimada.add(st.aba);
@@ -336,6 +338,258 @@ function compromissosHTML() {
     </div>
     <p class="nota">Soma das saídas já lançadas para cada mês: parcelas, repetições e contas com data futura. Os gastos do dia a dia desses meses ainda não aparecem. Toque num mês para ver o detalhe.</p>
   </section>`;
+}
+
+// ------------------------------------------------------------ Painel (visão geral)
+
+const SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const pctTxt = (x, casas = 0) => `${numero(x * 100, casas)}%`;
+const pctSinal = (x, casas = 0) => `${x > 0 ? '+' : ''}${numero(x * 100, casas)}%`;
+const mesRot = k => mesAbrev(Number(k.slice(5)));
+// valor curto para caber na célula do calendário: 950 · 11,4k · 123k · 1,2M
+function curtoCal(v) {
+  const a = Math.abs(v);
+  if (a >= 1e6) return `${numero(v / 1e6, 1)}M`;
+  if (a >= 1e5) return `${numero(Math.round(v / 1e3))}k`;
+  if (a >= 1e3) return `${numero(v / 1e3, 1)}k`;
+  return numero(Math.round(v));
+}
+
+function kpiPainel({ id, rot, val, cls = '', sub = '', est = 'neutro', dica = '' }) {
+  return `<div class="pn-kpi pn-est-${est}" ${id ? `data-kpi="${id}"` : ''}>
+    <div class="pn-kpi-rot"><span class="pn-ponto" aria-hidden="true"></span>${rot}${dica ? `<span class="sr">${esc(dica)}</span>` : ''}</div>
+    <div class="pn-kpi-val ${cls}">${val}</div>
+    ${sub ? `<div class="pn-kpi-sub">${sub}</div>` : ''}
+  </div>`;
+}
+
+function renderPainel() {
+  const m = st.mes, hoje = hojeISO(), atual = mesISO();
+  const futuro = m > atual, corrente = m === atual;
+  const ts = futuro ? txDoMes(m) : doMesP(st.tx, m, hoje);
+  const T = totais(ts);
+  const ant = somarMes(m, -1);
+  const pat = st.prefs.patrimonio;
+  const r = resumoMes(pat.itens, m), rAnt = resumoMes(pat.itens, ant);
+  const gasto = gastoMedioMensal(m);
+  const res = reserva(pat.itens, m, gasto.valor, pat.metaMeses);
+  const orc = orcamentoDoMes(m).valores;
+  const totOrc = arred(Object.values(orc).reduce((s, v) => s + (v > 0 ? v : 0), 0));
+  const dias = corrente ? Number(hoje.slice(8)) : diasNoMes(m);
+  const proj = projecaoMes(T.consumo, m, hoje);
+  const renda = rendaMedia(st.tx, m);
+  const comp = m >= atual ? compromissos(st.tx, m, 6) : [];
+  const totComp = arred(comp.reduce((s, x) => s + x.tot, 0));
+  const pctComp = comp.length && renda.valor > 0 ? totComp / comp.length / renda.valor : null;
+  const endiv = r.ativos > 0 ? r.dividas / r.ativos : r.dividas > 0 ? 1 : null;
+  const apl = resumoAplicado(pat.itens, m);
+  const serie = serieMensal(st.tx, m, hoje, 12);
+  const evo = evolucao(pat.itens, m, 12);
+
+  // ---- KPIs
+  const estOrc = totOrc ? estadoOrc(T.sai, totOrc) : 'neutro';
+  const estRes = res.meses === null ? 'neutro' : res.meses >= pat.metaMeses ? 'ok' : res.meses >= Math.min(3, pat.metaMeses / 2) ? 'lim' : 'crit';
+  const varPat = rAnt.temDados && r.temDados ? arred(r.liquido - rAnt.liquido) : null;
+  const kpis = [
+    { id: 'resultado', rot: futuro ? 'Resultado previsto' : 'Resultado do mês', val: moedaSinal(T.saldo), cls: clsValor(T.saldo),
+      sub: `entradas ${moeda(T.ent)} · saídas ${moeda(T.sai)}`, est: !T.n ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
+    { id: 'poupanca', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
+      sub: T.taxaPoupanca === null ? 'sem entradas no mês' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
+    { id: 'dia', rot: 'Gasto médio por dia', val: T.consumo ? moeda(T.consumo / dias) : '—',
+      sub: proj !== null ? `no ritmo atual, o mês fecha com ${moeda(proj)} de gastos <span class="etq etq-agend">estimado</span>` : `${moeda(T.consumo)} em ${numero(dias)} dias, sem investimentos` },
+    { id: 'orcamento', rot: 'Orçamento usado', val: totOrc ? pctTxt(T.sai / totOrc) : '—', cls: estOrc === 'crit' ? 'neg' : '',
+      sub: totOrc ? `${moeda(T.sai)} de ${moeda(totOrc)}${T.sai > totOrc ? ` · passou ${moeda(T.sai - totOrc)}` : ` · restam ${moeda(totOrc - T.sai)}`}` : 'defina na aba Orçamento', est: estOrc },
+    { id: 'patrimonio', rot: 'Patrimônio líquido', val: r.temDados ? moedaSinal(r.liquido) : '—', cls: r.temDados ? clsValor(r.liquido) : '',
+      sub: !r.temDados ? 'cadastre na aba Patrimônio' : varPat === null ? 'primeiro mês registrado' : `${moedaSinal(varPat)} vs. ${esc(nomeMes(ant).split(' ')[0])}`,
+      est: varPat === null ? 'neutro' : varPat >= 0 ? 'ok' : 'crit' },
+    { id: 'reserva', rot: 'Reserva de emergência', val: res.meses === null ? (res.valor ? moeda(res.valor) : '—') : `${numero(res.meses, 1)} meses`,
+      sub: res.meses === null ? (res.valor ? 'lance os gastos para ver quantos meses cobre' : 'classe "Reserva de emergência" no Patrimônio') : `${moeda(res.valor)} · meta de ${numero(pat.metaMeses)} meses`, est: estRes },
+    { id: 'endividamento', rot: 'Endividamento', val: endiv === null ? '—' : pctTxt(endiv), cls: estadoEndividamento(endiv) === 'crit' ? 'neg' : '',
+      sub: endiv === null ? 'sem dados no Patrimônio' : r.dividas ? `dívidas ${moeda(r.dividas)} sobre ${moeda(r.ativos)} de bens` : 'nenhuma dívida registrada', est: estadoEndividamento(endiv) },
+    { id: 'comprometido', rot: 'Comprometido à frente', val: comp.length ? moeda(totComp) : '—',
+      sub: !comp.length ? 'só no mês atual ou futuro' : pctComp !== null ? `${pctTxt(pctComp)} da renda média por mês, nos próximos 6 meses` : 'parcelas e contas dos próximos 6 meses', est: estadoComprometido(pctComp) },
+    { id: 'rentabilidade', rot: 'Rendimento dos investimentos', val: apl ? pctSinal(apl.pct, 1) : '—', cls: apl ? clsValor(apl.ganho) : '',
+      sub: apl ? `${moedaSinal(apl.ganho)} desde a aplicação` : 'informe o valor inicial investido', est: apl ? (apl.ganho >= 0 ? 'ok' : 'crit') : 'neutro' },
+    { id: 'credito', rot: 'Compras no crédito', val: T.sai ? pctTxt(T.cred / T.sai) : '—',
+      sub: T.sai ? `${moeda(T.cred)} no crédito · ${moeda(T.din)} em dinheiro` : 'sem saídas no mês' },
+  ];
+  const crit = kpis.filter(k => k.est === 'crit'), lim = kpis.filter(k => k.est === 'lim');
+  const nomes = l => l.map(k => k.rot.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' e $1');
+  const alerta = !T.n && !r.temDados ? ['neutro', `Ainda não há dados para ${esc(nomeMes(m))}. Lance entradas e saídas e cadastre seu patrimônio para ver a avaliação completa.`]
+    : crit.length ? ['crit', `<b>${numero(crit.length)} ${crit.length === 1 ? 'indicador pede' : 'indicadores pedem'} atenção:</b> ${esc(nomes(crit))}.${lim.length ? ` No limite: ${esc(nomes(lim))}.` : ''}`]
+    : lim.length ? ['lim', `<b>No limite:</b> ${esc(nomes(lim))}. Os demais indicadores estão em dia.`]
+    : ['ok', `Todos os indicadores avaliados estão em dia em ${esc(nomeMes(m))}.`];
+
+  // ---- calendário
+  const temConta = rAnt.linhas.some(l => l.item.grupo === 'conta');
+  const cal = calendario(st.tx, m, hoje, temConta ? rAnt.grupos.conta : 0);
+  if (!st.pnDia || !st.pnDia.startsWith(m)) st.pnDia = corrente ? hoje : '';
+  const celula = d => {
+    const tom = !d.n ? '' : d.mov > 0 ? 'pn-dia-ent' : d.mov < 0 ? 'pn-dia-sai' : '';
+    return `<button class="pn-dia ${tom} ${d.previsto ? 'pn-dia-prev' : ''} ${d.hoje ? 'pn-dia-hoje' : ''} ${d.iso === st.pnDia ? 'pn-dia-sel' : ''}" data-acao="pn-dia" data-iso="${d.iso}"
+      aria-label="${esc(dataLonga(d.iso))}: ${d.n ? `movimento ${moedaSinal(d.mov)}, ` : ''}saldo ${moedaSinal(d.saldo)}${d.previsto ? ' (previsto)' : ''}">
+      <span class="pn-dia-n">${d.dia}</span>
+      <span class="pn-dia-mov ${clsValor(d.mov)}">${d.n ? (d.mov > 0 ? '+' : d.mov < 0 ? '-' : '') + curtoCal(Math.abs(d.mov)) : ''}</span>
+      <span class="pn-dia-saldo ${d.saldo < 0 ? 'neg' : ''}">${curtoCal(d.saldo)}</span>
+    </button>`;
+  };
+  const algumPrev = cal.dias.some(d => d.previsto && d.n);
+
+  // ---- composição das entradas
+  let destino = '';
+  if (T.ent > 0 || T.sai > 0) {
+    const sobra = Math.max(0, T.saldo), falta = Math.max(0, -T.saldo);
+    const totalBarra = arred(T.consumo + T.aportes + sobra);
+    const fat = [['Gastos', T.consumo, 'neg'], ['Investido', T.aportes, 'acc'], ['Sobrou', sobra, 'pos']].filter(x => x[1] > 0);
+    destino = `<section class="card">
+      <h2 class="sec">Para onde foram as entradas</h2>
+      <div class="pn-pilha" role="img" aria-label="${fat.map(f => `${f[0]} ${moeda(f[1])}`).join(', ')}">
+        ${fat.map(f => `<span class="pn-fatia pn-${f[2]}" style="flex:${f[1]}"></span>`).join('')}
+      </div>
+      <div class="pn-legenda">${fat.map(f => `<span><i class="pn-${f[2]}"></i>${f[0]} <b>${moeda(f[1])}</b> · ${pctTxt(totalBarra ? f[1] / totalBarra : 0)}</span>`).join('')}</div>
+      ${falta ? `<div class="alerta alerta-crit"><span>As saídas passaram as entradas em <b>${moeda(falta)}</b>: ${futuro ? 'vai sair' : 'saiu'} da reserva ou do saldo em conta.</span></div>` : ''}
+      ${T.sai ? `<h3 class="sub-sec">Como você pagou</h3>
+      <div class="pn-pilha">${[['cred', T.cred], ['din', T.din], ['sem', T.semForma]].filter(x => x[1] > 0).map(x => `<span class="pn-fatia pn-pag-${x[0]}" style="flex:${x[1]}"></span>`).join('')}</div>
+      <div class="pn-legenda">${[['cred', 'Crédito', T.cred], ['din', 'Dinheiro', T.din], ['sem', 'Sem forma', T.semForma]].filter(x => x[2] > 0).map(x => `<span><i class="pn-pag-${x[0]}"></i>${x[1]} <b>${moeda(x[2])}</b></span>`).join('')}</div>` : ''}
+      <p class="nota">Gastos são as saídas sem a categoria Investimentos; o que foi aplicado conta como dinheiro guardado.</p>
+    </section>`;
+  }
+
+  // ---- gastos por categoria × orçamento
+  const porCat = new Map();
+  for (const t of ts) if (t.valor < 0) porCat.set(t.categoria || 'Outros', arred((porCat.get(t.categoria || 'Outros') || 0) - t.valor));
+  for (const [c, v] of Object.entries(orc)) if (v > 0 && !porCat.has(c)) porCat.set(c, 0);
+  const cats = [...porCat].sort((a, b) => b[1] - a[1]);
+  const maxCat = Math.max(1, ...cats.map(([c, v]) => Math.max(v, orc[c] || 0)));
+  const catsHTML = cats.length ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Gastos por categoria × orçamento</h2></div>
+      <div class="pn-cats ${movimento() ? 'anim' : ''}" id="pnCats">
+        ${cats.map(([c, v]) => {
+          const o = orc[c] || 0, e = estadoOrc(v, o);
+          return `<button class="pn-cat" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(v)}${o ? ` de ${moeda(o)} orçados` : ''}">
+            <span class="pn-cat-nome">${esc(c)}</span>
+            <span class="pn-cat-trilha"><span class="pn-cat-fill pn-orc-${e}" style="--w:${(v / maxCat * 100).toFixed(1)}%"></span>${o ? `<span class="pn-cat-meta" style="left:${(o / maxCat * 100).toFixed(1)}%"></span>` : ''}</span>
+            <span class="pn-cat-val">${moeda(v)}<span class="pn-cat-sub">${o ? `de ${compacto(o)}` : 'sem orçamento'}</span></span>
+          </button>`;
+        }).join('')}
+      </div>
+      <div class="pn-legenda"><span><i class="pn-orc-ok"></i>dentro</span><span><i class="pn-orc-lim"></i>acima de 85%</span><span><i class="pn-orc-crit"></i>passou</span><span><i class="pn-meta-i"></i>orçado</span></div>
+    </section>` : '';
+
+  const temSerie = serie.some(x => !x.vazio);
+  $('#view').innerHTML = `
+    ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
+    <section class="card">
+      <p class="kpi-rot">Sua vida financeira em ${esc(nomeMes(m))}${futuro ? ' <span class="etq etq-agend">agendado</span>' : corrente ? ' até hoje' : ''}</p>
+      <div class="alerta alerta-${alerta[0]}" style="margin-top:8px"><span>${alerta[1]}</span></div>
+      <div class="pn-kpis">${kpis.map(kpiPainel).join('')}</div>
+      <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; dívidas abaixo de 30% dos bens; parcelas futuras abaixo de 30% da renda.</p>
+    </section>
+
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Calendário: saldo de cada dia</h2></div>
+      <p class="nota" style="margin-top:0">${temConta ? `Parte de <b>${moeda(cal.saldoInicial)}</b>, o saldo em contas de ${esc(nomeMes(ant))} no Patrimônio, e soma as entradas e saídas de cada dia.` : 'Soma as entradas e saídas do mês dia a dia, partindo de zero. Cadastre suas contas no Patrimônio para partir do saldo real.'}</p>
+      <div class="pn-cal-rola"><div class="pn-cal" role="grid" aria-label="Calendário de ${esc(nomeMes(m))}">
+        ${SEMANA.map(s => `<span class="pn-sem" aria-hidden="true">${s}</span>`).join('')}
+        ${'<span></span>'.repeat(cal.offset)}
+        ${cal.dias.map(celula).join('')}
+      </div></div>
+      <div class="pn-legenda"><span><i class="pn-leg-ent"></i>entrou mais</span><span><i class="pn-leg-sai"></i>saiu mais</span>${algumPrev || futuro ? '<span><i class="pn-leg-prev"></i>previsto</span>' : ''}</div>
+      <div id="pnDiaDet"></div>
+      <p class="nota">Em cada dia: o movimento (em cima) e o saldo ao fim do dia (embaixo), resumidos: 11,4k = R$ 11.400. Toque num dia para ver os lançamentos.${algumPrev ? ' Dias depois de hoje somam só o que já está agendado.' : ''}</p>
+    </section>
+
+    ${temSerie ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Entradas e saídas por mês</h2></div>
+      <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-pos"></i>Entradas</span><span><i class="pn-neg"></i>Saídas</span>${serie.at(-1).parcial ? '<span><i class="pn-leg-parc"></i>mês em curso</span>' : ''}</div>
+      <div class="graf" id="pnGrafES"></div>
+      <p class="nota">Últimos ${numero(serie.length)} ${serie.length === 1 ? 'mês' : 'meses'}${serie.at(-1).parcial ? '; o mês atual vai só até hoje' : ''}. Toque numa barra para ver o resultado do mês.</p>
+    </section>
+
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Taxa de poupança</h2></div>
+      <div class="graf" id="pnGrafPoup"></div>
+      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês. A linha tracejada marca a referência de 20%.${serie.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
+    </section>` : ''}
+
+    ${evo.length > 1 ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Evolução do patrimônio líquido</h2></div>
+      <div class="graf" id="pnGrafPat"></div>
+      <p class="nota">Bens e investimentos menos dívidas, pelo que foi informado na aba Patrimônio.</p>
+    </section>` : ''}
+
+    ${destino}
+    ${catsHTML}
+
+    ${totComp > 0 ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Compromissos dos próximos meses</h2></div>
+      <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-leg-prev"></i>previsto (parcelas e contas agendadas)</span>${renda.valor ? '<span><i class="pn-leg-ref"></i>renda média</span>' : ''}</div>
+      <div class="graf" id="pnGrafComp"></div>
+      <p class="nota">Total: ${moeda(totComp)}. Saídas já lançadas para cada mês. Os gastos do dia a dia desses meses ainda não aparecem.${renda.valor ? ` Renda média: ${moeda(renda.valor)} (${numero(renda.n)} ${renda.n === 1 ? 'mês' : 'meses'} anteriores).` : ''}</p>
+    </section>` : ''}
+
+    <p class="nota" style="padding:0 4px">Calculado com ${numero(T.n)} ${T.n === 1 ? 'lançamento' : 'lançamentos'} de ${esc(nomeMes(m))}${corrente ? ' até hoje' : ''} e com os valores da aba Patrimônio. O painel não sabe o saldo do banco: ele usa o que foi lançado e informado aqui.</p>
+  `;
+
+  renderDiaPainel();
+
+  // gráficos: desenhados agora e de novo quando a largura muda
+  const animar = movimento() && st.pnAnimado !== m;
+  st.pnAnimado = m;
+  st.pnDesenhar = (anim = false) => {
+    const g1 = $('#pnGrafES');
+    if (g1) desenharBarras(g1, {
+      rotulos: serie.map(x => mesRot(x.m)),
+      series: [{ nome: 'Entradas', cls: 'pos', valores: serie.map(x => x.ent) }, { nome: 'Saídas', cls: 'neg', valores: serie.map(x => x.sai) }],
+      parcial: serie.map(x => x.parcial), animar: anim,
+      aria: `Entradas e saídas dos últimos ${serie.length} meses`,
+      tip: i => { const x = serie[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Entradas <span class="pos">${moeda(x.ent)}</span> · saídas <span class="neg">${moeda(x.sai)}</span><br>Resultado <span class="${clsValor(x.saldo)}">${moedaSinal(x.saldo)}</span>`; },
+    });
+    const g2 = $('#pnGrafPoup');
+    if (g2) desenharLinha(g2, {
+      rotulos: serie.map(x => mesRot(x.m)),
+      valores: serie.map(x => (x.taxaPoupanca === null ? null : Math.round(x.taxaPoupanca * 1000) / 10)),
+      ref: { valor: 20, rotulo: 'referência 20%' }, ultimoParcial: serie.at(-1).parcial, animar: anim,
+      fmtEixo: v => `${numero(v)}%`, fmtFim: v => `${v > 0 ? '+' : ''}${numero(v, 1)}%`,
+      aria: 'Taxa de poupança por mês',
+      tip: i => { const x = serie[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Poupou <span class="${clsValor(x.poupanca)}">${moedaSinal(x.poupanca)}</span> de ${moeda(x.ent)} que entraram`; },
+    });
+    const g3 = $('#pnGrafPat');
+    if (g3) desenharLinha(g3, {
+      rotulos: evo.map(x => mesRot(x.m)), valores: evo.map(x => x.liquido), animar: anim,
+      fmtEixo: compacto, fmtFim: moedaSinal, aria: 'Evolução do patrimônio líquido',
+      tip: i => { const x = evo[i]; const d = i ? arred(x.liquido - evo[i - 1].liquido) : null; return `<b>${esc(nomeMes(x.m))}</b><br>Líquido <span class="${clsValor(x.liquido)}">${moedaSinal(x.liquido)}</span>${d !== null ? `<br>No mês: <span class="${clsValor(d)}">${moedaSinal(d)}</span>` : ''}`; },
+    });
+    const g4 = $('#pnGrafComp');
+    if (g4) desenharBarras(g4, {
+      rotulos: comp.map(x => mesRot(x.m)), series: [{ nome: 'Compromissos', cls: 'neg', valores: comp.map(x => x.tot) }],
+      previsto: comp.map(() => true), linhaRef: renda.valor || null, animar: anim,
+      aria: 'Saídas já agendadas nos próximos 6 meses',
+      tip: i => { const x = comp[i]; return `<b>${esc(nomeMes(x.m))}</b> · previsto<br><span class="neg">${moeda(x.tot)}</span> em ${numero(x.n)} ${x.n === 1 ? 'lançamento' : 'lançamentos'}${renda.valor ? `<br>${pctTxt(x.tot / renda.valor)} da renda média` : ''}`; },
+    });
+  };
+  st.pnDesenhar(animar);
+  const pc = $('#pnCats');
+  if (pc && pc.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => pc.classList.add('on')));
+}
+
+/** Lançamentos do dia escolhido no calendário. */
+function renderDiaPainel() {
+  const el = $('#pnDiaDet');
+  if (!el) return;
+  const iso = st.pnDia;
+  if (!iso) { el.innerHTML = ''; return; }
+  const doDia = st.tx.filter(t => t.data === iso);
+  const cal = el.closest('section').querySelector(`[data-iso="${iso}"]`);
+  const saldo = cal?.getAttribute('aria-label').match(/saldo (.*?)(?: \(previsto\))?$/)?.[1] || '';
+  const prev = iso > hojeISO();
+  el.innerHTML = `<div class="pn-det">
+    <div class="pn-det-cab"><b>${esc(dataLonga(iso))}</b>${prev ? ' <span class="etq etq-agend">previsto</span>' : ''}<span>saldo ao fim do dia <b class="mono">${esc(saldo)}</b></span></div>
+    ${doDia.length ? doDia.map(t => `<button class="item" data-acao="editar" data-id="${esc(t.id)}">
+      <span class="item-meio"><span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${rotuloParcela(t) ? `<span class="item-parc">${rotuloParcela(t)}</span>` : ''}</span>
+      <span class="item-sub" style="display:block">${esc([t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : ''].filter(Boolean).join(' · '))}</span></span>
+      <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span></button>`).join('') : '<p class="nota" style="margin:6px 0 0">Nenhum lançamento neste dia.</p>'}
+  </div>`;
 }
 
 // ------------------------------------------------------------ Orçamento
@@ -1410,6 +1664,12 @@ const acoes = {
     await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
     window.scrollTo({ top: 0 });
   },
+  'pn-dia': b => {
+    st.pnDia = st.pnDia === b.dataset.iso ? '' : b.dataset.iso;
+    document.querySelectorAll('.pn-dia-sel').forEach(x => x.classList.remove('pn-dia-sel'));
+    if (st.pnDia) b.classList.add('pn-dia-sel');
+    renderDiaPainel();
+  },
   'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
   'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
@@ -1691,6 +1951,7 @@ function iniciar() {
     larg = innerWidth;
     const g = $('#grafSaldo');
     if (g && st.grafPontos) desenharSaldo(g, st.grafPontos, { animar: false });
+    if (st.aba === 'painel' && st.pnDesenhar) st.pnDesenhar(false);
   });
 
   // novos avisos: ao voltar para o app e a cada 30 s com o app aberto
