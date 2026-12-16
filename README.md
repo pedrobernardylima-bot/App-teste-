@@ -15,6 +15,11 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   Na nuvem, rode o `schema.sql` atualizado uma vez (pode repetir, não apaga nada).
 - **Categorias de entrada próprias**: ao escolher Entrada, o lançamento mostra Salário, Rendimentos, Décimo terceiro e
   Férias (mais Transferências e Outros). Em Ajustes você cria categorias novas de saída ou de entrada.
+- **Patrimônio e investimentos**: cadastre contas, investimentos (renda fixa, Tesouro, ações, FIIs, previdência, cripto…),
+  bens e dívidas, e atualize os saldos uma vez por mês. Mostra o patrimônio líquido e sua evolução, a divisão dos
+  investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)
+  e quantos meses de gastos a reserva de emergência cobre. Fica salvo junto das preferências: na nuvem, não precisa
+  rodar nada novo no Supabase.
 - Regras de categoria que aprendem com você, exportação para planilha (CSV) e backup.
 
 É um site estático (HTML, CSS e JavaScript, sem etapa de build) que se instala na Tela de Início como um app (PWA).

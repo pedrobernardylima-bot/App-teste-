@@ -241,11 +241,13 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;justify-content:center;
   background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
   border-top:1px solid var(--line);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.tab{position:relative;flex:1;max-width:160px;height:var(--tabs-h);border:0;background:none;color:var(--faint);
+.tab{position:relative;flex:1 1 0;min-width:0;padding:0;white-space:nowrap;overflow:hidden;max-width:160px;height:var(--tabs-h);border:0;background:none;color:var(--faint);
   font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
 .tab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tab.on{color:var(--accent)}
 @media (max-width:400px){ .tab{font-size:10px} .tab svg{width:21px;height:21px} }
+.rot-curto{display:none}
+@media (max-width:380px){ .tab .rot-longo{display:none} .tab .rot-curto{display:inline} .tab{font-size:9.5px;letter-spacing:-.01em} }
 .tab-badge{position:absolute;top:7px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
   background:var(--amb);color:#fff;font-size:10.5px;line-height:18px;text-align:center}
 .fab{position:fixed;z-index:25;right:max(16px, env(safe-area-inset-right));bottom:calc(var(--tabs-h) + 14px + env(safe-area-inset-bottom));
@@ -317,3 +319,25 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   .campo-n{flex:1 1 auto}
 }
 .sub-sec{font-size:12px;font-weight:600;color:var(--muted);margin:12px 0 6px}
+
+/* ---------- patrimônio ---------- */
+.seg4{grid-template-columns:repeat(4,1fr)}
+.seg4 .seg-op span{padding-left:2px;padding-right:2px}
+.bar-fill.pat{background:linear-gradient(90deg,#22D3EE,var(--accent))}
+.bar-atual .bar-nome{font-weight:700;color:var(--fg)}
+.bar-atual{background:var(--line2);border-radius:8px;padding-left:6px;padding-right:6px;margin:0 -6px;width:calc(100% + 12px)}
+.pat-meta{display:inline-flex;align-items:center;gap:6px}
+.pat-meta select{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:3px 6px;background:var(--surface);color:var(--fg)}
+.pat-tot{float:right;font-family:var(--m);font-weight:500;color:var(--muted)}
+.pat-tot.neg{color:var(--neg)}
+.item-ic.pat-ic-investimento{background:var(--accent-s);color:var(--accent)}
+.item-ic.pat-ic-divida{background:var(--neg-s);color:var(--neg)}
+.item-ic.pat-ic-bem{background:var(--amb-s);color:var(--amb)}
+.item-tit .etq{margin-left:6px}
+@media (max-width:380px){.seg4 .seg-op span{font-size:12.5px}}
+
+/* lista do patrimônio: etiqueta na linha de baixo; sem ícone em tela estreita para o nome caber */
+.pat-lista .item-sub .etq{margin:0 6px 0 0;vertical-align:1px}
+@media (max-width:380px){ .pat-lista .item-ic{display:none} }
+.pat-aloc .orc-item{cursor:default}
+.orc-fill.pat-fill{background:linear-gradient(90deg,#22D3EE,var(--accent))}

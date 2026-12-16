@@ -36,8 +36,9 @@
 
   <nav class="tabs" aria-label="Seções">
     <button data-aba="resumo" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-7M22 19H2"/></svg>Resumo</button>
-    <button data-aba="lancamentos" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Lançamentos</button>
+    <button data-aba="lancamentos" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span class="rot-longo">Lançamentos</span><span class="rot-curto" aria-hidden="true">Extrato</span></button>
     <button data-aba="orcamento" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9v9h9Z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15V3.5Z"/></svg>Orçamento</button>
+    <button data-aba="patrimonio" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>Patrimônio</button>
     <button data-aba="capturas" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>Capturas<span class="tab-badge" id="badgeRevisar" hidden></span></button>
     <button data-aba="ajustes" class="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>Ajustes</button>
   </nav>
@@ -91,6 +92,36 @@
       <div class="sheet-acoes">
         <button type="button" class="btn btn-perigo" id="txExcluir" hidden>Excluir</button>
         <button type="submit" class="btn btn-prim" id="txSalvar">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgPat" class="sheet" aria-labelledby="patTitulo">
+    <form id="formPat" method="dialog" novalidate>
+      <div class="sheet-cab">
+        <h2 id="patTitulo">Novo item</h2>
+        <button type="button" class="btn-icone" id="patFechar" aria-label="Fechar">×</button>
+      </div>
+      <div class="seg seg4" role="radiogroup" aria-label="Tipo do item">
+        <label class="seg-op seg-modo"><input type="radio" name="grupo" value="investimento" checked><span>Investimento</span></label>
+        <label class="seg-op seg-modo"><input type="radio" name="grupo" value="conta"><span>Conta</span></label>
+        <label class="seg-op seg-modo"><input type="radio" name="grupo" value="bem"><span>Bem</span></label>
+        <label class="seg-op seg-saida"><input type="radio" name="grupo" value="divida"><span>Dívida</span></label>
+      </div>
+      <label class="campo"><span>Nome</span><input name="nome" autocomplete="off" maxlength="60"></label>
+      <div class="campo-linha">
+        <label class="campo"><span>Classe</span><select name="classe"></select></label>
+        <label class="campo"><span>Instituição</span><input name="instituicao" autocomplete="off" placeholder="Opcional" maxlength="40"></label>
+      </div>
+      <label class="campo campo-valor">
+        <span id="patValorRot">Valor</span>
+        <div class="valor-wrap"><span class="valor-rs">R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
+      </label>
+      <p class="tx-origem" id="patHist" hidden></p>
+      <p class="erro-campo" id="patErro" role="alert" hidden></p>
+      <div class="sheet-acoes">
+        <button type="button" class="btn btn-perigo" id="patExcluir" hidden>Excluir</button>
+        <button type="submit" class="btn btn-prim" id="patSalvar">Salvar</button>
       </div>
     </form>
   </dialog>

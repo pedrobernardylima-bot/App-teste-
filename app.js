@@ -1,6 +1,6 @@
 import {
   moeda, moedaSinal, numero, arred, parseValorBR, hojeISO, mesISO, nomeMes, dataLonga, dataCurta, momento,
-  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken,
+  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev,
 } from './format.js';
 import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
 import { interpretar } from './parser.js';
@@ -8,9 +8,13 @@ import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store
 import { processarPendentes } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
 import { gerarSerie, rotuloParcela, estaEProximas, descreverSerie } from './recorrencia.js';
+import {
+  GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
+  rendimentoEstimado, definirValor, reserva,
+} from './patrimonio.js';
 
-const VERSAO = '1.4.0';
-const ABAS = ['resumo', 'lancamentos', 'orcamento', 'capturas', 'ajustes'];
+const VERSAO = '1.5.0';
+const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -22,8 +26,9 @@ const st = {
   aba: 'resumo',
   tx: [],
   caps: [],
-  prefs: { categorias: [...CATEGORIAS_PADRAO], categoriasEntrada: [...CATEGORIAS_ENTRADA_PADRAO], regras: [], orcamento: {}, orcamentoMes: {} },
+  prefs: { categorias: [...CATEGORIAS_PADRAO], categoriasEntrada: [...CATEGORIAS_ENTRADA_PADRAO], regras: [], orcamento: {}, orcamentoMes: {}, patrimonio: normalizarPatrimonio(null) },
   orcEditando: false,
+  patEditando: false,
   token: '',
   busca: '',
   filtro: 'todos',
@@ -52,6 +57,7 @@ async function carregar({ silencioso = false } = {}) {
       regras: prefs.regras || [],
       orcamento: prefs.orcamento && typeof prefs.orcamento === 'object' ? prefs.orcamento : {},
       orcamentoMes: prefs.orcamentoMes && typeof prefs.orcamentoMes === 'object' ? prefs.orcamentoMes : {},
+      patrimonio: normalizarPatrimonio(prefs.patrimonio),
     };
     if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
     if (caps.some(c => c.status === 'pendente')) {
@@ -134,10 +140,10 @@ function restaurarRascunhos() {
 
 function render() {
   atualizarChip();
-  const mesTela = st.aba === 'resumo' || st.aba === 'lancamentos' || st.aba === 'orcamento';
+  const mesTela = ['resumo', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
   $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : (st.aba === 'capturas' ? 'Capturas' : 'Ajustes');
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
-  $('#btnNovo').hidden = !mesTela;
+  $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio';
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
   const nRev = st.caps.filter(c => c.status === 'revisar').length;
   const badge = $('#badgeRevisar');
@@ -146,7 +152,7 @@ function render() {
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ resumo: renderResumo, lancamentos: renderLancamentos, orcamento: renderOrcamento, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
+  ({ resumo: renderResumo, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
   restaurarRascunhos();
   if (animarAba) {
     st.abaAnimada.add(st.aba);
@@ -802,6 +808,245 @@ function guiaAtalho(corpo) {
   </details>`;
 }
 
+// ------------------------------------------------------------ Patrimônio
+
+const LS_PAT_RASCUNHO = 'fin:rascunho-pat:v1';
+function lerRascunhoPat() { try { return JSON.parse(localStorage.getItem(LS_PAT_RASCUNHO) || 'null'); } catch { return null; } }
+function gravarRascunhoPat(r) { try { if (r) localStorage.setItem(LS_PAT_RASCUNHO, JSON.stringify(r)); else localStorage.removeItem(LS_PAT_RASCUNHO); } catch { /* ignora */ } }
+
+const mesCurtoPat = m => `${mesAbrev(Number(m.slice(5, 7)))}/${m.slice(2, 4)}`;
+const nomeMesSo = m => nomeMes(m).split(' ')[0];
+
+/** Gasto médio mensal (saídas, sem aplicações) nos 3 meses anteriores que têm lançamentos. */
+function gastoMedioMensal(m) {
+  const meses = [1, 2, 3].map(i => somarMes(m, -i)).filter(k => txDoMes(k).length);
+  if (!meses.length) return { valor: 0, n: 0 };
+  const soma = meses.reduce((s, k) => s + txDoMes(k).filter(t => t.valor < 0 && t.categoria !== 'Investimentos').reduce((a, t) => a - t.valor, 0), 0);
+  return { valor: arred(soma / meses.length), n: meses.length };
+}
+
+/** Aplicações (saídas) e resgates (entradas) da categoria Investimentos no mês. */
+function movInvestimentos(m) {
+  let aportes = 0, resgates = 0;
+  for (const t of txDoMes(m)) if (t.categoria === 'Investimentos') { if (t.valor < 0) aportes -= t.valor; else resgates += t.valor; }
+  return { aportes: arred(aportes), resgates: arred(resgates) };
+}
+
+async function salvarPatrimonio(itens, msg) {
+  st.prefs.patrimonio = { ...st.prefs.patrimonio, itens };
+  await salvarPrefs();
+  if (msg) toast(msg);
+  render();
+}
+
+function renderPatrimonio() {
+  const pat = st.prefs.patrimonio;
+  const m = st.mes;
+  let rasc = lerRascunhoPat();
+  if (rasc && rasc.mes !== m) { gravarRascunhoPat(null); rasc = null; st.patEditando = false; }
+  if (rasc) st.patEditando = true;
+  if (st.patEditando && pat.itens.length) { renderPatrimonioEdicao(rasc?.valores || {}); return; }
+  st.patEditando = false;
+
+  const r = resumoMes(pat.itens, m);
+  if (!r.temDados) {
+    const ini = primeiroMes(pat.itens);
+    $('#view').innerHTML = `
+      <section class="card">
+        <h2 class="sec">Patrimônio e investimentos</h2>
+        ${ini ? `<p class="texto"><strong>Não há valores até ${esc(nomeMes(m))}.</strong> O primeiro registro é de ${esc(nomeMes(ini))}.</p>
+          <div class="btns"><button class="btn" data-acao="ir-mes" data-mes="${ini}">Ir para ${esc(nomeMes(ini))}</button><button class="btn btn-prim" data-acao="pat-novo">Adicionar item</button></div>`
+        : `<p class="texto"><strong>Registre o que você tem e o que deve.</strong> Contas, investimentos (CDB, Tesouro, ações, FIIs, previdência, cripto), bens como imóvel e carro, e dívidas como financiamentos.</p>
+          <p class="texto">Uma vez por mês, atualize os saldos. O app mostra o patrimônio líquido, quanto ele cresceu, como seus investimentos estão divididos, quanto renderam descontando os aportes e se a reserva de emergência cobre seus gastos.</p>
+          <div class="btns"><button class="btn btn-prim" data-acao="pat-novo">Adicionar primeiro item</button></div>`}
+      </section>`;
+    return;
+  }
+
+  const ant = somarMes(m, -1);
+  const rAnt = resumoMes(pat.itens, ant);
+  const varLiq = rAnt.temDados ? arred(r.liquido - rAnt.liquido) : null;
+  const futuro = m > mesISO();
+  const mov = movInvestimentos(m);
+  const rend = rendimentoEstimado(pat.itens, m, mov.aportes, mov.resgates);
+  const aloc = alocacao(pat.itens, m);
+  const evo = evolucao(pat.itens, m, 12);
+  const gasto = gastoMedioMensal(m);
+  const res = reserva(pat.itens, m, gasto.valor, pat.metaMeses);
+
+  let alerta;
+  if (futuro) alerta = ['neutro', `Mês futuro: os valores repetem o último informado de cada item.`];
+  else if (varLiq === null) alerta = ['neutro', `Primeiro mês registrado. A variação aparece a partir de ${esc(nomeMes(somarMes(m, 1)))}.`];
+  else if (varLiq >= 0) alerta = ['ok', `O patrimônio líquido ${varLiq ? `cresceu <b>${moeda(varLiq)}</b>${rAnt.liquido > 0 ? ` (${numero(varLiq / rAnt.liquido * 100, 1)}%)` : ''}` : 'ficou igual'} em relação a ${esc(nomeMes(ant))}.`];
+  else alerta = ['crit', `O patrimônio líquido caiu <b>${moeda(-varLiq)}</b>${rAnt.liquido > 0 ? ` (${numero(-varLiq / rAnt.liquido * 100, 1)}%)` : ''} em relação a ${esc(nomeMes(ant))}.`];
+
+  const maxEvo = Math.max(...evo.map(x => Math.abs(x.liquido)), 1);
+  const linhasGrupo = g => r.linhas.filter(l => l.item.grupo === g).sort((a, b) => b.valor - a.valor);
+  const estRes = res.meses === null ? null : res.meses >= pat.metaMeses ? 'ok' : res.meses >= Math.min(3, pat.metaMeses / 2) ? 'lim' : 'crit';
+
+  $('#view').innerHTML = `
+    <section class="card">
+      <p class="kpi-rot">Patrimônio líquido${futuro ? ' previsto' : ''}</p>
+      <p class="kpi-big ${r.liquido < 0 ? 'neg' : ''}"><span class="conta-num" id="kPat">${moeda(r.liquido)}</span></p>
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-rot">Investimentos</div><div class="kpi-val">${moeda(r.grupos.investimento)}</div></div>
+        <div class="kpi"><div class="kpi-rot">Contas e bens</div><div class="kpi-val">${moeda(arred(r.grupos.conta + r.grupos.bem))}</div><div class="kpi-sub">contas ${moeda(r.grupos.conta)} · bens ${moeda(r.grupos.bem)}</div></div>
+        <div class="kpi"><div class="kpi-rot">Dívidas</div><div class="kpi-val ${r.dividas ? 'neg' : ''}">${r.dividas ? `-${moeda(r.dividas)}` : moeda(0)}</div>${r.ativos ? `<div class="kpi-sub">${numero(r.dividas / r.ativos * 100)}% do que você tem</div>` : ''}</div>
+      </div>
+      <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
+      ${r.nRepetidos && !futuro ? `<p class="nota">${numero(r.nRepetidos)} ${r.nRepetidos === 1 ? 'item está' : 'itens estão'} com o último valor informado, não o de ${esc(nomeMesSo(m))}. <button class="link" data-acao="pat-atualizar">Atualizar saldos</button></p>` : ''}
+    </section>
+
+    ${aloc.length ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Investimentos por classe</h2><span class="nota" style="margin:0">${moeda(r.grupos.investimento)}</span></div>
+      <div class="orc-lista pat-aloc ${movimento() ? 'anim' : ''}" id="barrasAloc">
+        ${aloc.map(a => `<div class="orc-item"><span class="orc-cab"><span class="orc-nome">${esc(a.classe)}</span><span class="orc-val"><b>${moeda(a.valor)}</b> · ${numero(Math.round(a.pct * 100))}%</span></span><span class="orc-trilha"><span class="orc-fill pat-fill" style="--w:${(a.pct * 100).toFixed(1)}%"></span></span></div>`).join('')}
+      </div>
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-rot">Aplicado no mês</div><div class="kpi-val">${moeda(mov.aportes)}</div><div class="kpi-sub">${mov.resgates ? `resgatado ${moeda(mov.resgates)} · ` : ''}categoria Investimentos</div></div>
+        <div class="kpi"><div class="kpi-rot">Rendimento estimado</div><div class="kpi-val ${rend ? clsValor(rend.rend) : ''}">${rend ? moedaSinal(rend.rend) : '—'}</div><div class="kpi-sub">${rend ? `${numero(rend.pct * 100, 2)}% no mês` : `atualize ${esc(nomeMesSo(m))} e ${esc(nomeMesSo(ant))}`}</div></div>
+      </div>
+      <p class="nota">Rendimento estimado = saldo dos investimentos agora − saldo do mês anterior − o que você aplicou + o que resgatou. Para entrar na conta, lance as aplicações como saída e os resgates como entrada, na categoria Investimentos.</p>
+    </section>` : ''}
+
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Reserva de emergência</h2>
+        <label class="pat-meta"><span class="nota" style="margin:0">Meta</span><select id="patMeta" aria-label="Meta da reserva em meses de gastos">${[3, 6, 12].map(n => `<option value="${n}" ${n === pat.metaMeses ? 'selected' : ''}>${n} meses</option>`).join('')}</select></label></div>
+      ${!res.valor ? `<p class="texto">Nenhum investimento marcado como "Reserva de emergência". Ao adicionar ou editar um investimento, escolha essa classe para acompanhar aqui.${gasto.n ? ` Com seus gastos, a meta de ${numero(pat.metaMeses)} meses seria <b>${moeda(res.meta)}</b>.` : ''}</p>`
+      : !gasto.n ? `<p class="texto">Você tem <b>${moeda(res.valor)}</b> de reserva. Lance seus gastos para ver quantos meses ela cobre.</p>`
+      : `<div class="orc-cab"><span class="orc-nome">${moeda(res.valor)}</span><span class="orc-val">cobre <b>${numero(res.meses, 1)}</b> ${res.meses >= 0.95 && res.meses < 1.05 ? 'mês' : 'meses'}</span></div>
+        <span class="orc-trilha"><span class="orc-fill ${{ ok: 'orc-ok', lim: 'orc-lim', crit: 'orc-crit' }[estRes]}" style="--w:${Math.min(100, res.valor / res.meta * 100).toFixed(1)}%"></span></span>
+        <span class="orc-sub">Meta ${moeda(res.meta)} · ${numero(Math.min(999, Math.round(res.valor / res.meta * 100)))}%</span>
+        <div class="alerta alerta-${estRes}"><span>${res.falta ? `Faltam <b>${moeda(res.falta)}</b> para cobrir ${numero(pat.metaMeses)} meses de gastos.` : `A reserva já cobre a meta de ${numero(pat.metaMeses)} meses.`}</span></div>
+        <p class="nota">Gasto médio de ${moeda(gasto.valor)} por mês, ${gasto.n === 1 ? 'pelo último mês' : `pela média dos últimos ${numero(gasto.n)} meses`} com lançamentos (sem as aplicações).</p>`}
+    </section>
+
+    ${evo.length > 1 ? `<section class="card">
+      <h2 class="sec">Evolução do patrimônio líquido</h2>
+      <div class="bars ${movimento() ? 'anim' : ''}" id="barrasEvo">
+        ${evo.map(x => `<button class="bar ${x.m === m ? 'bar-atual' : ''}" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(x.liquido)}"><span class="bar-nome">${mesCurtoPat(x.m)}</span><span class="bar-trilha"><span class="bar-fill ${x.liquido >= 0 ? 'pat' : ''}" style="--w:${(Math.abs(x.liquido) / maxEvo * 100).toFixed(1)}%"></span></span><span class="bar-val ${x.liquido < 0 ? 'neg' : ''}">${moeda(x.liquido)}</span></button>`).join('')}
+      </div>
+      <p class="nota">Bens e investimentos menos dívidas, ao fim de cada mês. Meses sem atualização repetem o último valor de cada item. Toque num mês para abrir.</p>
+    </section>` : ''}
+
+    <section class="card pat-lista">
+      <div class="sec-linha"><h2 class="sec">Itens em ${esc(nomeMesSo(m))}</h2><button class="link" data-acao="pat-atualizar">Atualizar saldos</button></div>
+      ${ORDEM_GRUPOS.filter(g => linhasGrupo(g).length).map(g => `
+        <h3 class="sub-sec">${GRUPOS[g].nome} <span class="pat-tot ${g === 'divida' ? 'neg' : ''}">${g === 'divida' ? '-' : ''}${moeda(r.grupos[g])}</span></h3>
+        ${linhasGrupo(g).map(l => `<button class="item ${l.valor === 0 ? 'agendado' : ''}" data-acao="pat-editar" data-id="${esc(l.item.id)}">
+          <span class="item-ic pat-ic-${g}" aria-hidden="true">${esc(l.item.classe.slice(0, 2))}</span>
+          <span class="item-meio">
+            <span class="item-tit" style="display:block">${esc(l.item.nome)}</span>
+            <span class="item-sub" style="display:block">${l.repetido ? `<span class="etq etq-cinza">valor de ${mesCurtoPat(l.mesRef)}</span>` : ''}${esc([l.item.classe, l.item.instituicao].filter(Boolean).join(' · '))}</span>
+          </span>
+          <span class="item-val ${g === 'divida' && l.valor ? 'neg' : ''}">${g === 'divida' && l.valor ? '-' : ''}${moeda(l.valor)}</span>
+        </button>`).join('')}`).join('')}
+      <div class="btns" style="margin-top:12px"><button class="btn btn-prim btn-peq" data-acao="pat-novo">Adicionar item</button></div>
+    </section>`;
+
+  contaAte($('#kPat'), r.liquido, 'pat', moeda);
+  for (const id of ['#barrasAloc', '#barrasEvo']) {
+    const b = $(id);
+    if (b?.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
+  }
+}
+
+function renderPatrimonioEdicao(rasc) {
+  const m = st.mes;
+  const r = resumoMes(st.prefs.patrimonio.itens, m);
+  const porId = new Map(r.linhas.map(l => [l.item.id, l]));
+  const campo = item => {
+    if (item.id in rasc) return rasc[item.id];
+    const v = item.valores[m];
+    return v !== undefined ? String(v).replace('.', ',') : '';
+  };
+  $('#btnNovo').hidden = true;
+  $('#view').innerHTML = `
+    <section class="card">
+      <h2 class="sec">Atualizar saldos · ${esc(nomeMes(m))}</h2>
+      <p class="texto">Informe quanto cada item vale agora (o saldo da corretora, do banco ou quanto falta pagar na dívida). Deixe em branco para manter o último valor informado.</p>
+      ${ORDEM_GRUPOS.map(g => {
+        const itens = st.prefs.patrimonio.itens.filter(i => i.grupo === g);
+        if (!itens.length) return '';
+        return `<h3 class="sub-sec">${GRUPOS[g].nome}</h3><div class="orc-form">${itens.map(i => {
+          const l = porId.get(i.id);
+          const ultimo = l && l.mesRef !== m ? `${moeda(l.valor)} em ${mesCurtoPat(l.mesRef)}` : '';
+          return `<label class="orc-campo">
+            <span class="orc-campo-nome">${esc(i.nome)}${ultimo ? `<span class="orc-media">último ${ultimo}</span>` : ''}</span>
+            <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input data-pat-id="${esc(i.id)}" inputmode="decimal" autocomplete="off" placeholder="${l ? esc(String(l.valor).replace('.', ',')) : '—'}" value="${esc(campo(i))}" aria-label="Valor de ${esc(i.nome)} em ${esc(nomeMes(m))}"></span>
+          </label>`;
+        }).join('')}</div>`;
+      }).join('')}
+      <p class="erro-campo" id="patSaldosErro" role="alert" hidden></p>
+      <div class="orc-acoes">
+        <button class="btn btn-prim" data-acao="pat-salvar-saldos">Salvar saldos de ${esc(nomeMesSo(m))}</button>
+        <button class="btn" data-acao="pat-cancelar">Cancelar</button>
+      </div>
+    </section>`;
+}
+
+function rascunhoPatAtual() {
+  const r = {};
+  document.querySelectorAll('[data-pat-id]').forEach(i => { r[i.dataset.patId] = i.value; });
+  return r;
+}
+
+// diálogo de item
+let patCtx = null;
+
+function preencherClassesPat(grupo, atual) {
+  const sel = $('#formPat').classe;
+  sel.innerHTML = CLASSES[grupo].map(c => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  $('#patValorRot').textContent = `${grupo === 'divida' ? 'Quanto falta pagar' : 'Valor'} em ${nomeMes(st.mes)}`;
+  $('#formPat').nome.placeholder = { investimento: 'Ex.: CDB Banco X, Tesouro Selic', conta: 'Ex.: Nubank, carteira', bem: 'Ex.: Apartamento, Carro', divida: 'Ex.: Financiamento do carro' }[grupo];
+}
+
+function abrirPat(item = null) {
+  const f = $('#formPat');
+  f.reset();
+  patCtx = { item };
+  $('#patErro').hidden = true;
+  $('#patTitulo').textContent = item ? 'Editar item' : 'Novo item';
+  $('#patExcluir').hidden = !item;
+  const grupo = item?.grupo || 'investimento';
+  f.grupo.value = grupo;
+  preencherClassesPat(grupo, item?.classe);
+  f.nome.value = item?.nome || '';
+  f.instituicao.value = item?.instituicao || '';
+  const v = item ? valorNoMes(item, st.mes) : null;
+  f.valor.value = v ? v.valor.toFixed(2).replace('.', ',') : '';
+  $('#patHist').hidden = !item;
+  if (item) {
+    const hist = Object.entries(item.valores).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 6);
+    $('#patHist').innerHTML = hist.length ? `Últimos valores: ${hist.map(([k, x]) => `${mesCurtoPat(k)} ${moeda(x)}`).join(' · ')}` : '';
+  }
+  $('#dlgPat').showModal();
+  if (!item) f.nome.focus();
+}
+
+async function salvarPat(e) {
+  e.preventDefault();
+  const f = $('#formPat');
+  const err = $('#patErro');
+  const nome = f.nome.value.trim();
+  const v = parseValorBR(f.valor.value);
+  if (!nome) { err.textContent = 'Dê um nome ao item.'; err.hidden = false; f.nome.focus(); return; }
+  if (!Number.isFinite(v) || v < 0) { err.textContent = 'Informe o valor, como 15.000,00 (pode ser 0).'; err.hidden = false; f.valor.focus(); return; }
+  const base = patCtx?.item || { id: gerarId(), valores: {} };
+  const item = definirValor({ ...base, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim() }, st.mes, v);
+  const itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
+  $('#dlgPat').close();
+  await salvarPatrimonio(itens, patCtx?.item ? 'Item atualizado' : `"${nome}" adicionado ao patrimônio`);
+}
+
+async function excluirPat() {
+  const item = patCtx?.item;
+  if (!item) return;
+  if (!confirm(`Excluir "${item.nome}" e todo o histórico de valores? Se você vendeu ou quitou, prefira informar valor 0 neste mês: o histórico dos meses anteriores fica preservado.`)) return;
+  $('#dlgPat').close();
+  await salvarPatrimonio(st.prefs.patrimonio.itens.filter(i => i.id !== item.id), 'Item excluído');
+}
+
 // ------------------------------------------------------------ formulário
 
 let formCtx = null;
@@ -982,6 +1227,16 @@ async function importarBackup(e) {
     if (!lista.length && !j.prefs) throw new Error('O arquivo não tem lançamentos.');
     await store.salvarTransacoes(lista);
     if (j.prefs) {
+      // patrimônio: itens novos entram; para os que já existem, valores do backup preenchem os meses que faltam
+      const patImp = normalizarPatrimonio(j.prefs.patrimonio);
+      if (patImp.itens.length) {
+        const atuais = new Map(st.prefs.patrimonio.itens.map(i => [i.id, i]));
+        for (const i of patImp.itens) {
+          const a = atuais.get(i.id);
+          atuais.set(i.id, a ? { ...a, valores: { ...i.valores, ...a.valores } } : i);
+        }
+        st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: [...atuais.values()] };
+      }
       const imp = migrarCategorias(j.prefs);
       st.prefs.categoriasEntrada = [...new Set([...st.prefs.categoriasEntrada, ...imp.categoriasEntrada])];
       st.prefs.categorias = [...new Set([...st.prefs.categorias, ...imp.categorias])].filter(c => !st.prefs.categoriasEntrada.includes(c));
@@ -1055,6 +1310,29 @@ const acoes = {
     st.orcEditando = false; gravarRascunhoOrc(null);
     toast(msg);
     renderOrcamento(); window.scrollTo({ top: 0 });
+  },
+  'pat-novo': () => abrirPat(),
+  'pat-editar': b => { const i = st.prefs.patrimonio.itens.find(x => x.id === b.dataset.id); if (i) abrirPat(i); },
+  'pat-atualizar': () => { st.patEditando = true; gravarRascunhoPat(null); renderPatrimonio(); window.scrollTo({ top: 0 }); },
+  'pat-cancelar': () => { st.patEditando = false; gravarRascunhoPat(null); render(); },
+  'pat-salvar-saldos': async () => {
+    const vals = rascunhoPatAtual();
+    const erro = $('#patSaldosErro');
+    const ruins = Object.entries(vals).filter(([, t]) => t.trim() && !(parseValorBR(t) >= 0));
+    if (ruins.length) {
+      const nome = st.prefs.patrimonio.itens.find(i => i.id === ruins[0][0])?.nome;
+      erro.textContent = `Valor inválido em "${nome}". Use números, como 12.500,00.`; erro.hidden = false;
+      document.querySelector(`[data-pat-id="${ruins[0][0]}"]`)?.focus(); return;
+    }
+    let n = 0;
+    const itens = st.prefs.patrimonio.itens.map(i => {
+      const t = (vals[i.id] || '').trim();
+      if (!t) return i;
+      n++; return definirValor(i, st.mes, parseValorBR(t));
+    });
+    st.patEditando = false; gravarRascunhoPat(null);
+    await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
+    window.scrollTo({ top: 0 });
   },
   'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
   'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
@@ -1248,7 +1526,18 @@ function iniciar() {
     if (e.target.id === 'busca') { st.busca = e.target.value; renderLista(); }
     if (CAMPOS_RASCUNHO.includes(e.target.id)) guardarRascunho(e.target.id, e.target.value);
     if (e.target.dataset.orcCat !== undefined) { gravarRascunhoOrc({ mes: st.mes, valores: rascunhoOrcAtual() }); atualizarSomaOrc(); }
+    if (e.target.dataset.patId !== undefined) gravarRascunhoPat({ mes: st.mes, valores: rascunhoPatAtual() });
   });
+  view.addEventListener('change', async e => {
+    if (e.target.id === 'patMeta') {
+      st.prefs.patrimonio = { ...st.prefs.patrimonio, metaMeses: Number(e.target.value) };
+      await salvarPrefs(); render();
+    }
+  });
+  $('#formPat').addEventListener('submit', salvarPat);
+  $('#patFechar').addEventListener('click', () => $('#dlgPat').close());
+  $('#patExcluir').addEventListener('click', excluirPat);
+  $('#formPat').querySelectorAll('input[name=grupo]').forEach(x => x.addEventListener('change', () => preencherClassesPat($('#formPat').grupo.value)));
 
   addEventListener('hashchange', () => {
     const a = location.hash.slice(1);
@@ -1269,7 +1558,7 @@ function iniciar() {
     if (document.visibilityState === 'visible' && store.pronto()) carregar({ silencioso: true });
   });
   setInterval(() => {
-    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open) {
+    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open) {
       carregar({ silencioso: true });
     }
   }, 30000);
