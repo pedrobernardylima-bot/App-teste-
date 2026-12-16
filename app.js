@@ -13,7 +13,7 @@ import {
   rendimentoEstimado, definirValor, reserva,
 } from './patrimonio.js';
 
-const VERSAO = '1.6.5';
+const VERSAO = '1.6.6';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -140,6 +140,8 @@ function restaurarRascunhos() {
 
 function render() {
   atualizarChip();
+  // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
+  if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
   const mesTela = ['resumo', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
   $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : (st.aba === 'capturas' ? 'Capturas' : 'Ajustes');
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
@@ -1558,6 +1560,16 @@ function iniciar() {
     }
   }
   $('#dlgTx').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+  // botão Lançar: some enquanto a pessoa rola para baixo, para não ficar por cima dos números
+  let yAnt = scrollY;
+  addEventListener('scroll', () => {
+    const y = scrollY, fab = $('#btnNovo');
+    const noFim = innerHeight + y >= document.documentElement.scrollHeight - 40;
+    if (y < 60 || noFim || y < yAnt - 6) fab.classList.remove('fab-oculto');
+    else if (y > yAnt + 6) fab.classList.add('fab-oculto');
+    yAnt = y;
+  }, { passive: true });
 
   // campos de valor: pontos de milhar enquanto digita; ao sair, vírgula e centavos ("1.500,00")
   const campoValor = el => el instanceof HTMLInputElement && el.inputMode === 'decimal';
