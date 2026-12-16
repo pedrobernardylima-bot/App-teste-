@@ -80,3 +80,22 @@ test('resumo de liquidez e vencimentos', async () => {
   const v = vencimentos(it, '2026-12-16');
   assert.deepEqual(v.map(x => [x.item.nome, x.dias, x.vencido]), [['LCI', -15, true], ['CDB', 75, false]]);
 });
+
+test('valor inicial investido: normaliza, ganho e resumo', async () => {
+  const { normalizarPatrimonio, ganhoDesdeAplicacao, resumoAplicado } = await import('./patrimonio.js');
+  const p = normalizarPatrimonio({ itens: [
+    { id: 'a', nome: 'CDB', grupo: 'investimento', classe: 'Renda fixa', aplicado: '10000', valores: { '2026-01': 10500 } },
+    { id: 'b', nome: 'Ações', grupo: 'investimento', classe: 'Ações', aplicado: 5000, valores: { '2026-01': 4000 } },
+    { id: 'c', nome: 'Carro', grupo: 'bem', classe: 'Veículo', aplicado: 999, valores: { '2026-01': 1 } },
+    { id: 'd', nome: 'Zerado', grupo: 'investimento', classe: 'Ações', aplicado: 100, valores: { '2026-01': 0 } },
+    { id: 'e', nome: 'Sem', grupo: 'investimento', classe: 'Ações', aplicado: -5, valores: { '2026-01': 50 } },
+  ] });
+  assert.equal(p.itens[0].aplicado, 10000);
+  assert.equal(p.itens[2].aplicado, 0);
+  assert.equal(p.itens[4].aplicado, 0);
+  assert.deepEqual(ganhoDesdeAplicacao(p.itens[0], 10500), { aplicado: 10000, ganho: 500, pct: 0.05 });
+  assert.equal(ganhoDesdeAplicacao(p.itens[4], 50), null);
+  const r = resumoAplicado(p.itens, '2026-01');
+  assert.equal(r.aplicado, 15000); assert.equal(r.atual, 14500); assert.equal(r.ganho, -500); assert.equal(r.n, 2);
+  assert.equal(resumoAplicado(p.itens, '2025-12'), null);
+});
