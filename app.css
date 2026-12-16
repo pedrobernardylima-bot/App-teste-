@@ -236,6 +236,7 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
 .tab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tab.on{color:var(--accent)}
+@media (max-width:400px){ .tab{font-size:10px} .tab svg{width:21px;height:21px} }
 .tab-badge{position:absolute;top:7px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
   background:var(--amb);color:#fff;font-size:10.5px;line-height:18px;text-align:center}
 .fab{position:fixed;z-index:25;right:max(16px, env(safe-area-inset-right));bottom:calc(var(--tabs-h) + 14px + env(safe-area-inset-bottom));
@@ -246,6 +247,47 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   .fab{right:calc(50% - 430px + 16px)}
 }
 
+/* ---------- orçamento ---------- */
+.orc-item{display:block;width:100%;border:0;background:none;text-align:left;padding:12px 0;border-top:1px solid var(--line2)}
+.orc-item:first-child{border-top:0;padding-top:2px}
+.orc-cab{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.orc-nome{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.orc-val{font-family:var(--m);font-size:12.5px;color:var(--muted);white-space:nowrap}
+.orc-val b{color:var(--fg);font-weight:500}
+.orc-trilha{display:block;height:10px;border-radius:99px;background:var(--line2);overflow:hidden;margin:8px 0 5px}
+.orc-fill{display:block;height:100%;border-radius:99px;width:var(--w)}
+.orc-ok{background:linear-gradient(90deg,#34D399,var(--pos))}
+.orc-lim{background:linear-gradient(90deg,#FBBF24,var(--amb))}
+.orc-crit{background:linear-gradient(90deg,#F43F5E,var(--neg))}
+.orc-lista.anim .orc-fill{width:0;transition:width 1s cubic-bezier(.35,0,.2,1)}
+.orc-lista.anim.on .orc-fill{width:var(--w)}
+.orc-sub{display:block;font-size:12.5px;color:var(--muted)}
+.orc-item-sem{padding:9px 0}
+.orc-form{display:flex;flex-direction:column}
+.orc-origem{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;font-size:13px;color:var(--muted)}
+.orc-origem .etq{margin:0 6px 0 0}
+.orc-acoes{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+@media (min-width:621px){ .orc-acoes{flex-direction:row;justify-content:flex-end} }
+.orc-campo{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line2)}
+.orc-campo:first-child{border-top:0}
+.orc-campo-nome{font-weight:600;font-size:14.5px;min-width:0;display:flex;flex-direction:column}
+.orc-media{font-weight:400;font-size:12px;color:var(--muted)}
+.orc-campo-in{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--surface);flex:none;width:150px}
+.orc-campo-in:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-s)}
+.orc-campo-in .valor-rs{font-size:14px}
+.orc-campo-in input{border:0;outline:none;background:none;width:100%;min-width:0;min-height:42px;font-size:16px;font-variant-numeric:tabular-nums;text-align:right}
+
+/* topo em tela estreita: o nome do mês cabe inteiro; o chip vira só a bolinha de estado */
+@media (max-width:440px){
+  .top-in{gap:6px}
+  .top-mes h1{font-size:16px}
+  .top-seta{width:30px;height:30px;font-size:18px}
+  .top-modo{padding:5px 8px;font-size:11px;gap:5px}
+}
+@media (max-width:370px){
+  .top-modo{font-size:0;gap:0;padding:0;width:30px;height:30px;justify-content:center}
+  .top-modo::before{width:9px;height:9px}
+}
 .toast{position:fixed;left:50%;bottom:calc(var(--tabs-h) + 80px + env(safe-area-inset-bottom));transform:translate(-50%,20px);
   background:var(--ink);color:#F1F5F9;border-radius:12px;padding:10px 14px;font-size:14px;max-width:calc(100% - 32px);
   opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50}

@@ -8,7 +8,8 @@ import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store
 import { processarPendentes } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
 
-const VERSAO = '1.0.2';
+const VERSAO = '1.2.0';
+const ABAS = ['resumo', 'lancamentos', 'orcamento', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -20,7 +21,8 @@ const st = {
   aba: 'resumo',
   tx: [],
   caps: [],
-  prefs: { categorias: [...CATEGORIAS_PADRAO], regras: [] },
+  prefs: { categorias: [...CATEGORIAS_PADRAO], regras: [], orcamento: {}, orcamentoMes: {} },
+  orcEditando: false,
   token: '',
   busca: '',
   filtro: 'todos',
@@ -47,6 +49,8 @@ async function carregar({ silencioso = false } = {}) {
     st.prefs = {
       categorias: prefs.categorias?.length ? prefs.categorias : [...CATEGORIAS_PADRAO],
       regras: prefs.regras || [],
+      orcamento: prefs.orcamento && typeof prefs.orcamento === 'object' ? prefs.orcamento : {},
+      orcamentoMes: prefs.orcamentoMes && typeof prefs.orcamentoMes === 'object' ? prefs.orcamentoMes : {},
     };
     if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
     if (caps.some(c => c.status === 'pendente')) {
@@ -100,9 +104,36 @@ function atualizarChip() {
   c.textContent = 'Neste aparelho';
 }
 
+// Rascunhos: o que a pessoa digita nesses campos sobrevive a re-renderizações e à troca de app
+// (no iPhone o app instalado pode até reiniciar quando você vai copiar algo em outro app).
+const LS_RASCUNHO = 'fin:rascunho:v1';
+const CAMPOS_RASCUNHO = ['cfUrl', 'cfChave', 'lgEmail', 'rgTermo', 'ctNova', 'colar'];
+function lerRascunhos() {
+  try { return JSON.parse(localStorage.getItem(LS_RASCUNHO) || '{}'); } catch { return {}; }
+}
+function guardarRascunho(id, valor) {
+  const r = lerRascunhos();
+  if (valor) r[id] = valor; else delete r[id];
+  try { localStorage.setItem(LS_RASCUNHO, JSON.stringify(r)); } catch { /* sem espaço: segue sem rascunho */ }
+}
+function limparRascunhos(...ids) {
+  const r = lerRascunhos();
+  for (const id of ids) delete r[id];
+  try { localStorage.setItem(LS_RASCUNHO, JSON.stringify(r)); } catch { /* ignora */ }
+}
+function restaurarRascunhos() {
+  const r = lerRascunhos();
+  for (const id of CAMPOS_RASCUNHO) {
+    const el = document.getElementById(id);
+    if (!el || r[id] == null || el.value === r[id]) continue;
+    el.value = r[id];
+    if (id === 'colar') el.dispatchEvent(new Event('input', { bubbles: false }));
+  }
+}
+
 function render() {
   atualizarChip();
-  const mesTela = st.aba === 'resumo' || st.aba === 'lancamentos';
+  const mesTela = st.aba === 'resumo' || st.aba === 'lancamentos' || st.aba === 'orcamento';
   $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : (st.aba === 'capturas' ? 'Capturas' : 'Ajustes');
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
   $('#btnNovo').hidden = !mesTela;
@@ -114,7 +145,8 @@ function render() {
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ resumo: renderResumo, lancamentos: renderLancamentos, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
+  ({ resumo: renderResumo, lancamentos: renderLancamentos, orcamento: renderOrcamento, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
+  restaurarRascunhos();
   if (animarAba) {
     st.abaAnimada.add(st.aba);
     view.classList.add('cascata');
@@ -256,6 +288,196 @@ function renderResumo() {
     const b = $('#barras');
     if (b && b.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
   }
+}
+
+// ------------------------------------------------------------ Orçamento
+
+/** Saídas do mês por categoria (só valores negativos; entradas não abatem). */
+function gastosPorCategoria(m) {
+  const g = new Map();
+  for (const t of txDoMes(m)) if (t.valor < 0) g.set(t.categoria || 'Outros', arred((g.get(t.categoria || 'Outros') || 0) - t.valor));
+  return g;
+}
+
+/** Média mensal de saídas por categoria nos 3 meses anteriores que têm lançamentos. */
+function mediaTresMeses(base) {
+  const meses = [1, 2, 3].map(i => somarMes(base, -i)).filter(m => txDoMes(m).length);
+  const soma = new Map();
+  for (const m of meses) for (const [c, v] of gastosPorCategoria(m)) soma.set(c, (soma.get(c) || 0) + v);
+  const media = new Map();
+  for (const [c, v] of soma) media.set(c, Math.ceil(v / meses.length / 10) * 10);
+  return { media, nMeses: meses.length };
+}
+
+function estadoOrc(gasto, orcado) {
+  if (!orcado) return 'sem';
+  const pct = gasto / orcado;
+  return pct > 1 ? 'crit' : pct >= 0.85 ? 'lim' : 'ok';
+}
+
+const LS_ORC_RASCUNHO = 'fin:rascunho-orc:v1';
+/** Rascunho da edição: { mes, valores: {categoria: texto} } (formato antigo, só valores, vale para o mês aberto). */
+function lerRascunhoOrc() {
+  try {
+    const r = JSON.parse(localStorage.getItem(LS_ORC_RASCUNHO) || 'null');
+    if (!r) return null;
+    return r.valores ? r : { mes: st.mes, valores: r };
+  } catch { return null; }
+}
+
+/**
+ * Orçamento que vale no mês: o próprio do mês, se houver; senão o padrão.
+ * @returns {{valores: Object<string, number>, proprio: boolean}}
+ */
+function orcamentoDoMes(m) {
+  const proprio = st.prefs.orcamentoMes?.[m];
+  if (proprio && Object.keys(proprio).length) return { valores: proprio, proprio: true };
+  return { valores: st.prefs.orcamento || {}, proprio: false };
+}
+function gravarRascunhoOrc(r) { try { if (r) localStorage.setItem(LS_ORC_RASCUNHO, JSON.stringify(r)); else localStorage.removeItem(LS_ORC_RASCUNHO); } catch { /* ignora */ } }
+
+function renderOrcamento() {
+  const { valores: orc, proprio } = orcamentoDoMes(st.mes);
+  const gastos = gastosPorCategoria(st.mes);
+  const mesAtual = mesISO();
+  const passado = st.mes < mesAtual, futuro = st.mes > mesAtual;
+  let rasc = lerRascunhoOrc();
+  // rascunho de outro mês (a pessoa trocou de mês no meio da edição): descarta
+  if (rasc && rasc.mes !== st.mes) { gravarRascunhoOrc(null); rasc = null; st.orcEditando = false; }
+  if (rasc) st.orcEditando = true;
+  $('#btnNovo').hidden = st.orcEditando; // o botão flutuante cobriria os campos da edição
+
+  if (st.orcEditando) { renderOrcamentoEdicao(rasc?.valores || {}); return; }
+
+  const comOrc = Object.entries(orc).filter(([, v]) => v > 0);
+  if (!comOrc.length) {
+    $('#view').innerHTML = `
+      <section class="card">
+        <h2 class="sec">Orçamento por categoria</h2>
+        <p class="texto"><strong>Defina quanto você planeja gastar por mês em cada categoria.</strong> O app compara com o que já saiu e avisa quando uma categoria está perto do limite ou passou dele.</p>
+        <p class="texto">Você define um orçamento padrão para todos os meses e, se quiser, um próprio para meses diferentes, como dezembro. Dá para começar pela média dos seus últimos meses.</p>
+        <div class="btns"><button class="btn btn-prim" data-acao="orc-editar">Montar orçamento</button></div>
+      </section>`;
+    return;
+  }
+
+  const totOrc = arred(comOrc.reduce((s, [, v]) => s + v, 0));
+  const totGastoOrc = arred(comOrc.reduce((s, [c]) => s + (gastos.get(c) || 0), 0));
+  const semOrc = [...gastos.entries()].filter(([c]) => !(orc[c] > 0)).sort((a, b) => b[1] - a[1]);
+  const totSemOrc = arred(semOrc.reduce((s, [, v]) => s + v, 0));
+  const disp = arred(totOrc - totGastoOrc);
+
+  // quanto do mês já passou, para comparar com o quanto do orçamento já foi usado
+  // (sem projeção: gastos fixos como aluguel não se repetem e distorceriam a conta)
+  let decorrido = '';
+  if (st.mes === mesAtual) {
+    const dia = Number(hojeISO().slice(8)), dias = diasNoMes(st.mes);
+    decorrido = `<div class="kpi"><div class="kpi-rot">Mês decorrido</div><div class="kpi-val">${numero(Math.round(dia / dias * 100))}%</div><div class="kpi-sub">dia ${numero(dia)} de ${numero(dias)}</div></div>`;
+  }
+
+  const linhas = comOrc.map(([c, v]) => ({ c, orc: v, gasto: gastos.get(c) || 0 }))
+    .map(l => ({ ...l, pct: l.gasto / l.orc, est: estadoOrc(l.gasto, l.orc) }))
+    .sort((a, b) => b.pct - a.pct);
+  const nCrit = linhas.filter(l => l.est === 'crit').length;
+  const nLim = linhas.filter(l => l.est === 'lim').length;
+
+  let alerta;
+  if (futuro) alerta = ['neutro', `Orçamento de ${moeda(totOrc)} para ${nomeMes(st.mes)}. Os gastos aparecem aqui quando forem lançados.`];
+  else if (nCrit) alerta = ['crit', `<b>${numero(nCrit)} ${nCrit === 1 ? 'categoria passou' : 'categorias passaram'}</b> do orçamento${nLim ? ` e ${numero(nLim)} ${nLim === 1 ? 'está' : 'estão'} no limite` : ''}. ${disp < 0 ? `No total, o mês ${passado ? 'fechou' : 'está'} ${moeda(-disp)} acima do planejado.` : `No total, ${passado ? 'sobraram' : 'ainda restam'} ${moeda(disp)}.`}`];
+  else if (nLim) alerta = ['lim', `<b>${numero(nLim)} ${nLim === 1 ? 'categoria está' : 'categorias estão'}</b> com 85% ou mais do orçamento ${passado ? 'usado' : 'já usado'}. ${passado ? 'Sobraram' : 'Restam'} ${moeda(disp)} no total.`];
+  else alerta = ['ok', `Todas as categorias ${passado ? 'ficaram' : 'estão'} dentro do orçamento. ${passado ? 'Sobraram' : 'Restam'} <b>${moeda(disp)}</b> do planejado.`];
+
+  const corBarra = { ok: 'orc-ok', lim: 'orc-lim', crit: 'orc-crit' };
+  $('#view').innerHTML = `
+    <section class="card orc-origem">
+      <span><span class="etq ${proprio ? '' : 'etq-cinza'}">${proprio ? 'orçamento próprio' : 'orçamento padrão'}</span> ${proprio ? `Valores só de ${nomeMes(st.mes)}.` : 'Vale para todos os meses sem orçamento próprio.'}</span>
+      ${proprio ? '<button class="link" data-acao="orc-usar-padrao">Usar o padrão</button>' : ''}
+    </section>
+
+    <section class="card">
+      <p class="kpi-rot">${disp >= 0 ? (passado ? 'Sobrou do orçamento' : 'Disponível no orçamento') : (passado ? 'Passou do orçamento' : 'Acima do orçamento')}</p>
+      <p class="kpi-big ${disp < 0 ? 'neg' : ''}"><span class="conta-num" id="kDisp">${moeda(Math.abs(disp))}</span></p>
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-rot">Orçado</div><div class="kpi-val">${moeda(totOrc)}</div></div>
+        <div class="kpi"><div class="kpi-rot">Gasto</div><div class="kpi-val">${moeda(totGastoOrc)}</div><div class="kpi-sub">${numero(Math.round(totGastoOrc / totOrc * 100))}% do orçado</div></div>
+        ${decorrido}
+      </div>
+      <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
+    </section>
+
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Por categoria</h2><button class="link" data-acao="orc-editar">Editar ${proprio ? `orçamento de ${nomeMes(st.mes).split(' ')[0]}` : 'orçamento'}</button></div>
+      <div class="orc-lista ${movimento() ? 'anim' : ''}" id="orcLista">
+        ${linhas.map(l => {
+          const resto = arred(l.orc - l.gasto);
+          return `<button class="orc-item" data-acao="filtrar-cat" data-cat="${esc(l.c)}" aria-label="${esc(l.c)}: ${moeda(l.gasto)} de ${moeda(l.orc)}">
+            <span class="orc-cab"><span class="orc-nome">${esc(l.c)}</span><span class="orc-val"><b>${moeda(l.gasto)}</b> de ${moeda(l.orc)}</span></span>
+            <span class="orc-trilha"><span class="orc-fill ${corBarra[l.est]}" style="--w:${Math.min(100, l.pct * 100).toFixed(1)}%"></span></span>
+            <span class="orc-sub ${l.est === 'crit' ? 'neg' : l.est === 'lim' ? 'amb' : ''}">${resto >= 0 ? `${passado ? 'Sobraram' : 'Restam'} ${moeda(resto)}` : `Passou ${moeda(-resto)}`} · ${numero(Math.round(l.pct * 100))}%</span>
+          </button>`;
+        }).join('')}
+      </div>
+      <p class="nota">Verde até 85% do orçado, âmbar de 85% a 100%, vermelho acima. Toque numa categoria para ver os lançamentos.</p>
+    </section>
+
+    ${semOrc.length ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Gastos sem orçamento</h2><span class="nota" style="margin:0">${moeda(totSemOrc)}</span></div>
+      ${semOrc.map(([c, v]) => `<button class="orc-item orc-item-sem" data-acao="filtrar-cat" data-cat="${esc(c)}"><span class="orc-cab"><span class="orc-nome">${esc(c)}</span><span class="orc-val"><b>${moeda(v)}</b></span></span></button>`).join('')}
+      <p class="nota">Estas categorias tiveram saídas em ${nomeMes(st.mes)}, mas não têm valor planejado. <button class="link" data-acao="orc-editar">Definir</button></p>
+    </section>` : ''}
+
+    <p class="nota" style="padding:0 4px">${proprio ? `${nomeMes(st.mes)[0].toUpperCase()}${nomeMes(st.mes).slice(1)} usa um orçamento próprio; os outros meses seguem o padrão ou o seu próprio.` : 'Este mês usa o orçamento padrão. Para valores diferentes só neste mês, toque em Editar e salve "só para este mês".'} "Gasto" soma só as saídas de cada categoria; estornos e outras entradas não abatem. O que você gastou em ${nomeMes(st.mes)} sem orçamento definido soma ${moeda(totSemOrc)}.</p>`;
+
+  const lista = $('#orcLista');
+  if (lista?.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => lista.classList.add('on')));
+}
+
+function renderOrcamentoEdicao(rasc) {
+  const { valores: orc, proprio } = orcamentoDoMes(st.mes);
+  const nome = nomeMes(st.mes);
+  const temPadrao = Object.values(st.prefs.orcamento || {}).some(v => v > 0);
+  const { media, nMeses } = mediaTresMeses(st.mes);
+  const gastos = gastosPorCategoria(st.mes);
+  // categorias de entrada costumam não ter orçamento: vão para o fim da lista
+  const entradas = new Set(['Salário', 'Investimentos']);
+  const cats = [...new Set([...st.prefs.categorias, ...Object.keys(orc), ...gastos.keys()])]
+    .sort((a, b) => (entradas.has(a) - entradas.has(b)) || ((media.get(b) || 0) - (media.get(a) || 0)));
+  const valorCampo = c => (c in rasc ? rasc[c] : (orc[c] > 0 ? String(orc[c]).replace('.', ',') : ''));
+  const soma = cats.reduce((s, c) => { const v = parseValorBR(valorCampo(c)); return s + (v > 0 ? v : 0); }, 0);
+
+  $('#view').innerHTML = `
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Editar orçamento · ${esc(nome)}</h2><span class="nota" style="margin:0">Total <b id="orcSoma">${moeda(soma)}</b></span></div>
+      <p class="texto">${proprio ? `Editando o orçamento próprio de ${esc(nome)}.` : temPadrao ? `Começa com o orçamento padrão. Mude o que for diferente em ${esc(nome)} e salve só para este mês, ou salve como novo padrão.` : 'Quanto você planeja gastar por mês em cada categoria.'} Deixe em branco o que não quer acompanhar. ${nMeses ? `A média ao lado vem ${nMeses === 1 ? 'do último mês' : `dos últimos ${numero(nMeses)} meses`} com lançamentos.` : 'Ainda não há meses anteriores com lançamentos para sugerir valores.'}</p>
+      ${nMeses ? '<div class="btns" style="margin-bottom:12px"><button class="btn btn-peq" data-acao="orc-media">Preencher vazios com a média</button></div>' : ''}
+      <div class="orc-form">
+        ${cats.map(c => `
+          <label class="orc-campo">
+            <span class="orc-campo-nome">${esc(c)}${media.get(c) ? `<span class="orc-media">média ${moeda(media.get(c))}</span>` : ''}</span>
+            <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input data-orc-cat="${esc(c)}" inputmode="decimal" autocomplete="off" placeholder="—" value="${esc(valorCampo(c))}" aria-label="Orçamento de ${esc(c)}"></span>
+          </label>`).join('')}
+      </div>
+      <p class="erro-campo" id="orcErro" hidden></p>
+      <div class="orc-acoes">
+        <button class="btn btn-prim" data-acao="orc-salvar" data-escopo="mes">Salvar só para ${esc(nome.split(' ')[0])}${st.mes.slice(0, 4) !== mesISO().slice(0, 4) ? ` de ${st.mes.slice(0, 4)}` : ''}</button>
+        <button class="btn" data-acao="orc-salvar" data-escopo="padrao">Salvar como padrão (todos os meses)</button>
+        <button class="btn" data-acao="orc-cancelar">Cancelar</button>
+      </div>
+      <p class="nota">"Como padrão" vale para todos os meses que não têm orçamento próprio${proprio ? `, e ${esc(nome)} volta a usar o padrão` : ''}.</p>
+    </section>`;
+}
+
+function atualizarSomaOrc() {
+  const el = $('#orcSoma');
+  if (!el) return;
+  const soma = Object.values(rascunhoOrcAtual()).reduce((s, t) => { const v = parseValorBR(t); return s + (v > 0 ? v : 0); }, 0);
+  el.textContent = moeda(soma);
+}
+
+function rascunhoOrcAtual() {
+  const r = {};
+  document.querySelectorAll('[data-orc-cat]').forEach(i => { r[i.dataset.orcCat] = i.value; });
+  return r;
 }
 
 // ------------------------------------------------------------ Lançamentos
@@ -482,7 +704,7 @@ function renderAjustes() {
         ${logado && local._ler().transacoes.length ? `<button class="btn btn-peq" data-acao="migrar">Enviar ${numero(local._ler().transacoes.length)} lançamentos deste aparelho para a nuvem</button>` : ''}
         ${!nuvem ? '<button class="btn btn-peq btn-perigo" data-acao="apagar-local">Apagar dados deste aparelho</button>' : ''}
       </div>
-      <p class="nota">O backup leva lançamentos, categorias e regras. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
+      <p class="nota">O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
     </section>
 
     <section class="card card-plano">
@@ -643,6 +865,17 @@ async function importarBackup(e) {
       st.prefs.categorias = [...new Set([...st.prefs.categorias, ...(j.prefs.categorias || [])])];
       const termos = new Set(st.prefs.regras.map(r => r.termo));
       st.prefs.regras = [...st.prefs.regras, ...(j.prefs.regras || []).filter(r => r.termo && !termos.has(r.termo))];
+      if (j.prefs.orcamento && typeof j.prefs.orcamento === 'object') {
+        for (const [c, v] of Object.entries(j.prefs.orcamento)) if (Number(v) > 0) st.prefs.orcamento[c] = arred(Number(v));
+      }
+      if (j.prefs.orcamentoMes && typeof j.prefs.orcamentoMes === 'object') {
+        for (const [m, vals] of Object.entries(j.prefs.orcamentoMes)) {
+          if (!/^\d{4}-\d{2}$/.test(m) || !vals || typeof vals !== 'object') continue;
+          const limpo = {};
+          for (const [c, v] of Object.entries(vals)) if (Number(v) > 0) limpo[c] = arred(Number(v));
+          if (Object.keys(limpo).length) st.prefs.orcamentoMes = { ...st.prefs.orcamentoMes, [m]: limpo };
+        }
+      }
       await salvarPrefs();
     }
     toast(`${numero(lista.length)} lançamentos restaurados`);
@@ -655,6 +888,52 @@ async function importarBackup(e) {
 
 const acoes = {
   ir: b => irPara(b.dataset.aba),
+  'orc-editar': () => { st.orcEditando = true; gravarRascunhoOrc(null); renderOrcamento(); window.scrollTo({ top: 0 }); },
+  'orc-usar-padrao': async () => {
+    if (!confirm(`Apagar o orçamento próprio de ${nomeMes(st.mes)} e usar o padrão?`)) return;
+    const meses = { ...(st.prefs.orcamentoMes || {}) };
+    delete meses[st.mes];
+    st.prefs.orcamentoMes = meses;
+    await salvarPrefs();
+    toast(`${nomeMes(st.mes)} voltou ao orçamento padrão`);
+    renderOrcamento();
+  },
+  'orc-cancelar': () => { st.orcEditando = false; gravarRascunhoOrc(null); renderOrcamento(); },
+  'orc-media': () => {
+    const { media } = mediaTresMeses(st.mes);
+    document.querySelectorAll('[data-orc-cat]').forEach(i => {
+      if (!i.value.trim() && media.get(i.dataset.orcCat)) i.value = String(media.get(i.dataset.orcCat));
+    });
+    gravarRascunhoOrc({ mes: st.mes, valores: rascunhoOrcAtual() }); atualizarSomaOrc();
+  },
+  'orc-salvar': async b => {
+    const novo = {};
+    for (const [c, txt] of Object.entries(rascunhoOrcAtual())) {
+      if (!txt.trim()) continue;
+      const v = parseValorBR(txt);
+      if (!Number.isFinite(v) || v < 0) {
+        const e = $('#orcErro'); e.textContent = `Valor inválido em ${c}: use números, como 450 ou 1.200,50.`; e.hidden = false;
+        document.querySelector(`[data-orc-cat="${CSS.escape(c)}"]`)?.focus();
+        return;
+      }
+      if (v > 0) novo[c] = arred(v);
+    }
+    const meses = { ...(st.prefs.orcamentoMes || {}) };
+    let msg;
+    if (b.dataset.escopo === 'mes') {
+      if (Object.keys(novo).length) meses[st.mes] = novo; else delete meses[st.mes];
+      msg = Object.keys(novo).length ? `Orçamento de ${nomeMes(st.mes)} salvo` : `${nomeMes(st.mes)} voltou ao padrão`;
+    } else {
+      st.prefs.orcamento = novo;
+      delete meses[st.mes]; // este mês passa a seguir o padrão que acabou de ser salvo
+      msg = Object.keys(novo).length ? 'Orçamento padrão salvo' : 'Orçamento padrão apagado';
+    }
+    st.prefs.orcamentoMes = meses;
+    await salvarPrefs();
+    st.orcEditando = false; gravarRascunhoOrc(null);
+    toast(msg);
+    renderOrcamento(); window.scrollTo({ top: 0 });
+  },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
   filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
@@ -676,6 +955,7 @@ const acoes = {
     if (!txt) { toast('Cole o texto do aviso primeiro.', true); return; }
     try {
       await store.adicionarCaptura({ texto: txt, origem: 'colado' });
+      limparRascunhos('colar');
       const antes = st.tx.length;
       await carregar({ silencioso: true });
       if (st.tx.length === antes) {
@@ -689,11 +969,13 @@ const acoes = {
     const url = $('#cfUrl').value.trim(), chave = $('#cfChave').value.trim();
     if (!/^https:\/\/.+/.test(url)) { toast('A URL deve começar com https:// (ex.: https://xxxx.supabase.co)', true); return; }
     if (chave.length < 20) { toast('Cole a chave pública completa.', true); return; }
+    limparRascunhos('cfUrl', 'cfChave');
     trocarStore({ ...conf, modo: 'nuvem', url, chave }).then(() => toast('Conexão salva. Agora entre ou crie sua conta.'));
   },
   entrar: async () => {
     try {
       await store.entrar($('#lgEmail').value.trim(), $('#lgSenha').value);
+      limparRascunhos('lgEmail');
       toast('Conectado'); await carregar();
     } catch (ex) { toast(ex.message, true); }
   },
@@ -735,6 +1017,7 @@ const acoes = {
     const termo = semAcento($('#rgTermo').value).trim();
     if (termo.length < 2) { toast('Escreva um termo com pelo menos 2 letras.', true); return; }
     st.prefs.regras = [{ termo, categoria: $('#rgCat').value }, ...st.prefs.regras.filter(r => r.termo !== termo)];
+    limparRascunhos('rgTermo');
     await salvarPrefs(); render();
   },
   'rem-regra': async b => { st.prefs.regras.splice(Number(b.dataset.i), 1); await salvarPrefs(); render(); },
@@ -742,7 +1025,7 @@ const acoes = {
     const n = $('#ctNova').value.trim();
     if (!n) return;
     if (st.prefs.categorias.some(c => semAcento(c) === semAcento(n))) { toast('Essa categoria já existe.', true); return; }
-    st.prefs.categorias.push(n); await salvarPrefs(); render();
+    st.prefs.categorias.push(n); limparRascunhos('ctNova'); await salvarPrefs(); render();
   },
   'rem-cat': async b => {
     const c = st.prefs.categorias[Number(b.dataset.i)];
@@ -782,7 +1065,7 @@ const acoes = {
 
 function iniciar() {
   const h = location.hash.slice(1);
-  if (['resumo', 'lancamentos', 'capturas', 'ajustes'].includes(h)) st.aba = h;
+  if (ABAS.includes(h)) st.aba = h;
 
   document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => irPara(b.dataset.aba)));
   $('#mesAnt').addEventListener('click', () => { st.mes = somarMes(st.mes, -1); render(); });
@@ -814,11 +1097,13 @@ function iniciar() {
   });
   view.addEventListener('input', e => {
     if (e.target.id === 'busca') { st.busca = e.target.value; renderLista(); }
+    if (CAMPOS_RASCUNHO.includes(e.target.id)) guardarRascunho(e.target.id, e.target.value);
+    if (e.target.dataset.orcCat !== undefined) { gravarRascunhoOrc({ mes: st.mes, valores: rascunhoOrcAtual() }); atualizarSomaOrc(); }
   });
 
   addEventListener('hashchange', () => {
     const a = location.hash.slice(1);
-    if (a !== st.aba && acoes && ['resumo', 'lancamentos', 'capturas', 'ajustes'].includes(a)) { st.aba = a; render(); }
+    if (a !== st.aba && acoes && ABAS.includes(a)) { st.aba = a; render(); }
   });
 
   // redesenha o gráfico com geometria própria quando a largura muda
