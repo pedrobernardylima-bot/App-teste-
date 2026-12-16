@@ -13,7 +13,7 @@ import {
   rendimentoEstimado, definirValor, reserva,
 } from './patrimonio.js';
 
-const VERSAO = '1.6.1';
+const VERSAO = '1.6.2';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1099,6 +1099,7 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   atualizarPagamento();
   $('#repWrap').hidden = !!(t || captura);
   f.rep.value = 'nao'; f.repN.value = '2'; f.repBase.value = 'total';
+  formCtx.repNManual = false;
   atualizarRepeticao();
   const emSerie = !!(t?.serie_id && t.parcelas);
   $('#escopoWrap').hidden = !emSerie;
@@ -1533,6 +1534,12 @@ function iniciar() {
   $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', trocarTipo));
   $('#formTx').categoria.addEventListener('change', () => { if (formCtx) formCtx.catManual = true; atualizarLembrar(); });
   $('#formTx').querySelectorAll('input[name=pagamento]').forEach(x => x.addEventListener('change', () => { if (formCtx) formCtx.pagManual = true; }));
+  // "Todo mês" começa em 12 meses e "Parcelado" em 2, até a pessoa digitar outro número
+  $('#formTx').repN.addEventListener('input', () => { if (formCtx) formCtx.repNManual = true; });
+  $('#formTx').querySelectorAll('input[name=rep]').forEach(x => x.addEventListener('change', () => {
+    const f = $('#formTx');
+    if (formCtx && !formCtx.repNManual) f.repN.value = f.rep.value === 'mensal' ? '12' : '2';
+  }));
   for (const n of ['rep', 'repN', 'repBase', 'valor', 'data', 'tipo']) {
     const els = $('#formTx').elements[n];
     for (const el of (els.length !== undefined && !els.tagName ? [...els] : [els])) {
