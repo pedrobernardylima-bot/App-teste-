@@ -1,1 +1,1 @@
-{"type":"module","name":"financas-pessoais","version": "1.6.3","private":true,"scripts":{"test":"node --test *.test.mjs"}}
+{"type":"module","name":"financas-pessoais","version": "1.6.4","private":true,"scripts":{"test":"node --test *.test.mjs"}}
