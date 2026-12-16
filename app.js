@@ -7,13 +7,13 @@ import { interpretar } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
-import { gerarSerie, rotuloParcela, estaEProximas, serieInteira, descreverSerie } from './recorrencia.js';
+import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva,
 } from './patrimonio.js';
 
-const VERSAO = '1.6.4';
+const VERSAO = '1.6.5';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1108,6 +1108,7 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
     const seguintes = estaEProximas(t, st.tx).length - 1;
     $('#escopoRot').textContent = `${t.recorrencia === 'mensal' ? 'Repetição' : 'Parcela'} ${t.parcela} de ${t.parcelas}${seguintes ? ` (${seguintes} ${seguintes === 1 ? 'próxima' : 'próximas'})` : ''}. Aplicar a:`;
     $('#escopoWrap').querySelector('input[value=seguintes]').disabled = !seguintes;
+    $('#escopoWrap').querySelector('input[value=agendadas]').disabled = !agendadasDaSerie(t, st.tx, hojeISO()).length;
   }
   const origem = $('#txOrigem');
   const capTexto = captura?.texto || (t?.captura_id && st.caps.find(c => c.id === t.captura_id)?.texto);
@@ -1180,11 +1181,13 @@ async function salvarForm(e) {
   // série nova (parcelado / todo mês)
   const rs = !antigo && !captura ? serieDoFormulario() : null;
   if (rs?.erro) { err.textContent = rs.erro; err.hidden = false; f.repN.focus(); return; }
-  // edição de série: "esta e as próximas" e "toda a série" levam descrição, valor, categoria, conta e pagamento;
-  // a data muda só nesta
+  // edição de série: "esta e as próximas" e "todas as agendadas" levam descrição, valor, categoria, conta e
+  // pagamento; a data muda só nesta. As que já aconteceram ficam como estão.
   let lote = [t];
-  if (antigo?.serie_id && (f.escopo.value === 'seguintes' || f.escopo.value === 'serie')) {
-    lote = (f.escopo.value === 'serie' ? serieInteira : estaEProximas)(antigo, st.tx).map(x => x.id === antigo.id ? t
+  if (antigo?.serie_id && (f.escopo.value === 'seguintes' || f.escopo.value === 'agendadas')) {
+    const alvo = f.escopo.value === 'agendadas' ? agendadasDaSerie(antigo, st.tx, hojeISO()) : estaEProximas(antigo, st.tx);
+    if (!alvo.some(x => x.id === antigo.id)) alvo.unshift(antigo);
+    lote = alvo.map(x => x.id === antigo.id ? t
       : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta, pagamento: t.pagamento });
   }
   const btn = $('#txSalvar');
@@ -1215,11 +1218,13 @@ async function excluirForm() {
   const t = formCtx?.t;
   if (!t) return;
   const escopo = t.serie_id ? $('#formTx').escopo.value : 'esta';
-  const alvo = escopo === 'seguintes' ? estaEProximas(t, st.tx) : escopo === 'serie' ? serieInteira(t, st.tx) : [t];
   const hoje = hojeISO();
-  const jaForam = alvo.filter(x => x.data <= hoje).length;
-  const pergunta = escopo === 'serie' && alvo.length > 1
-    ? `Excluir toda a série "${t.descricao || t.categoria}": ${numero(alvo.length)} lançamentos, de ${dataCurta(alvo[0].data)} de ${alvo[0].data.slice(0, 4)} a ${dataCurta(alvo.at(-1).data)} de ${alvo.at(-1).data.slice(0, 4)}?${jaForam ? ` Isso inclui ${numero(jaForam)} que já ${jaForam === 1 ? 'aconteceu' : 'aconteceram'}.` : ''}`
+  const alvo = escopo === 'seguintes' ? estaEProximas(t, st.tx) : escopo === 'agendadas' ? agendadasDaSerie(t, st.tx, hoje) : [t];
+  if (!alvo.length) { toast('Esta série não tem lançamentos agendados.', true); return; }
+  const ficam = escopo === 'agendadas' ? agendadasDaSerie(t, st.tx, '0000').length - alvo.length : 0; // as que já aconteceram
+  const periodo = `de ${dataCurta(alvo[0].data)} de ${alvo[0].data.slice(0, 4)} a ${dataCurta(alvo.at(-1).data)} de ${alvo.at(-1).data.slice(0, 4)}`;
+  const pergunta = escopo === 'agendadas'
+    ? `Excluir ${alvo.length === 1 ? 'o lançamento agendado' : `os ${numero(alvo.length)} lançamentos agendados`} de "${t.descricao || t.categoria}" (${alvo.length === 1 ? dataCurta(alvo[0].data) + ' de ' + alvo[0].data.slice(0, 4) : periodo})?${ficam ? ` ${ficam === 1 ? 'O que já aconteceu continua' : `Os ${numero(ficam)} que já aconteceram continuam`} no app.` : ''}`
     : alvo.length > 1
     ? `Excluir "${t.descricao || t.categoria}" ${rotuloParcela(t)} e as ${alvo.length - 1} seguintes (${numero(alvo.length)} lançamentos)?`
     : `Excluir "${t.descricao || t.categoria}"${rotuloParcela(t) ? ` ${rotuloParcela(t)}` : ''} (${moedaSinal(t.valor)})?`;
@@ -1227,7 +1232,7 @@ async function excluirForm() {
   try {
     await store.excluirTransacoes(alvo.map(x => x.id));
     $('#dlgTx').close();
-    toast(escopo === 'serie' && alvo.length > 1 ? `Série excluída: ${numero(alvo.length)} lançamentos` : alvo.length > 1 ? `${numero(alvo.length)} lançamentos excluídos` : 'Lançamento excluído');
+    toast(escopo === 'agendadas' ? `${numero(alvo.length)} ${alvo.length === 1 ? 'agendado excluído' : 'agendados excluídos'}` : alvo.length > 1 ? `${numero(alvo.length)} lançamentos excluídos` : 'Lançamento excluído');
     await carregar({ silencioso: true });
   } catch (ex) { toast(ex.message, true); }
 }
