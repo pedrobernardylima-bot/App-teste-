@@ -34,9 +34,11 @@ export class LocalStore {
     this._gravar(d);
   }
   async salvarTransacoes(lista) { for (const t of lista) await this.salvarTransacao(t); }
-  async excluirTransacao(id) {
+  async excluirTransacao(id) { await this.excluirTransacoes([id]); }
+  async excluirTransacoes(ids) {
+    const fora = new Set(ids);
     const d = this._ler();
-    d.transacoes = d.transacoes.filter(x => x.id !== id);
+    d.transacoes = d.transacoes.filter(x => !fora.has(x.id));
     this._gravar(d);
   }
 
@@ -66,6 +68,8 @@ export class LocalStore {
 
   async apagarTudo() { localStorage.removeItem(LS_DADOS); }
 }
+
+const COLUNA_FALTANDO = /column .*(serie_id|parcela|recorrencia).* does not exist|Could not find the '(serie_id|parcela|parcelas|recorrencia)' column/i;
 
 export class ErroNuvem extends Error {
   constructor(msg, status) { super(msg); this.status = status; }
@@ -161,14 +165,30 @@ export class NuvemStore {
   }
 
   async listarTransacoes() {
-    const l = await this._todos('transacoes?select=id,data,descricao,valor,categoria,conta,origem,captura_id,criado_em&order=data.desc,criado_em.desc');
+    const base = 'id,data,descricao,valor,categoria,conta,origem,captura_id,criado_em';
+    let l;
+    try {
+      l = await this._todos(`transacoes?select=${base},serie_id,parcela,parcelas,recorrencia&order=data.desc,criado_em.desc`);
+      this.semSerie = false;
+    } catch (e) {
+      // banco criado antes das parcelas: funciona sem elas até rodar o schema.sql atualizado
+      if (!COLUNA_FALTANDO.test(e.message)) throw e;
+      this.semSerie = true;
+      l = await this._todos(`transacoes?select=${base}&order=data.desc,criado_em.desc`);
+    }
     return l.map(t => ({ ...t, valor: Number(t.valor) }));
   }
   async salvarTransacao(t) { await this.salvarTransacoes([t]); }
   async salvarTransacoes(lista) {
     if (!lista.length) return;
-    const linhas = lista.map(({ id, data, descricao, valor, categoria, conta, origem, captura_id }) =>
-      ({ id, data, descricao, valor, categoria, conta: conta || '', origem: origem || 'manual', captura_id: captura_id || null }));
+    if (this.semSerie && lista.some(t => t.serie_id)) {
+      throw new ErroNuvem('Para salvar parcelas e repetições na nuvem, rode o arquivo schema.sql atualizado no SQL Editor do Supabase (pode rodar de novo, não apaga nada).', 400);
+    }
+    const linhas = lista.map(({ id, data, descricao, valor, categoria, conta, origem, captura_id, serie_id, parcela, parcelas, recorrencia }) => {
+      const l = { id, data, descricao, valor, categoria, conta: conta || '', origem: origem || 'manual', captura_id: captura_id || null };
+      if (!this.semSerie) Object.assign(l, { serie_id: serie_id || null, parcela: parcela || null, parcelas: parcelas || null, recorrencia: recorrencia || null });
+      return l;
+    });
     for (let i = 0; i < linhas.length; i += 500) {
       await this._req('transacoes?on_conflict=id', {
         method: 'POST', body: linhas.slice(i, i + 500),
@@ -176,8 +196,12 @@ export class NuvemStore {
       });
     }
   }
-  async excluirTransacao(id) {
-    await this._req(`transacoes?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  async excluirTransacao(id) { await this.excluirTransacoes([id]); }
+  async excluirTransacoes(ids) {
+    for (let i = 0; i < ids.length; i += 100) {
+      const lote = ids.slice(i, i + 100).map(encodeURIComponent).join(',');
+      await this._req(`transacoes?id=in.(${lote})`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+    }
   }
 
   async listarCapturas() {

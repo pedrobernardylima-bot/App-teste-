@@ -188,6 +188,15 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--line2);border-radius:12px;padding:3px;margin-bottom:14px}
 .seg-op{position:relative;text-align:center}
+.seg3{grid-template-columns:repeat(3,1fr)}
+.campo .seg{margin-bottom:0}
+.campo-n{flex:0 0 110px}
+.rep-previa{margin-top:-2px}
+.item-parc{font-family:var(--m);font-size:11.5px;font-weight:500;color:var(--muted);margin-left:5px}
+.etq-agend{background:var(--amb-s);color:var(--amb)}
+.item.agendado .item-val,.item.agendado .item-tit{opacity:.72}
+.orc-fill-agend{display:block;flex:0 0 auto;height:100%;background:repeating-linear-gradient(135deg,rgba(180,83,9,.38) 0 5px,rgba(180,83,9,.16) 5px 10px)}
+.orc-agend{color:var(--amb)}
 .seg-op input{position:absolute;opacity:0;inset:0;margin:0}
 .seg-op span{display:block;padding:8px;border-radius:9px;font-weight:600;font-size:14px;color:var(--muted)}
 .seg-saida input:checked+span{background:var(--surface);color:var(--neg);box-shadow:0 1px 3px rgba(12,26,40,.12)}
@@ -254,8 +263,8 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .orc-nome{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .orc-val{font-family:var(--m);font-size:12.5px;color:var(--muted);white-space:nowrap}
 .orc-val b{color:var(--fg);font-weight:500}
-.orc-trilha{display:block;height:10px;border-radius:99px;background:var(--line2);overflow:hidden;margin:8px 0 5px}
-.orc-fill{display:block;height:100%;border-radius:99px;width:var(--w)}
+.orc-trilha{display:flex;height:10px;border-radius:99px;background:var(--line2);overflow:hidden;margin:8px 0 5px}
+.orc-fill{display:block;flex:0 0 auto;height:100%;border-radius:99px;width:var(--w)}
 .orc-ok{background:linear-gradient(90deg,#34D399,var(--pos))}
 .orc-lim{background:linear-gradient(90deg,#FBBF24,var(--amb))}
 .orc-crit{background:linear-gradient(90deg,#F43F5E,var(--neg))}
@@ -305,4 +314,5 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   .bar{grid-template-columns:92px 1fr auto;gap:8px}
   .bar-pct{display:none}
   .campo-linha{flex-direction:column;gap:0}
+  .campo-n{flex:1 1 auto}
 }

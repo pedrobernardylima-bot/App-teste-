@@ -7,8 +7,9 @@ import { interpretar } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
+import { gerarSerie, rotuloParcela, estaEProximas, descreverSerie } from './recorrencia.js';
 
-const VERSAO = '1.2.0';
+const VERSAO = '1.3.0';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -181,7 +182,13 @@ function contaAte(el, alvo, chave, fmt) {
 // ------------------------------------------------------------ Resumo
 
 function renderResumo() {
-  const lista = txDoMes();
+  const doMes = txDoMes();
+  const hojeR = hojeISO();
+  const futuroR = st.mes > mesISO();
+  // no mês corrente os números são do que já aconteceu; o que está agendado (parcelas, repetições) aparece à parte
+  const lista = futuroR ? doMes : doMes.filter(t => t.data <= hojeR);
+  const agendados = futuroR ? [] : doMes.filter(t => t.data > hojeR);
+  const totAgend = arred(agendados.reduce((s, t) => s + t.valor, 0));
   const ent = arred(lista.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0));
   const sai = arred(-lista.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0));
   const saldo = arred(ent - sai);
@@ -203,7 +210,9 @@ function renderResumo() {
   // alerta em três estados
   let alerta;
   const verbo = passado ? 'fechou' : 'está';
-  if (!lista.length) {
+  if (futuro && lista.length) {
+    alerta = ['neutro', `São lançamentos agendados (parcelas e repetições) para ${nomeMes(st.mes)}. Os gastos do dia a dia deste mês ainda não entraram.`];
+  } else if (!lista.length) {
     alerta = ['neutro', futuro ? `Nenhum lançamento em ${nomeMes(st.mes)}.` : `Nenhum lançamento em ${nomeMes(st.mes)} ainda. Toque em <b>Lançar</b> ou configure a captura automática.`];
   } else if (ent === 0) {
     alerta = ['lim', `Saíram <b>${moeda(sai)}</b> e não ${passado ? 'entrou' : 'entrou ainda'} nada neste mês.`];
@@ -229,7 +238,7 @@ function renderResumo() {
     <section class="card">
       <div class="kpi-cab">
         <div>
-          <p class="kpi-rot">Saldo do mês${passado ? '' : ' até agora'}</p>
+          <p class="kpi-rot">${futuro ? 'Saldo previsto do mês <span class="etq etq-agend">agendado</span>' : `Saldo do mês${passado ? '' : ' até agora'}`}</p>
           <p class="kpi-big ${clsValor(saldo)}"><span class="conta-num" id="kSaldo">${moedaSinal(saldo)}</span></p>
         </div>
       </div>
@@ -239,18 +248,21 @@ function renderResumo() {
           ${compara ? `<div class="kpi-sub">${esc(compara)}</div>` : ''}</div>
       </div>
       <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
+      ${agendados.length ? `<p class="nota">Ainda agendado até o fim do mês: <b class="${clsValor(totAgend)}">${moedaSinal(totAgend)}</b> em ${numero(agendados.length)} ${agendados.length === 1 ? 'lançamento' : 'lançamentos'} (parcelas, repetições ou datas futuras). Não entra nos números acima até a data chegar. <button class="link" data-acao="ver-agendados">Ver</button></p>` : ''}
     </section>
 
     ${nRev ? `<section class="card"><div class="alerta alerta-lim" style="margin:0"><span><b>${numero(nRev)} ${nRev === 1 ? 'aviso capturado precisa' : 'avisos capturados precisam'}</b> da sua confirmação antes de virar lançamento. <button class="link" data-acao="ir" data-aba="capturas">Revisar</button></span></div></section>` : ''}
 
+    ${compromissosHTML()}
+
     ${lista.length ? `
-    <section class="card">
+    ${futuro ? '' : `<section class="card">
       <div class="sec-linha"><h2 class="sec">Saldo acumulado no mês</h2></div>
       <div class="graf" id="grafSaldo"></div>
       <p class="nota">Soma de entradas e saídas dia a dia${st.mes === mesAtual ? ', até hoje' : ''}. Toque no gráfico para ver cada dia.</p>
-    </section>
+    </section>`}
     <section class="card">
-      <div class="sec-linha"><h2 class="sec">Para onde foi o dinheiro</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
+      <div class="sec-linha"><h2 class="sec">${futuro ? 'Agendado por categoria' : 'Para onde foi o dinheiro'}</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
       ${cats.length ? `<div class="bars ${movimento() ? 'anim' : ''}" id="barras">
         ${cats.map(([c, v]) => `
           <button class="bar" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(-v)}">
@@ -269,7 +281,7 @@ function renderResumo() {
   contaAte($('#kEnt'), ent, `ent:${st.mes}`, moeda);
   contaAte($('#kSai'), -sai, `sai:${st.mes}`, moeda);
 
-  if (lista.length) {
+  if (lista.length && !futuro) {
     const ultimoDia = st.mes === mesAtual ? Number(hoje.slice(8)) : diasNoMes(st.mes);
     const pontos = [];
     let acum = 0;
@@ -285,14 +297,53 @@ function renderResumo() {
     desenharSaldo(g, pontos, { animar: movimento() && st.grafAnt !== chave });
     st.grafAnt = chave;
     st.grafPontos = pontos;
-    const b = $('#barras');
-    if (b && b.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
   }
+  const b = $('#barras');
+  if (b && b.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
+  const cb = $('#barrasComp');
+  if (cb && cb.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => cb.classList.add('on')));
+}
+
+/** Saídas já agendadas nos próximos 6 meses (parcelas, repetições e lançamentos com data futura). */
+function compromissosHTML() {
+  if (st.mes !== mesISO()) return '';
+  const meses = [1, 2, 3, 4, 5, 6].map(i => somarMes(st.mes, i)).map(m => {
+    const ts = txDoMes(m).filter(t => t.valor < 0);
+    return { m, tot: arred(-ts.reduce((s, t) => s + t.valor, 0)), n: ts.length, parc: ts.filter(t => t.serie_id).length };
+  });
+  if (!meses.some(x => x.tot > 0)) return '';
+  const max = Math.max(...meses.map(x => x.tot)) || 1;
+  const total = arred(meses.reduce((s, x) => s + x.tot, 0));
+  return `<section class="card">
+    <div class="sec-linha"><h2 class="sec">Já comprometido nos próximos meses</h2><span class="nota" style="margin:0">${moeda(-total)}</span></div>
+    <div class="bars ${movimento() ? 'anim' : ''}" id="barrasComp">
+      ${meses.map(x => `<button class="bar" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(-x.tot)}">
+        <span class="bar-nome">${esc(nomeMes(x.m).replace(' de ', '/').replace(/^(\p{L}{3})\p{L}*/u, '$1'))}</span>
+        <span class="bar-trilha"><span class="bar-fill" style="--w:${(x.tot / max * 100).toFixed(1)}%"></span></span>
+        <span class="bar-val">${x.tot ? moeda(-x.tot) : '—'}</span>
+      </button>`).join('')}
+    </div>
+    <p class="nota">Soma das saídas já lançadas para cada mês: parcelas, repetições e contas com data futura. Os gastos do dia a dia desses meses ainda não aparecem. Toque num mês para ver o detalhe.</p>
+  </section>`;
 }
 
 // ------------------------------------------------------------ Orçamento
 
 /** Saídas do mês por categoria (só valores negativos; entradas não abatem). */
+/** Por categoria: { real: já aconteceu, agend: data futura (parcelas, repetições) }. */
+function gastosDivididos(m) {
+  const hoje = hojeISO();
+  const g = new Map();
+  for (const t of txDoMes(m)) {
+    if (t.valor >= 0) continue;
+    const c = t.categoria || 'Outros';
+    const x = g.get(c) || { real: 0, agend: 0 };
+    if (t.data > hoje) x.agend = arred(x.agend - t.valor); else x.real = arred(x.real - t.valor);
+    g.set(c, x);
+  }
+  return g;
+}
+
 function gastosPorCategoria(m) {
   const g = new Map();
   for (const t of txDoMes(m)) if (t.valor < 0) g.set(t.categoria || 'Outros', arred((g.get(t.categoria || 'Outros') || 0) - t.valor));
@@ -366,6 +417,8 @@ function renderOrcamento() {
   const semOrc = [...gastos.entries()].filter(([c]) => !(orc[c] > 0)).sort((a, b) => b[1] - a[1]);
   const totSemOrc = arred(semOrc.reduce((s, [, v]) => s + v, 0));
   const disp = arred(totOrc - totGastoOrc);
+  const div = gastosDivididos(st.mes);
+  const totAgendOrc = arred(comOrc.reduce((s, [c]) => s + (div.get(c)?.agend || 0), 0));
 
   // quanto do mês já passou, para comparar com o quanto do orçamento já foi usado
   // (sem projeção: gastos fixos como aluguel não se repetem e distorceriam a conta)
@@ -375,14 +428,15 @@ function renderOrcamento() {
     decorrido = `<div class="kpi"><div class="kpi-rot">Mês decorrido</div><div class="kpi-val">${numero(Math.round(dia / dias * 100))}%</div><div class="kpi-sub">dia ${numero(dia)} de ${numero(dias)}</div></div>`;
   }
 
-  const linhas = comOrc.map(([c, v]) => ({ c, orc: v, gasto: gastos.get(c) || 0 }))
+  const linhas = comOrc.map(([c, v]) => ({ c, orc: v, gasto: gastos.get(c) || 0, real: div.get(c)?.real || 0, agend: div.get(c)?.agend || 0 }))
     .map(l => ({ ...l, pct: l.gasto / l.orc, est: estadoOrc(l.gasto, l.orc) }))
     .sort((a, b) => b.pct - a.pct);
   const nCrit = linhas.filter(l => l.est === 'crit').length;
   const nLim = linhas.filter(l => l.est === 'lim').length;
 
   let alerta;
-  if (futuro) alerta = ['neutro', `Orçamento de ${moeda(totOrc)} para ${nomeMes(st.mes)}. Os gastos aparecem aqui quando forem lançados.`];
+  if (futuro && !totGastoOrc) alerta = ['neutro', `Orçamento de ${moeda(totOrc)} para ${nomeMes(st.mes)}. Os gastos aparecem aqui quando forem lançados.`];
+  else if (futuro) alerta = [nCrit ? 'crit' : nLim ? 'lim' : 'neutro', `Já há <b>${moeda(totGastoOrc)}</b> agendado para ${nomeMes(st.mes)} (parcelas e repetições), ${numero(Math.round(totGastoOrc / totOrc * 100))}% do orçado.${nCrit ? ` ${numero(nCrit)} ${nCrit === 1 ? 'categoria já passa' : 'categorias já passam'} do orçamento só com isso.` : ''} Sobram ${moeda(Math.max(0, disp))} para o resto.`];
   else if (nCrit) alerta = ['crit', `<b>${numero(nCrit)} ${nCrit === 1 ? 'categoria passou' : 'categorias passaram'}</b> do orçamento${nLim ? ` e ${numero(nLim)} ${nLim === 1 ? 'está' : 'estão'} no limite` : ''}. ${disp < 0 ? `No total, o mês ${passado ? 'fechou' : 'está'} ${moeda(-disp)} acima do planejado.` : `No total, ${passado ? 'sobraram' : 'ainda restam'} ${moeda(disp)}.`}`];
   else if (nLim) alerta = ['lim', `<b>${numero(nLim)} ${nLim === 1 ? 'categoria está' : 'categorias estão'}</b> com 85% ou mais do orçamento ${passado ? 'usado' : 'já usado'}. ${passado ? 'Sobraram' : 'Restam'} ${moeda(disp)} no total.`];
   else alerta = ['ok', `Todas as categorias ${passado ? 'ficaram' : 'estão'} dentro do orçamento. ${passado ? 'Sobraram' : 'Restam'} <b>${moeda(disp)}</b> do planejado.`];
@@ -399,7 +453,7 @@ function renderOrcamento() {
       <p class="kpi-big ${disp < 0 ? 'neg' : ''}"><span class="conta-num" id="kDisp">${moeda(Math.abs(disp))}</span></p>
       <div class="kpi-row">
         <div class="kpi"><div class="kpi-rot">Orçado</div><div class="kpi-val">${moeda(totOrc)}</div></div>
-        <div class="kpi"><div class="kpi-rot">Gasto</div><div class="kpi-val">${moeda(totGastoOrc)}</div><div class="kpi-sub">${numero(Math.round(totGastoOrc / totOrc * 100))}% do orçado</div></div>
+        <div class="kpi"><div class="kpi-rot">${totAgendOrc ? 'Gasto + agendado' : 'Gasto'}</div><div class="kpi-val">${moeda(totGastoOrc)}</div><div class="kpi-sub">${numero(Math.round(totGastoOrc / totOrc * 100))}% do orçado${totAgendOrc ? ` · <span class="orc-agend">${moeda(totAgendOrc)} agendado</span>` : ''}</div></div>
         ${decorrido}
       </div>
       <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
@@ -412,12 +466,12 @@ function renderOrcamento() {
           const resto = arred(l.orc - l.gasto);
           return `<button class="orc-item" data-acao="filtrar-cat" data-cat="${esc(l.c)}" aria-label="${esc(l.c)}: ${moeda(l.gasto)} de ${moeda(l.orc)}">
             <span class="orc-cab"><span class="orc-nome">${esc(l.c)}</span><span class="orc-val"><b>${moeda(l.gasto)}</b> de ${moeda(l.orc)}</span></span>
-            <span class="orc-trilha"><span class="orc-fill ${corBarra[l.est]}" style="--w:${Math.min(100, l.pct * 100).toFixed(1)}%"></span></span>
-            <span class="orc-sub ${l.est === 'crit' ? 'neg' : l.est === 'lim' ? 'amb' : ''}">${resto >= 0 ? `${passado ? 'Sobraram' : 'Restam'} ${moeda(resto)}` : `Passou ${moeda(-resto)}`} · ${numero(Math.round(l.pct * 100))}%</span>
+            <span class="orc-trilha"><span class="orc-fill ${corBarra[l.est]}" style="--w:${Math.min(100, l.real / l.orc * 100).toFixed(1)}%"></span>${l.agend ? `<span class="orc-fill-agend" style="width:${Math.max(0, Math.min(100 - l.real / l.orc * 100, l.agend / l.orc * 100)).toFixed(1)}%"></span>` : ''}</span>
+            <span class="orc-sub ${l.est === 'crit' ? 'neg' : l.est === 'lim' ? 'amb' : ''}">${resto >= 0 ? `${passado ? 'Sobraram' : 'Restam'} ${moeda(resto)}` : `Passou ${moeda(-resto)}`} · ${numero(Math.round(l.pct * 100))}%${l.agend ? ` · <span class="orc-agend">${moeda(l.agend)} agendado</span>` : ''}</span>
           </button>`;
         }).join('')}
       </div>
-      <p class="nota">Verde até 85% do orçado, âmbar de 85% a 100%, vermelho acima. Toque numa categoria para ver os lançamentos.</p>
+      <p class="nota">Verde até 85% do orçado, âmbar de 85% a 100%, vermelho acima. A parte listrada é o que já está agendado para o mês (parcelas e repetições) e conta no orçamento. Toque numa categoria para ver os lançamentos.</p>
     </section>
 
     ${semOrc.length ? `<section class="card">
@@ -489,13 +543,14 @@ function filtrados() {
     if (st.filtro === 'entradas' && t.valor <= 0) return false;
     if (st.filtro === 'capturados' && t.origem !== 'captura') return false;
     if (st.filtroCat && t.categoria !== st.filtroCat) return false;
+    if (st.filtro === 'agendados' && t.data <= hojeISO()) return false;
     if (q && !semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q)) return false;
     return true;
   }).sort((a, b) => b.data.localeCompare(a.data) || String(b.criado_em || '').localeCompare(String(a.criado_em || '')));
 }
 
 function renderLancamentos() {
-  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['capturados', 'Capturados']];
+  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['agendados', 'Agendados'], ['capturados', 'Capturados']];
   $('#view').innerHTML = `
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
@@ -518,6 +573,7 @@ function renderLista() {
   const ent = l.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0);
   const sai = l.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0);
   const grupos = new Map();
+  const hoje = hojeISO();
   for (const t of l) { if (!grupos.has(t.data)) grupos.set(t.data, []); grupos.get(t.data).push(t); }
   el.innerHTML = `
     <p class="nota" style="margin:0 4px 12px">${numero(l.length)} ${l.length === 1 ? 'lançamento' : 'lançamentos'} · entradas <span class="pos">${moeda(ent)}</span> · saídas <span class="neg">${moeda(sai)}</span></p>
@@ -527,10 +583,10 @@ function renderLista() {
         <div class="dia-cab"><span>${esc(dataLonga(dia))}</span><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>
         <div class="card dia-lista" style="padding:4px 0">
           ${ts.map(t => `
-          <button class="item" data-acao="editar" data-id="${esc(t.id)}">
+          <button class="item ${t.data > hoje ? 'agendado' : ''}" data-acao="editar" data-id="${esc(t.id)}">
             <span class="item-ic" aria-hidden="true">${esc((t.categoria || '?').slice(0, 2))}</span>
             <span class="item-meio">
-              <span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${t.origem === 'captura' ? '<span class="etq">auto</span>' : ''}</span>
+              <span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${rotuloParcela(t) ? `<span class="item-parc">${rotuloParcela(t)}</span>` : ''}${t.origem === 'captura' ? '<span class="etq">auto</span>' : ''}${t.data > hoje ? '<span class="etq etq-agend">agendado</span>' : ''}</span>
               <span class="item-sub" style="display:block">${esc([t.categoria, t.conta].filter(Boolean).join(' · '))}</span>
             </span>
             <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>
@@ -769,6 +825,18 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   $('#listaContas').innerHTML = [...new Set(st.tx.map(x => x.conta).filter(Boolean))].slice(0, 30).map(c => `<option value="${esc(c)}">`).join('');
   $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : 'Novo lançamento';
   $('#txExcluir').hidden = !t;
+  // repetição só ao criar um lançamento manual; escopo só ao editar parte de uma série
+  $('#repWrap').hidden = !!(t || captura);
+  f.rep.value = 'nao'; f.repN.value = '2'; f.repBase.value = 'total';
+  atualizarRepeticao();
+  const emSerie = !!(t?.serie_id && t.parcelas);
+  $('#escopoWrap').hidden = !emSerie;
+  f.escopo.value = 'esta';
+  if (emSerie) {
+    const seguintes = estaEProximas(t, st.tx).length - 1;
+    $('#escopoRot').textContent = `${t.recorrencia === 'mensal' ? 'Repetição' : 'Parcela'} ${t.parcela} de ${t.parcelas}${seguintes ? ` (${seguintes} ${seguintes === 1 ? 'próxima' : 'próximas'})` : ''}. Aplicar a:`;
+    $('#escopoWrap').querySelector('input[value=seguintes]').disabled = !seguintes;
+  }
   const origem = $('#txOrigem');
   const capTexto = captura?.texto || (t?.captura_id && st.caps.find(c => c.id === t.captura_id)?.texto);
   origem.hidden = !capTexto;
@@ -778,6 +846,32 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   dlg.showModal();
   // foco na hora (sem atraso): um foco atrasado roubava o cursor de quem já estava digitando em outro campo
   if (!t && !captura) f.valor.focus();
+}
+
+/** Lê as opções de repetição do formulário e devolve a série que seria criada (ou null). */
+function serieDoFormulario() {
+  const f = $('#formTx');
+  const modo = f.rep.value;
+  if (modo === 'nao' || $('#repWrap').hidden) return null;
+  const v = parseValorBR(f.valor.value);
+  const n = Number(f.repN.value);
+  if (!Number.isFinite(v) || v <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(f.data.value)) return { erro: '' };
+  if (!Number.isInteger(n) || n < 2 || n > 120) return { erro: `Informe de 2 a 120 ${modo === 'parcelada' ? 'parcelas' : 'meses'}.` };
+  const base = {
+    data: f.data.value, descricao: f.descricao.value.trim(), categoria: f.categoria.value, conta: f.conta.value.trim(),
+    valor: f.tipo.value === 'saida' ? -v : v, origem: 'manual', captura_id: null,
+  };
+  return { serie: gerarSerie(base, { modo, n, valorEhTotal: f.repBase.value === 'total' }) };
+}
+
+function atualizarRepeticao() {
+  const f = $('#formTx');
+  const modo = f.rep.value;
+  $('#repOpts').hidden = modo === 'nao' || $('#repWrap').hidden;
+  $('#repBaseWrap').hidden = modo !== 'parcelada';
+  $('#repNRot').textContent = modo === 'parcelada' ? 'Parcelas' : 'Por quantos meses';
+  const r = serieDoFormulario();
+  $('#repPrevia').textContent = !r ? '' : r.erro !== undefined ? (r.erro || 'Preencha valor e data para ver as parcelas.') : descreverSerie(r.serie);
 }
 
 function atualizarLembrar() {
@@ -807,10 +901,21 @@ async function salvarForm(e) {
     origem: antigo?.origem || (captura ? 'captura' : 'manual'),
     captura_id: antigo?.captura_id || captura?.id || null,
   };
+  // série nova (parcelado / todo mês)
+  const rs = !antigo && !captura ? serieDoFormulario() : null;
+  if (rs?.erro) { err.textContent = rs.erro; err.hidden = false; f.repN.focus(); return; }
+  // edição de série: "esta e as próximas" leva descrição, valor, categoria e conta; a data muda só nesta
+  let lote = [t];
+  if (antigo?.serie_id && f.escopo.value === 'seguintes') {
+    lote = estaEProximas(antigo, st.tx).map(x => x.id === antigo.id ? t
+      : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta });
+  }
   const btn = $('#txSalvar');
   btn.disabled = true;
   try {
-    await store.salvarTransacao(t);
+    if (rs?.serie) await store.salvarTransacoes(rs.serie);
+    else if (lote.length > 1) await store.salvarTransacoes(lote);
+    else await store.salvarTransacao(t);
     if (captura) await store.atualizarCaptura(captura.id, { status: 'lancada', transacao_id: t.id, motivo: null });
     if (f.lembrar.checked && t.descricao) {
       const termo = semAcento(t.descricao).trim();
@@ -818,7 +923,8 @@ async function salvarForm(e) {
       await salvarPrefs();
     }
     $('#dlgTx').close();
-    toast(antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
+    toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
+      : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
     if (!antigo && !t.data.startsWith(st.mes)) st.mes = t.data.slice(0, 7);
     await carregar({ silencioso: true });
   } catch (ex) {
@@ -828,11 +934,16 @@ async function salvarForm(e) {
 
 async function excluirForm() {
   const t = formCtx?.t;
-  if (!t || !confirm(`Excluir "${t.descricao || t.categoria}" (${moedaSinal(t.valor)})?`)) return;
+  if (!t) return;
+  const alvo = t.serie_id && $('#formTx').escopo.value === 'seguintes' ? estaEProximas(t, st.tx) : [t];
+  const pergunta = alvo.length > 1
+    ? `Excluir "${t.descricao || t.categoria}" ${rotuloParcela(t)} e as ${alvo.length - 1} seguintes (${numero(alvo.length)} lançamentos)?`
+    : `Excluir "${t.descricao || t.categoria}"${rotuloParcela(t) ? ` ${rotuloParcela(t)}` : ''} (${moedaSinal(t.valor)})?`;
+  if (!confirm(pergunta)) return;
   try {
-    await store.excluirTransacao(t.id);
+    await store.excluirTransacoes(alvo.map(x => x.id));
     $('#dlgTx').close();
-    toast('Lançamento excluído');
+    toast(alvo.length > 1 ? `${numero(alvo.length)} lançamentos excluídos` : 'Lançamento excluído');
     await carregar({ silencioso: true });
   } catch (ex) { toast(ex.message, true); }
 }
@@ -858,7 +969,8 @@ async function importarBackup(e) {
   try {
     const j = JSON.parse(await arq.text());
     const lista = (j.transacoes || []).filter(t => t && t.id && t.data && Number.isFinite(Number(t.valor)))
-      .map(t => ({ id: t.id, data: t.data, descricao: t.descricao || '', valor: Number(t.valor), categoria: t.categoria || 'Outros', conta: t.conta || '', origem: ['manual', 'captura', 'importado'].includes(t.origem) ? t.origem : 'importado', captura_id: null }));
+      .map(t => ({ id: t.id, data: t.data, descricao: t.descricao || '', valor: Number(t.valor), categoria: t.categoria || 'Outros', conta: t.conta || '', origem: ['manual', 'captura', 'importado'].includes(t.origem) ? t.origem : 'importado', captura_id: null,
+        ...(t.serie_id && t.parcela && t.parcelas ? { serie_id: t.serie_id, parcela: Number(t.parcela), parcelas: Number(t.parcelas), recorrencia: t.recorrencia === 'mensal' ? 'mensal' : 'parcelada' } : {}) }));
     if (!lista.length && !j.prefs) throw new Error('O arquivo não tem lançamentos.');
     await store.salvarTransacoes(lista);
     if (j.prefs) {
@@ -934,6 +1046,8 @@ const acoes = {
     toast(msg);
     renderOrcamento(); window.scrollTo({ top: 0 });
   },
+  'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
+  'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
   filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
@@ -1035,9 +1149,9 @@ const acoes = {
   },
 
   'exportar-csv': () => {
-    const linhas = [['data', 'descricao', 'valor', 'categoria', 'conta', 'origem']];
+    const linhas = [['data', 'descricao', 'valor', 'categoria', 'conta', 'origem', 'parcela']];
     for (const t of [...st.tx].sort((a, b) => a.data.localeCompare(b.data))) {
-      linhas.push([t.data, t.descricao, String(t.valor).replace('.', ','), t.categoria, t.conta, t.origem]);
+      linhas.push([t.data, t.descricao, String(t.valor).replace('.', ','), t.categoria, t.conta, t.origem, rotuloParcela(t)]);
     }
     const csv = '﻿' + linhas.map(l => l.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     baixar(`financas-${hojeISO()}.csv`, csv, 'text/csv;charset=utf-8');
@@ -1086,6 +1200,12 @@ function iniciar() {
   $('#formTx').descricao.addEventListener('input', sugerir);
   $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', sugerir));
   $('#formTx').categoria.addEventListener('change', () => { if (formCtx) formCtx.catManual = true; atualizarLembrar(); });
+  for (const n of ['rep', 'repN', 'repBase', 'valor', 'data', 'tipo']) {
+    const els = $('#formTx').elements[n];
+    for (const el of (els.length !== undefined && !els.tagName ? [...els] : [els])) {
+      el.addEventListener('input', atualizarRepeticao); el.addEventListener('change', atualizarRepeticao);
+    }
+  }
   $('#dlgTx').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
   const view = $('#view');

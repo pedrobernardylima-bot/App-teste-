@@ -63,6 +63,28 @@
       </div>
       <label class="campo"><span>Conta ou cartão</span><input name="conta" list="listaContas" autocomplete="off" placeholder="Opcional" maxlength="60"></label>
       <datalist id="listaContas"></datalist>
+      <div class="campo" id="repWrap">
+        <span>Repetir</span>
+        <div class="seg seg3" role="radiogroup" aria-label="Repetir">
+          <label class="seg-op seg-modo"><input type="radio" name="rep" value="nao" checked><span>Não</span></label>
+          <label class="seg-op seg-modo"><input type="radio" name="rep" value="parcelada"><span>Parcelado</span></label>
+          <label class="seg-op seg-modo"><input type="radio" name="rep" value="mensal"><span>Todo mês</span></label>
+        </div>
+      </div>
+      <div id="repOpts" hidden>
+        <div class="campo-linha">
+          <label class="campo campo-n"><span id="repNRot">Parcelas</span><input name="repN" type="number" inputmode="numeric" min="2" max="120" step="1" value="2"></label>
+          <label class="campo" id="repBaseWrap"><span>O valor informado é</span><select name="repBase"><option value="total">o total da compra</option><option value="parcela">o valor de cada parcela</option></select></label>
+        </div>
+        <p class="tx-origem rep-previa" id="repPrevia" aria-live="polite"></p>
+      </div>
+      <div class="campo" id="escopoWrap" hidden>
+        <span id="escopoRot"></span>
+        <div class="seg" role="radiogroup" aria-label="Aplicar a">
+          <label class="seg-op seg-modo"><input type="radio" name="escopo" value="esta" checked><span>Só esta</span></label>
+          <label class="seg-op seg-modo"><input type="radio" name="escopo" value="seguintes"><span>Esta e as próximas</span></label>
+        </div>
+      </div>
       <label class="check" id="txLembrarWrap" hidden><input type="checkbox" name="lembrar"> <span id="txLembrarTxt"></span></label>
       <p class="tx-origem" id="txOrigem" hidden></p>
       <p class="erro-campo" id="txErro" role="alert" hidden></p>

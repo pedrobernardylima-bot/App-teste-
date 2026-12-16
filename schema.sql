@@ -19,6 +19,13 @@ create table if not exists public.transacoes (
 );
 create index if not exists transacoes_user_data on public.transacoes (user_id, data desc);
 
+-- Parcelas e repetições mensais (versão 1.3). Em bancos antigos, estas linhas acrescentam as colunas.
+alter table public.transacoes add column if not exists serie_id    uuid;
+alter table public.transacoes add column if not exists parcela     smallint;
+alter table public.transacoes add column if not exists parcelas    smallint;
+alter table public.transacoes add column if not exists recorrencia text check (recorrencia in ('parcelada', 'mensal'));
+create index if not exists transacoes_serie on public.transacoes (user_id, serie_id) where serie_id is not null;
+
 -- Textos recebidos pelo Atalho do iPhone (SMS, e-mail, Apple Pay), antes de virarem lançamento
 create table if not exists public.capturas (
   id            uuid primary key default gen_random_uuid(),
@@ -110,3 +117,6 @@ revoke all on function public.capturar(text, text, text, text) from public;
 grant execute on function public.capturar(text, text, text, text) to anon, authenticated;
 
 grant select, insert, update, delete on public.transacoes, public.capturas, public.preferencias, public.tokens_captura to authenticated;
+
+-- Faz o Supabase enxergar as tabelas novas na hora (sem isso, às vezes o app diz que elas não existem)
+notify pgrst, 'reload schema';
