@@ -143,10 +143,31 @@ export function rendimentoEstimado(itens, m, aportes, resgates) {
 }
 
 /** Ganho de um investimento desde a aplicação: { aplicado, ganho, pct } ou null se não informado. */
-export function ganhoDesdeAplicacao(item, valor) {
+export function ganhoDesdeAplicacao(item, valor, mesRef = null, hoje = null) {
   if (item.grupo !== 'investimento' || !(item.aplicado > 0) || !Number.isFinite(valor)) return null;
   const ganho = arred(valor - item.aplicado);
-  return { aplicado: item.aplicado, ganho, pct: ganho / item.aplicado };
+  const pct = ganho / item.aplicado;
+  return { aplicado: item.aplicado, ganho, pct, mensal: mesRef ? rentabilidadeMensal(item, valor, mesRef, hoje) : null };
+}
+
+const DIAS_MES = 365.25 / 12;
+
+/**
+ * Rentabilidade média ao mês (juros compostos) desde o início até a data do valor informado.
+ * Início: a data de início, ou o 1º dia do primeiro mês com valor. Fim: o último dia de mesRef (no máximo hoje).
+ * null quando não dá para calcular ou o período tem menos de 15 dias (a taxa ficaria distorcida).
+ */
+export function rentabilidadeMensal(item, valor, mesRef, hoje) {
+  if (!(item.aplicado > 0) || !(valor > 0)) return null;
+  const primeiro = Object.keys(item.valores).sort()[0];
+  const inicio = item.inicio || (primeiro ? `${primeiro}-01` : '');
+  if (!inicio) return null;
+  const [a, mm] = mesRef.split('-').map(Number);
+  let fim = new Date(Date.UTC(a, mm, 0));
+  if (hoje) { const h = new Date(`${hoje}T00:00:00Z`); if (h < fim) fim = h; }
+  const dias = (fim - new Date(`${inicio}T00:00:00Z`)) / 864e5;
+  if (!(dias >= 15)) return null;
+  return Math.pow(valor / item.aplicado, DIAS_MES / dias) - 1;
 }
 
 /**
