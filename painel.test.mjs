@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento } from './painel.js';
+
+const tx = [
+  { data: '2026-11-05', valor: 5000, categoria: 'Salário' },
+  { data: '2026-11-10', valor: -3000, categoria: 'Moradia', pagamento: 'dinheiro' },
+  { data: '2026-12-05', valor: 6000, categoria: 'Salário' },
+  { data: '2026-12-06', valor: -1000, categoria: 'Mercado', pagamento: 'credito' },
+  { data: '2026-12-07', valor: -1500, categoria: 'Investimentos', pagamento: 'dinheiro' },
+  { data: '2026-12-20', valor: -400, categoria: 'Assinaturas', pagamento: 'credito' },
+  { data: '2027-01-20', valor: -400, categoria: 'Assinaturas' },
+  { data: '2027-02-20', valor: -400, categoria: 'Assinaturas' },
+];
+const HOJE = '2026-12-16';
+
+test('totais: poupança conta o que foi investido', () => {
+  const t = totais(doMes(tx, '2026-12', HOJE));
+  assert.equal(t.ent, 6000); assert.equal(t.sai, 2500); assert.equal(t.aportes, 1500);
+  assert.equal(t.consumo, 1000); assert.equal(t.poupanca, 5000); assert.equal(t.saldo, 3500);
+  assert.ok(Math.abs(t.taxaPoupanca - 5000 / 6000) < 1e-9);
+  assert.equal(t.cred, 1000); assert.equal(t.din, 1500); assert.equal(t.semForma, 0);
+  assert.equal(totais([]).taxaPoupanca, null);
+});
+
+test('doMes corta o mês corrente em hoje', () => {
+  assert.equal(doMes(tx, '2026-12', HOJE).length, 3);
+  assert.equal(doMes(tx, '2026-11', HOJE).length, 2);
+});
+
+test('série mensal: corta meses vazios do começo e marca o parcial', () => {
+  const s = serieMensal(tx, '2026-12', HOJE, 12);
+  assert.deepEqual(s.map(x => x.m), ['2026-11', '2026-12']);
+  assert.equal(s[1].parcial, true); assert.equal(s[0].parcial, false);
+  // mês futuro escolhido: série vai só até o atual
+  assert.equal(serieMensal(tx, '2027-02', HOJE, 12).at(-1).m, '2026-12');
+});
+
+test('calendário: saldo dia a dia com previsto depois de hoje', () => {
+  const c = calendario(tx, '2026-12', HOJE, 1000);
+  assert.equal(c.offset, 2); // 1/12/2026 é terça
+  assert.equal(c.dias.length, 31);
+  assert.equal(c.dias[4].saldo, 7000);           // dia 5: 1000 + 6000
+  assert.equal(c.dias[6].saldo, 4500);           // dia 7
+  assert.equal(c.dias[15].hoje, true);
+  assert.equal(c.dias[19].previsto, true); assert.equal(c.dias[19].mov, -400);
+  assert.equal(c.saldoFinal, 4100);
+});
+
+test('compromissos, renda média e projeção', () => {
+  assert.deepEqual(compromissos(tx, '2026-12', 3).map(x => x.tot), [400, 400, 0]);
+  assert.deepEqual(rendaMedia(tx, '2026-12'), { valor: 5000, n: 1 });
+  assert.equal(projecaoMes(1000, '2026-12', HOJE), 1937.5);
+  assert.equal(projecaoMes(1000, '2026-12', '2026-12-03'), null);
+  assert.equal(projecaoMes(1000, '2026-11', HOJE), null);
+});
+
+test('estados', () => {
+  assert.equal(estadoPoupanca(0.25), 'ok'); assert.equal(estadoPoupanca(0.1), 'lim'); assert.equal(estadoPoupanca(-0.1), 'crit'); assert.equal(estadoPoupanca(null), 'neutro');
+  assert.equal(estadoEndividamento(0.2), 'ok'); assert.equal(estadoEndividamento(0.4), 'lim'); assert.equal(estadoEndividamento(0.7), 'crit');
+});

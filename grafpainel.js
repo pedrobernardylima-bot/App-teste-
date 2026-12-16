@@ -1,0 +1,175 @@
+// Gráficos da aba Painel (SVG): barras agrupadas por mês e linha com referência.
+// Geometria própria em tela estreita; tooltip ao lado do ponto em tela larga e bloco abaixo no celular.
+
+import { compacto } from './format.js';
+import { marcas } from './grafico.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+
+function base(el, W, H, aria) {
+  el.innerHTML = '';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('height', H);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', aria);
+  const add = (tag, attrs, pai = svg) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    pai.appendChild(n); return n;
+  };
+  el.appendChild(svg);
+  return { svg, add };
+}
+
+function tooltip(el, svg, W, estreito) {
+  const tip = document.createElement('div');
+  tip.className = 'graf-tip' + (estreito ? ' graf-tip-bloco' : '');
+  tip.hidden = true;
+  el.appendChild(tip);
+  return {
+    tip,
+    mostrar(html, xSvg, ySvg) {
+      tip.innerHTML = html;
+      tip.hidden = false;
+      if (estreito) return;
+      const r = svg.getBoundingClientRect();
+      const esc = r.width / W;
+      const tw = tip.offsetWidth;
+      let left = xSvg * esc + 14;
+      if (left + tw > r.width) left = xSvg * esc - tw - 14;
+      tip.style.left = `${Math.max(0, left)}px`;
+      tip.style.top = `${Math.max(0, Math.min(ySvg * esc - 20, r.height - tip.offsetHeight))}px`;
+    },
+    esconder() { if (!estreito) tip.hidden = true; },
+  };
+}
+
+function escala(vals, incluirZero = true) {
+  let min = Math.min(...vals, incluirZero ? 0 : Infinity), max = Math.max(...vals, incluirZero ? 0 : -Infinity);
+  if (min === max) { max = min + (Math.abs(min) || 100); if (!incluirZero) min -= Math.abs(min) * 0.1 || 1; }
+  const ticks = marcas(min, max, 4);
+  return { ticks, min: Math.min(min, ticks[0]), max: Math.max(max, ticks.at(-1)) };
+}
+
+/**
+ * Barras agrupadas por período.
+ * @param {{rotulos:string[], series:{nome:string, cls:string, valores:number[]}[], parcial?:boolean[], previsto?:boolean[],
+ *   linhaRef?:number|null, tip:(i:number)=>string, aria:string, animar?:boolean}} o
+ */
+export function desenharBarras(el, o) {
+  const W = Math.max(el.clientWidth, 260);
+  const estreito = W < 520;
+  const H = estreito ? 220 : 200, fonte = estreito ? 12 : 11;
+  const padL = estreito ? 44 : 50, padR = 8, padT = 14, padB = 24;
+  const n = o.rotulos.length, ns = o.series.length;
+  const { ticks, min, max } = escala(o.series.flatMap(s => s.valores).concat(o.linhaRef ? [o.linhaRef] : []));
+  const y = v => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+  const larg = (W - padL - padR) / n;
+  const gap = Math.max(2, larg * 0.22);
+  const bw = Math.max(3, (larg - gap) / ns - (ns > 1 ? 1.5 : 0));
+  const { svg, add } = base(el, W, H, o.aria);
+  for (const t of ticks) {
+    if (t !== 0) add('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'graf-grade' });
+    add('text', { x: padL - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'graf-eixo', 'font-size': fonte }).textContent = compacto(t);
+  }
+  const passoRot = n > 8 && estreito ? 2 : 1;
+  const grupos = [];
+  for (let i = 0; i < n; i++) {
+    const x0 = padL + i * larg + gap / 2;
+    const g = add('g', { class: `pn-barra-g${o.parcial?.[i] ? ' pn-parcial' : ''}${o.previsto?.[i] ? ' pn-previsto' : ''}`, style: `--i:${i}` });
+    o.series.forEach((s, j) => {
+      const v = s.valores[i];
+      const y1 = y(Math.max(0, v)), y2 = y(Math.min(0, v));
+      add('rect', { x: x0 + j * (bw + 1.5), y: y1, width: bw, height: Math.max(v ? 1.5 : 0, y2 - y1), rx: Math.min(3, bw / 3), class: `pn-barra pn-${s.cls}` }, g);
+    });
+    grupos.push(g);
+    if ((n - 1 - i) % passoRot === 0) add('text', { x: x0 + (larg - gap) / 2, y: H - 6, 'text-anchor': 'middle', class: 'graf-eixo', 'font-size': fonte }).textContent = o.rotulos[i];
+  }
+  add('line', { x1: padL, x2: W - padR, y1: y(0), y2: y(0), class: 'pn-eixo0' });
+  if (o.linhaRef) add('line', { x1: padL, x2: W - padR, y1: y(o.linhaRef), y2: y(o.linhaRef), class: 'pn-ref' });
+  if (o.animar) el.classList.add('pn-anim'); else el.classList.remove('pn-anim');
+  const t = tooltip(el, svg, W, estreito);
+  const sel = add('rect', { y: padT - 4, height: H - padT - padB + 4, width: larg, class: 'pn-sel', visibility: 'hidden' });
+  svg.insertBefore(sel, svg.firstChild);
+  const mostrar = cx => {
+    const r = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(n - 1, Math.floor(((cx - r.left) * (W / r.width) - padL) / larg)));
+    sel.setAttribute('x', padL + i * larg); sel.setAttribute('visibility', 'visible');
+    const topo = Math.min(...o.series.map(s => y(Math.max(0, s.valores[i]))));
+    t.mostrar(o.tip(i), padL + (i + 1) * larg, topo);
+  };
+  svg.addEventListener('pointermove', e => mostrar(e.clientX));
+  svg.addEventListener('pointerdown', e => mostrar(e.clientX));
+  svg.addEventListener('pointerleave', () => { t.esconder(); if (!estreito) sel.setAttribute('visibility', 'hidden'); });
+}
+
+/**
+ * Linha por período, com linha de referência opcional (meta) e o último ponto parcial (vazado, tracejado).
+ * @param {{rotulos:string[], valores:(number|null)[], ref?:{valor:number, rotulo:string}, fmtEixo:(v:number)=>string,
+ *   fmtFim:(v:number)=>string, tip:(i:number)=>string, aria:string, ultimoParcial?:boolean, incluirZero?:boolean, animar?:boolean}} o
+ */
+export function desenharLinha(el, o) {
+  const W = Math.max(el.clientWidth, 260);
+  const estreito = W < 520;
+  const H = estreito ? 220 : 200, fonte = estreito ? 12 : 11;
+  const padL = estreito ? 48 : 54, padR = estreito ? 16 : 20, padT = 26, padB = 24;
+  const n = o.rotulos.length;
+  const idx = o.valores.map((v, i) => (v === null ? -1 : i)).filter(i => i >= 0);
+  if (!idx.length) { el.innerHTML = ''; return; }
+  const vals = idx.map(i => o.valores[i]).concat(o.ref ? [o.ref.valor] : []);
+  const { ticks, min, max } = escala(vals, o.incluirZero !== false);
+  const x = i => padL + (n === 1 ? (W - padL - padR) / 2 : (i / (n - 1)) * (W - padL - padR));
+  const y = v => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+  const { svg, add } = base(el, W, H, o.aria);
+  const defs = add('defs', {});
+  const gid = `g${Math.random().toString(36).slice(2, 8)}`;
+  const grad = add('linearGradient', { id: gid, x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
+  add('stop', { offset: '0', 'stop-color': '#0E7490', 'stop-opacity': '.18' }, grad);
+  add('stop', { offset: '1', 'stop-color': '#0E7490', 'stop-opacity': '0' }, grad);
+  for (const t of ticks) {
+    if (t !== 0) add('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'graf-grade' });
+    add('text', { x: padL - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'graf-eixo', 'font-size': fonte }).textContent = o.fmtEixo(t);
+  }
+  if (min < 0) add('rect', { x: padL, y: y(0), width: W - padL - padR, height: y(min) - y(0), class: 'graf-neg' });
+  if (min <= 0 && max >= 0) add('line', { x1: padL, x2: W - padR, y1: y(0), y2: y(0), class: 'graf-zero' });
+  if (o.ref) {
+    add('line', { x1: padL, x2: W - padR, y1: y(o.ref.valor), y2: y(o.ref.valor), class: 'pn-ref' });
+    add('text', { x: padL + 4, y: y(o.ref.valor) - 5, class: 'pn-ref-rot', 'font-size': fonte - 1 }).textContent = o.ref.rotulo;
+  }
+  const passoRot = n > 8 && estreito ? 2 : 1;
+  for (let i = 0; i < n; i++) if ((n - 1 - i) % passoRot === 0) {
+    add('text', { x: x(i), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', class: 'graf-eixo', 'font-size': fonte }).textContent = o.rotulos[i];
+  }
+  // passado em linha cheia; o último ponto, se parcial, tracejado e vazado
+  const cheios = o.ultimoParcial && idx.length > 1 ? idx.slice(0, -1) : idx;
+  const d = cheios.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(o.valores[i]).toFixed(1)}`).join('');
+  const b0 = y(Math.max(min, Math.min(0, max)));
+  if (cheios.length > 1) add('path', { d: `${d}L${x(cheios.at(-1))},${b0}L${x(cheios[0])},${b0}Z`, fill: `url(#${gid})`, class: 'graf-area' });
+  const linha = add('path', { d, class: 'graf-linha' });
+  if (cheios !== idx) {
+    const a = cheios.at(-1), z = idx.at(-1);
+    add('path', { d: `M${x(a)},${y(o.valores[a])}L${x(z)},${y(o.valores[z])}`, class: 'graf-linha pn-tracejado' });
+  }
+  for (const i of cheios) add('circle', { cx: x(i), cy: y(o.valores[i]), r: 3, class: 'graf-ponto' });
+  const z = idx.at(-1), vz = o.valores[z];
+  add('circle', { cx: x(z), cy: y(vz), r: 4.5, class: cheios !== idx ? 'pn-ponto-vazio' : 'graf-ponto' });
+  const fim = add('text', { x: x(z), y: y(vz) - 11, 'text-anchor': 'end', class: 'graf-fim', 'font-size': fonte + 1 });
+  fim.setAttribute('fill', vz < 0 ? '#BE123C' : vz > 0 ? '#047857' : '#0C1A28');
+  fim.textContent = o.fmtFim(vz);
+  if (o.animar && linha.getTotalLength) { el.style.setProperty('--len', linha.getTotalLength()); el.classList.add('anim'); } else el.classList.remove('anim');
+
+  const cursor = add('line', { y1: padT - 6, y2: H - padB, class: 'graf-cursor', visibility: 'hidden' });
+  const t = tooltip(el, svg, W, estreito);
+  const mostrar = cx => {
+    const r = svg.getBoundingClientRect();
+    const px = (cx - r.left) * (W / r.width);
+    let best = idx[0];
+    for (const i of idx) if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i;
+    cursor.setAttribute('x1', x(best)); cursor.setAttribute('x2', x(best)); cursor.setAttribute('visibility', 'visible');
+    t.mostrar(o.tip(best), x(best), y(o.valores[best]));
+  };
+  svg.addEventListener('pointermove', e => mostrar(e.clientX));
+  svg.addEventListener('pointerdown', e => mostrar(e.clientX));
+  svg.addEventListener('pointerleave', () => { t.esconder(); if (!estreito) cursor.setAttribute('visibility', 'hidden'); });
+}

@@ -1,0 +1,124 @@
+// Cálculos da aba Painel: visão geral da vida financeira (sem DOM, testável no Node).
+
+import { arred, somarMes, diasNoMes } from './format.js';
+
+/** Categoria que é dinheiro guardado, não gasto de consumo. */
+export const CAT_INVEST = 'Investimentos';
+
+/**
+ * Totais de uma lista de lançamentos.
+ * consumo = saídas sem as aplicações em investimentos; poupanca = entradas − consumo (o que foi aplicado conta como guardado).
+ */
+export function totais(txs) {
+  let ent = 0, sai = 0, aportes = 0, cred = 0, din = 0;
+  for (const t of txs) {
+    if (t.valor > 0) { ent += t.valor; continue; }
+    sai -= t.valor;
+    if (t.categoria === CAT_INVEST) aportes -= t.valor;
+    if (t.pagamento === 'credito') cred -= t.valor;
+    else if (t.pagamento === 'dinheiro') din -= t.valor;
+  }
+  ent = arred(ent); sai = arred(sai); aportes = arred(aportes);
+  const consumo = arred(sai - aportes);
+  const poupanca = arred(ent - consumo);
+  return {
+    ent, sai, saldo: arred(ent - sai), aportes, consumo, poupanca,
+    taxaPoupanca: ent > 0 ? poupanca / ent : null,
+    cred: arred(cred), din: arred(din), semForma: arred(sai - cred - din), n: txs.length,
+  };
+}
+
+/** Lançamentos do mês; no mês corrente, só até hoje (o resto é agendado). */
+export function doMes(tx, m, hoje) {
+  const corte = m === hoje.slice(0, 7) ? hoje : null;
+  return tx.filter(t => t.data.startsWith(m) && (!corte || t.data <= corte));
+}
+
+/**
+ * Série dos últimos n meses até m (inclusive). Meses depois do corrente ficam de fora.
+ * parcial: mês corrente (só até hoje). vazio: mês sem lançamentos.
+ */
+export function serieMensal(tx, m, hoje, n = 12) {
+  const atual = hoje.slice(0, 7);
+  const fim = m > atual ? atual : m;
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const k = somarMes(fim, -i);
+    const ts = doMes(tx, k, hoje);
+    out.push({ m: k, ...totais(ts), parcial: k === atual, vazio: !ts.length });
+  }
+  // corta os meses vazios do começo (antes de começar a usar o app)
+  while (out.length > 1 && out[0].vazio) out.shift();
+  return out;
+}
+
+/**
+ * Calendário do mês com o saldo ao fim de cada dia.
+ * Dias depois de hoje somam o que está agendado (previsto).
+ * @returns {{offset:number, dias:{iso, dia, ent, sai, mov, saldo, n, previsto, hoje}[], saldoInicial:number, saldoFinal:number}}
+ */
+export function calendario(tx, m, hoje, saldoInicial = 0) {
+  const [a, mm] = m.split('-').map(Number);
+  const offset = new Date(Date.UTC(a, mm - 1, 1)).getUTCDay(); // 0 = domingo
+  const porDia = new Map();
+  for (const t of tx) if (t.data.startsWith(m)) {
+    const d = porDia.get(t.data) || { ent: 0, sai: 0, n: 0 };
+    if (t.valor > 0) d.ent += t.valor; else d.sai -= t.valor;
+    d.n++;
+    porDia.set(t.data, d);
+  }
+  const dias = [];
+  let saldo = arred(saldoInicial);
+  for (let d = 1; d <= diasNoMes(m); d++) {
+    const iso = `${m}-${String(d).padStart(2, '0')}`;
+    const x = porDia.get(iso) || { ent: 0, sai: 0, n: 0 };
+    const mov = arred(x.ent - x.sai);
+    saldo = arred(saldo + mov);
+    dias.push({ iso, dia: d, ent: arred(x.ent), sai: arred(x.sai), mov, saldo, n: x.n, previsto: iso > hoje, hoje: iso === hoje });
+  }
+  return { offset, dias, saldoInicial: arred(saldoInicial), saldoFinal: saldo };
+}
+
+/** Saídas já lançadas para os próximos n meses depois de m (parcelas, repetições, contas futuras). */
+export function compromissos(tx, m, n = 6) {
+  const out = [];
+  for (let i = 1; i <= n; i++) {
+    const k = somarMes(m, i);
+    const ts = tx.filter(t => t.data.startsWith(k) && t.valor < 0);
+    out.push({ m: k, tot: arred(-ts.reduce((s, t) => s + t.valor, 0)), n: ts.length });
+  }
+  return out;
+}
+
+/** Média das entradas dos meses fechados antes de m que tiveram entrada (até 3). */
+export function rendaMedia(tx, m) {
+  const vals = [];
+  for (let i = 1; i <= 6 && vals.length < 3; i++) {
+    const k = somarMes(m, -i);
+    const ent = tx.filter(t => t.data.startsWith(k) && t.valor > 0).reduce((s, t) => s + t.valor, 0);
+    if (ent > 0) vals.push(ent);
+  }
+  return vals.length ? { valor: arred(vals.reduce((s, v) => s + v, 0) / vals.length), n: vals.length } : { valor: 0, n: 0 };
+}
+
+/** Projeção das saídas de consumo até o fim do mês, no ritmo diário atual. null fora do mês corrente ou no começo dele. */
+export function projecaoMes(consumo, m, hoje) {
+  if (m !== hoje.slice(0, 7)) return null;
+  const dia = Number(hoje.slice(8));
+  if (dia < 5) return null; // poucos dias: o ritmo ainda engana
+  return arred(consumo / dia * diasNoMes(m));
+}
+
+/** Três estados: ok | lim | crit, ou neutro quando não há como avaliar. */
+export function estadoPoupanca(taxa) {
+  if (taxa === null) return 'neutro';
+  return taxa >= 0.2 ? 'ok' : taxa >= 0 ? 'lim' : 'crit';
+}
+export function estadoEndividamento(pct) {
+  if (pct === null) return 'neutro';
+  return pct < 0.3 ? 'ok' : pct < 0.5 ? 'lim' : 'crit';
+}
+export function estadoComprometido(pctRenda) {
+  if (pctRenda === null) return 'neutro';
+  return pctRenda < 0.3 ? 'ok' : pctRenda < 0.5 ? 'lim' : 'crit';
+}
