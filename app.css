@@ -316,3 +316,4 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   .campo-linha{flex-direction:column;gap:0}
   .campo-n{flex:1 1 auto}
 }
+.sub-sec{font-size:12px;font-weight:600;color:var(--muted);margin:12px 0 6px}

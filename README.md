@@ -13,6 +13,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   "Todo mês" e por quantos meses. As parcelas futuras aparecem como agendadas, entram no orçamento de cada mês
   e no cartão "Já comprometido nos próximos meses". Editar ou excluir vale para uma parcela ou "esta e as próximas".
   Na nuvem, rode o `schema.sql` atualizado uma vez (pode repetir, não apaga nada).
+- **Categorias de entrada próprias**: ao escolher Entrada, o lançamento mostra Salário, Rendimentos, Décimo terceiro e
+  Férias (mais Transferências e Outros). Em Ajustes você cria categorias novas de saída ou de entrada.
 - Regras de categoria que aprendem com você, exportação para planilha (CSV) e backup.
 
 É um site estático (HTML, CSS e JavaScript, sem etapa de build) que se instala na Tela de Início como um app (PWA).

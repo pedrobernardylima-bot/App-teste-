@@ -95,3 +95,23 @@ test('parseValorBR', () => {
   assert.equal(parseValorBR('-10,00'), -10);
   assert.ok(Number.isNaN(parseValorBR('abc')));
 });
+
+test('categorias de entrada', async () => {
+  const { categoriasDoTipo, migrarCategorias } = await import('./categorias.js');
+  assert.equal(categorizar('Pagamento de salário', 'entrada'), 'Salário');
+  assert.equal(categorizar('Décimo terceiro salário', 'entrada'), 'Décimo terceiro');
+  assert.equal(categorizar('Adiantamento 13º salário', 'entrada'), 'Décimo terceiro');
+  assert.equal(categorizar('Férias + 1/3', 'entrada'), 'Férias');
+  assert.equal(categorizar('Rendimento poupança', 'entrada'), 'Rendimentos');
+  assert.equal(categorizar('EMPRESA XYZ', 'entrada', [], 'Crédito de salário EMPRESA XYZ R$ 4.800,00'), 'Salário');
+  // numa saída, essas palavras não puxam categoria de entrada
+  assert.equal(categorizar('Juros cheque especial', 'saida'), 'Outros');
+  assert.equal(categorizar('Pacote de férias', 'saida'), 'Outros');
+  const antigas = migrarCategorias({ categorias: ['Mercado', 'Salário', 'Pets', 'Outros'] });
+  assert.deepEqual(antigas.categorias, ['Mercado', 'Pets', 'Outros']);
+  assert.deepEqual(antigas.categoriasEntrada, ['Salário', 'Rendimentos', 'Décimo terceiro', 'Férias']);
+  const prefs = { categorias: ['Mercado', 'Outros'], categoriasEntrada: ['Salário', 'Bônus'] };
+  assert.deepEqual(migrarCategorias(prefs), prefs);
+  assert.deepEqual(categoriasDoTipo(prefs, 'entrada'), ['Salário', 'Bônus', 'Transferências', 'Outros']);
+  assert.deepEqual(categoriasDoTipo(prefs, 'saida'), ['Mercado', 'Outros']);
+});

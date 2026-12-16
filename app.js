@@ -2,14 +2,14 @@ import {
   moeda, moedaSinal, numero, arred, parseValorBR, hojeISO, mesISO, nomeMes, dataLonga, dataCurta, momento,
   diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken,
 } from './format.js';
-import { CATEGORIAS_PADRAO, categorizar } from './categorias.js';
+import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
 import { interpretar } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
 import { gerarSerie, rotuloParcela, estaEProximas, descreverSerie } from './recorrencia.js';
 
-const VERSAO = '1.3.0';
+const VERSAO = '1.4.0';
 const ABAS = ['resumo', 'lancamentos', 'orcamento', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -22,7 +22,7 @@ const st = {
   aba: 'resumo',
   tx: [],
   caps: [],
-  prefs: { categorias: [...CATEGORIAS_PADRAO], regras: [], orcamento: {}, orcamentoMes: {} },
+  prefs: { categorias: [...CATEGORIAS_PADRAO], categoriasEntrada: [...CATEGORIAS_ENTRADA_PADRAO], regras: [], orcamento: {}, orcamentoMes: {} },
   orcEditando: false,
   token: '',
   busca: '',
@@ -48,7 +48,7 @@ async function carregar({ silencioso = false } = {}) {
     const [tx, caps, prefs] = await Promise.all([store.listarTransacoes(), store.listarCapturas(), store.lerPrefs()]);
     st.tx = tx; st.caps = caps;
     st.prefs = {
-      categorias: prefs.categorias?.length ? prefs.categorias : [...CATEGORIAS_PADRAO],
+      ...migrarCategorias(prefs),
       regras: prefs.regras || [],
       orcamento: prefs.orcamento && typeof prefs.orcamento === 'object' ? prefs.orcamento : {},
       orcamentoMes: prefs.orcamentoMes && typeof prefs.orcamentoMes === 'object' ? prefs.orcamentoMes : {},
@@ -493,7 +493,7 @@ function renderOrcamentoEdicao(rasc) {
   const { media, nMeses } = mediaTresMeses(st.mes);
   const gastos = gastosPorCategoria(st.mes);
   // categorias de entrada costumam não ter orçamento: vão para o fim da lista
-  const entradas = new Set(['Salário', 'Investimentos']);
+  const entradas = new Set([...st.prefs.categoriasEntrada, 'Investimentos']);
   const cats = [...new Set([...st.prefs.categorias, ...Object.keys(orc), ...gastos.keys()])]
     .sort((a, b) => (entradas.has(a) - entradas.has(b)) || ((media.get(b) || 0) - (media.get(a) || 0)));
   const valorCampo = c => (c in rasc ? rasc[c] : (orc[c] > 0 ? String(orc[c]).replace('.', ',') : ''));
@@ -737,16 +737,21 @@ function renderAjustes() {
         : '<p class="vazio">Nenhuma regra sua ainda. Ao editar um lançamento, marque "usar sempre esta categoria" para criar uma.</p>'}</div>
       <div class="linha-form" style="margin-top:12px">
         <label class="campo"><span>Termo</span><input id="rgTermo" placeholder="ex.: padaria do zé" maxlength="40"></label>
-        <label class="campo"><span>Categoria</span><select id="rgCat">${st.prefs.categorias.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+        <label class="campo"><span>Categoria</span><select id="rgCat"><optgroup label="Saídas">${st.prefs.categorias.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup><optgroup label="Entradas">${st.prefs.categoriasEntrada.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup></select></label>
         <button class="btn" data-acao="add-regra">Adicionar</button>
       </div>
     </section>
 
     <section class="card">
       <h2 class="sec">Categorias</h2>
-      <div class="chips">${st.prefs.categorias.map((c, i) => `<span class="chip-x">${esc(c)}<button data-acao="rem-cat" data-i="${i}" aria-label="Remover ${esc(c)}">×</button></span>`).join('')}</div>
+      <h3 class="sub-sec">De saída (gastos)</h3>
+      <div class="chips">${st.prefs.categorias.map((c, i) => `<span class="chip-x">${esc(c)}<button data-acao="rem-cat" data-lista="saida" data-i="${i}" aria-label="Remover ${esc(c)}">×</button></span>`).join('')}</div>
+      <h3 class="sub-sec">De entrada</h3>
+      <div class="chips">${st.prefs.categoriasEntrada.map((c, i) => `<span class="chip-x">${esc(c)}<button data-acao="rem-cat" data-lista="entrada" data-i="${i}" aria-label="Remover ${esc(c)}">×</button></span>`).join('')}</div>
+      <p class="nota">Transferências e Outros aparecem nos dois tipos.</p>
       <div class="linha-form" style="margin-top:12px">
         <label class="campo"><span>Nova categoria</span><input id="ctNova" maxlength="30"></label>
+        <label class="campo campo-n"><span>Tipo</span><select id="ctTipo"><option value="saida">Saída</option><option value="entrada">Entrada</option></select></label>
         <button class="btn" data-acao="add-cat">Adicionar</button>
       </div>
     </section>
@@ -801,8 +806,11 @@ function guiaAtalho(corpo) {
 
 let formCtx = null;
 
-function preencherCategorias(sel, atual) {
-  const cats = [...st.prefs.categorias];
+/** Categoria inicial de um lançamento novo sem descrição. */
+const categoriaPadrao = tipo => tipo === 'entrada' ? (st.prefs.categoriasEntrada[0] || 'Outros') : 'Outros';
+
+function preencherCategorias(sel, atual, tipo = 'saida') {
+  const cats = categoriasDoTipo(st.prefs, tipo);
   if (atual && !cats.includes(atual)) cats.push(atual);
   sel.innerHTML = cats.map(c => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
 }
@@ -820,8 +828,8 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   f.descricao.value = base.descricao || '';
   f.data.value = base.data || (st.mes === mesISO() ? hojeISO() : `${st.mes}-01`);
   f.conta.value = base.conta || '';
-  const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto) : 'Outros');
-  preencherCategorias(f.categoria, cat);
+  const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto) : categoriaPadrao(tipo));
+  preencherCategorias(f.categoria, cat, tipo);
   $('#listaContas').innerHTML = [...new Set(st.tx.map(x => x.conta).filter(Boolean))].slice(0, 30).map(c => `<option value="${esc(c)}">`).join('');
   $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : 'Novo lançamento';
   $('#txExcluir').hidden = !t;
@@ -974,7 +982,9 @@ async function importarBackup(e) {
     if (!lista.length && !j.prefs) throw new Error('O arquivo não tem lançamentos.');
     await store.salvarTransacoes(lista);
     if (j.prefs) {
-      st.prefs.categorias = [...new Set([...st.prefs.categorias, ...(j.prefs.categorias || [])])];
+      const imp = migrarCategorias(j.prefs);
+      st.prefs.categoriasEntrada = [...new Set([...st.prefs.categoriasEntrada, ...imp.categoriasEntrada])];
+      st.prefs.categorias = [...new Set([...st.prefs.categorias, ...imp.categorias])].filter(c => !st.prefs.categoriasEntrada.includes(c));
       const termos = new Set(st.prefs.regras.map(r => r.termo));
       st.prefs.regras = [...st.prefs.regras, ...(j.prefs.regras || []).filter(r => r.termo && !termos.has(r.termo))];
       if (j.prefs.orcamento && typeof j.prefs.orcamento === 'object') {
@@ -1138,14 +1148,18 @@ const acoes = {
   'add-cat': async () => {
     const n = $('#ctNova').value.trim();
     if (!n) return;
-    if (st.prefs.categorias.some(c => semAcento(c) === semAcento(n))) { toast('Essa categoria já existe.', true); return; }
-    st.prefs.categorias.push(n); limparRascunhos('ctNova'); await salvarPrefs(); render();
+    if ([...st.prefs.categorias, ...st.prefs.categoriasEntrada].some(c => semAcento(c) === semAcento(n))) { toast('Essa categoria já existe.', true); return; }
+    const entrada = $('#ctTipo').value === 'entrada';
+    (entrada ? st.prefs.categoriasEntrada : st.prefs.categorias).push(n);
+    limparRascunhos('ctNova'); await salvarPrefs(); render();
+    toast(`"${n}" adicionada às categorias de ${entrada ? 'entrada' : 'saída'}.`);
   },
   'rem-cat': async b => {
-    const c = st.prefs.categorias[Number(b.dataset.i)];
+    const lista = b.dataset.lista === 'entrada' ? st.prefs.categoriasEntrada : st.prefs.categorias;
+    const c = lista[Number(b.dataset.i)];
     const usados = st.tx.filter(t => t.categoria === c).length;
     if (usados && !confirm(`${numero(usados)} lançamentos usam "${c}". Eles continuam com essa categoria. Remover da lista?`)) return;
-    st.prefs.categorias.splice(Number(b.dataset.i), 1); await salvarPrefs(); render();
+    lista.splice(Number(b.dataset.i), 1); await salvarPrefs(); render();
   },
 
   'exportar-csv': () => {
@@ -1193,12 +1207,27 @@ function iniciar() {
   const sugerir = () => {
     const f = $('#formTx');
     if (formCtx && !formCtx.catManual && f.descricao.value.trim()) {
-      preencherCategorias(f.categoria, categorizar(f.descricao.value, f.tipo.value, st.prefs.regras));
+      preencherCategorias(f.categoria, categorizar(f.descricao.value, f.tipo.value, st.prefs.regras), f.tipo.value);
     }
     atualizarLembrar();
   };
+  // ao trocar entre saída e entrada, o seletor mostra as categorias daquele tipo
+  const trocarTipo = () => {
+    const f = $('#formTx');
+    const tipo = f.tipo.value;
+    const lista = categoriasDoTipo(st.prefs, tipo);
+    const atual = f.categoria.value;
+    const desc = f.descricao.value.trim();
+    const sugerida = desc ? categorizar(desc, tipo, st.prefs.regras) : null;
+    // escolha feita à mão vale se existir no novo tipo; senão sugere pela descrição ou usa o padrão do tipo
+    const cat = formCtx?.catManual && lista.includes(atual) ? atual
+      : sugerida && sugerida !== 'Outros' ? sugerida
+      : categoriaPadrao(tipo);
+    preencherCategorias(f.categoria, cat, tipo);
+    atualizarLembrar();
+  };
   $('#formTx').descricao.addEventListener('input', sugerir);
-  $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', sugerir));
+  $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', trocarTipo));
   $('#formTx').categoria.addEventListener('change', () => { if (formCtx) formCtx.catManual = true; atualizarLembrar(); });
   for (const n of ['rep', 'repN', 'repBase', 'valor', 'data', 'tipo']) {
     const els = $('#formTx').elements[n];
