@@ -439,18 +439,20 @@ i.pn-orc-ok{background:var(--pos)} i.pn-orc-lim{background:var(--amb)} i.pn-orc-
 @media (max-width:400px){ .pn-cat{grid-template-columns:minmax(70px,28%) 1fr auto;gap:8px} }
 .pn-leg-ref{width:14px!important;height:0!important;border-radius:0!important;border-top:1.5px dashed var(--fg);vertical-align:3px!important;opacity:.6}
 
-/* ---------- Capturas: foto ou print ---------- */
-.foto-btns .btn{display:inline-flex;align-items:center;gap:7px}
-.foto-btns svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.foto-prog{margin-top:12px;padding:12px;border:1px solid var(--line2);border-radius:12px;background:var(--line2)}
+/* ---------- Lançamento: preencher com foto ou print ---------- */
+.foto-tx{margin:0 0 14px;padding:10px 12px;border:1px dashed var(--line);border-radius:12px;background:var(--line2)}
+.foto-tx[hidden]{display:none}
+.foto-tx-rot{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:8px}
+.foto-tx-btns{display:flex;flex-wrap:wrap;gap:8px}
+.foto-tx-btns .btn{display:inline-flex;align-items:center;gap:7px;flex:1 1 140px;justify-content:center;background:var(--surface)}
+.foto-tx-btns .btn:disabled{opacity:.55}
+.foto-tx-btns svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.foto-tx-status{margin-top:10px;font-size:13px;line-height:1.4;color:var(--fg)}
+.foto-tx-status.foto-tx-ok{color:var(--pos)}
+.foto-tx-status.foto-tx-lim{color:var(--amb)}
+.foto-tx-status.foto-tx-crit{color:var(--neg)}
 .foto-prog-cab{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--fg);font-weight:600}
 .foto-pct{font-family:var(--m);color:var(--muted);font-weight:500}
 .foto-trilha{display:block;height:6px;border-radius:3px;background:var(--surface);margin-top:8px;overflow:hidden}
 .foto-fill{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .3s ease}
 @media (prefers-reduced-motion:reduce){ .foto-fill{transition:none} }
-.foto-res{display:flex;gap:12px;align-items:flex-start;margin-top:12px}
-.foto-mini{width:72px;max-height:128px;object-fit:cover;object-position:top;border-radius:10px;border:1px solid var(--line);flex:none;background:var(--line2)}
-.foto-meio{flex:1;min-width:0}
-.foto-meio .cap-res{margin-top:0}
-.foto-meio .alerta{margin:8px 0 0}
-#fotoTexto{font-family:var(--m);font-size:12.5px;line-height:1.45}

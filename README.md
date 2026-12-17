@@ -3,8 +3,11 @@
 App de finanças pessoais para iPhone (e qualquer navegador) com:
 
 - **Lançamento manual** de entradas e saídas, com categoria, conta/cartão e data.
-- **Captura automática** de avisos do banco via app **Atalhos** do iPhone: SMS, e-mail e compras com
-  Apple Pay viram lançamentos sozinhos, já categorizados.
+- **Lançar por foto ou print**: no formulário de lançamento, tire uma foto do cupom ou comprovante, ou escolha o
+  print de uma notificação do banco. O texto é lido no próprio aparelho (Tesseract, em `vendor/tesseract`) e os
+  campos são preenchidos para você conferir e salvar.
+- **Painel**: indicadores do mês (taxa de poupança, orçamento usado, reserva, endividamento…), calendário com o
+  saldo de cada dia e gráficos de entradas e saídas, poupança, patrimônio e compromissos futuros.
 - **Resumo do mês**: saldo, entradas, saídas, comparação com o mês anterior, saldo dia a dia e gastos por categoria.
 - **Orçamento por categoria**: quanto você planeja gastar por mês em cada categoria, quanto já saiu e o que resta,
   com alerta em verde, âmbar (85%+) e vermelho (estourou). Dá para começar pela média dos últimos 3 meses.
@@ -16,7 +19,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Categorias de entrada próprias**: ao escolher Entrada, o lançamento mostra Salário, Rendimentos, Décimo terceiro e
   Férias (mais Transferências e Outros). Em Ajustes você cria categorias novas de saída ou de entrada.
 - **Forma de pagamento**: cada saída pode ser marcada como cartão de crédito ou dinheiro. O app lembra a última
-  escolha, sugere crédito em compras parceladas e reconhece nos avisos capturados (crédito/cartão/Apple Pay ou
+  escolha, sugere crédito em compras parceladas e reconhece no texto lido da foto ou print (crédito/cartão ou
   débito/Pix). Aparece na lista, nos filtros, no Resumo e na planilha. Na nuvem, rode o `schema.sql` atualizado uma vez.
 - **Patrimônio e investimentos**: cadastre contas, investimentos (renda fixa, Tesouro, ações, FIIs, previdência, cripto…),
   bens e dívidas, e atualize os saldos uma vez por mês. Mostra o patrimônio líquido e sua evolução, a divisão dos
@@ -44,8 +47,8 @@ Opcional: com **Source = GitHub Actions**, o workflow `.github/workflows/pages.y
 
 Abra o endereço no **Safari** → botão **Compartilhar** → **Adicionar à Tela de Início**.
 
-Neste ponto o app já funciona no modo **Neste aparelho** (dados só no iPhone). Para a captura automática,
-siga os passos 3 e 4.
+Neste ponto o app já funciona no modo **Neste aparelho** (dados só no iPhone). Para ter cópia na nuvem e usar
+em mais de um aparelho, siga o passo 3.
 
 ### 3. Banco de dados na nuvem (Supabase, gratuito)
 
@@ -58,27 +61,20 @@ siga os passos 3 e 4.
 5. No app: **Ajustes** → **Nuvem (Supabase)** → cole URL e chave → **Salvar conexão** → **Criar conta** → **Entrar**.
 6. Se já tinha lançamentos no modo local, use **Enviar lançamentos deste aparelho para a nuvem**.
 
-### 4. Atalhos do iPhone
-
-Em **Ajustes** → **Gerar chave do Atalho**, e siga o passo a passo em [`ATALHOS.md`](ATALHOS.md).
-
-## Como funciona a captura
+## Como funciona o lançamento por foto ou print
 
 ```
-SMS / e-mail / Apple Pay
-        │  automação do app Atalhos (Executar Imediatamente)
+Foto do cupom / print da notificação
+        │  ocr.js: prepara a imagem (cinza, contraste, inverte o modo escuro) e lê o texto no aparelho
         ▼
-POST /rest/v1/rpc/capturar  { p_token, p_texto, p_origem }
-        │  função SQL valida a chave, evita repetição e guarda em "capturas" (status pendente)
+parser.js → interpretarImagem: aviso de banco ou comprovante (total, loja, data, quem recebeu)
         ▼
-App abre (ou a cada 30 s aberto) → parser.js interpreta o texto
-        ├─ entendeu valor e direção → vira lançamento (categoria pelas regras)
-        ├─ ambíguo ou possível repetição → "Para revisar"
-        └─ não é transação (fatura, código, recusada) → ignorado, com o motivo
+Campos do formulário preenchidos → a pessoa confere e salva
 ```
 
-O iPhone não permite ler as notificações push de outros apps, por isso a captura depende de SMS, e-mail ou
-Apple Pay. No Android isso seria possível com um app nativo (NotificationListenerService), mas não com este site.
+Na primeira leitura o app baixa o leitor de texto (cerca de 5 MB). Depois ele fica em cache e funciona sem internet.
+A captura automática por SMS, e-mail e Apple Pay (Atalhos do iPhone), a opção de colar avisos e a aba Capturas foram
+removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como ignorados, sem virar lançamento.
 
 ## Estrutura
 
@@ -86,12 +82,13 @@ Apple Pay. No Android isso seria possível com um app nativo (NotificationListen
 |---|---|
 | `index.html`, `app.css` | Interface |
 | `app.js` | Telas, formulário, ações |
-| `parser.js` | Interpretador de avisos de banco (Nubank, Itaú, Inter, C6, Bradesco, Santander, Apple Pay…) |
+| `parser.js` | Interpretador de avisos de banco e de comprovantes lidos de foto ou print |
+| `ocr.js`, `vendor/tesseract/` | Leitura de texto de imagens no aparelho (tesseract.js, Apache-2.0) |
 | `categorias.js` | Categorias e regras prontas |
-| `processamento.js` | Transforma capturas pendentes em lançamentos |
+| `processamento.js` | Histórico de capturas e regras de pagamento |
 | `store.js` | Armazenamento local (localStorage) e nuvem (Supabase via REST, sem bibliotecas) |
 | `grafico.js` | Gráfico de saldo acumulado (SVG) |
-| `schema.sql` | Tabelas, segurança por usuário (RLS) e a função `capturar` |
+| `schema.sql` | Tabelas e segurança por usuário (RLS) |
 | `parser.test.mjs` | Testes do interpretador (`npm test`, Node 18+) |
 | `sw.js`, `manifest.webmanifest` | Funciona offline e instala como app |
 

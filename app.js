@@ -1,9 +1,9 @@
 import {
   moeda, moedaSinal, numero, arred, parseValorBR, hojeISO, mesISO, nomeMes, dataLonga, dataCurta, momento,
-  diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev, mascararValor, formatarValorCampo, compacto,
+  diasNoMes, somarMes, semAcento, esc, gerarId, mesAbrev, mascararValor, formatarValorCampo, compacto,
 } from './format.js';
 import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
-import { interpretar, interpretarImagem } from './parser.js';
+import { interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
@@ -15,8 +15,8 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.1.0';
-const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
+const VERSAO = '2.3.0';
+const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -116,7 +116,7 @@ function atualizarChip() {
 // Rascunhos: o que a pessoa digita nesses campos sobrevive a re-renderizações e à troca de app
 // (no iPhone o app instalado pode até reiniciar quando você vai copiar algo em outro app).
 const LS_RASCUNHO = 'fin:rascunho:v1';
-const CAMPOS_RASCUNHO = ['cfUrl', 'cfChave', 'lgEmail', 'rgTermo', 'ctNova', 'colar'];
+const CAMPOS_RASCUNHO = ['cfUrl', 'cfChave', 'lgEmail', 'rgTermo', 'ctNova'];
 function lerRascunhos() {
   try { return JSON.parse(localStorage.getItem(LS_RASCUNHO) || '{}'); } catch { return {}; }
 }
@@ -136,7 +136,6 @@ function restaurarRascunhos() {
     const el = document.getElementById(id);
     if (!el || r[id] == null || el.value === r[id]) continue;
     el.value = r[id];
-    if (id === 'colar') el.dispatchEvent(new Event('input', { bubbles: false }));
   }
 }
 
@@ -145,18 +144,15 @@ function render() {
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
   const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
-  $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : (st.aba === 'capturas' ? 'Capturas' : 'Ajustes');
+  $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : 'Ajustes';
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
   $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio';
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
-  const nRev = st.caps.filter(c => c.status === 'revisar').length;
-  const badge = $('#badgeRevisar');
-  badge.hidden = !nRev; badge.textContent = nRev;
 
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ resumo: renderResumo, painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, capturas: renderCapturas, ajustes: renderAjustes })[st.aba]();
+  ({ resumo: renderResumo, painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
   restaurarRascunhos();
   if (animarAba) {
     st.abaAnimada.add(st.aba);
@@ -226,7 +222,7 @@ function renderResumo() {
   if (futuro && lista.length) {
     alerta = ['neutro', `São lançamentos agendados (parcelas e repetições) para ${nomeMes(st.mes)}. Os gastos do dia a dia deste mês ainda não entraram.`];
   } else if (!lista.length) {
-    alerta = ['neutro', futuro ? `Nenhum lançamento em ${nomeMes(st.mes)}.` : `Nenhum lançamento em ${nomeMes(st.mes)} ainda. Toque em <b>Lançar</b> ou configure a captura automática.`];
+    alerta = ['neutro', futuro ? `Nenhum lançamento em ${nomeMes(st.mes)}.` : `Nenhum lançamento em ${nomeMes(st.mes)} ainda. Toque em <b>Lançar</b>: dá para digitar ou preencher com uma foto ou print.`];
   } else if (ent === 0) {
     alerta = ['lim', `Saíram <b>${moeda(sai)}</b> e não ${passado ? 'entrou' : 'entrou ainda'} nada neste mês.`];
   } else if (sai > ent) {
@@ -243,7 +239,6 @@ function renderResumo() {
   const cats = [...porCat.entries()].sort((a, b) => b[1] - a[1]);
   const maxCat = cats[0]?.[1] || 1;
 
-  const nRev = st.caps.filter(c => c.status === 'revisar').length;
   const nCap = lista.filter(t => t.origem === 'captura').length;
 
   $('#view').innerHTML = `
@@ -264,7 +259,6 @@ function renderResumo() {
       ${agendados.length ? `<p class="nota">Ainda agendado até o fim do mês: <b class="${clsValor(totAgend)}">${moedaSinal(totAgend)}</b> em ${numero(agendados.length)} ${agendados.length === 1 ? 'lançamento' : 'lançamentos'} (parcelas, repetições ou datas futuras). Não entra nos números acima até a data chegar. <button class="link" data-acao="ver-agendados">Ver</button></p>` : ''}
     </section>
 
-    ${nRev ? `<section class="card"><div class="alerta alerta-lim" style="margin:0"><span><b>${numero(nRev)} ${nRev === 1 ? 'aviso capturado precisa' : 'avisos capturados precisam'}</b> da sua confirmação antes de virar lançamento. <button class="link" data-acao="ir" data-aba="capturas">Revisar</button></span></div></section>` : ''}
 
     ${compromissosHTML()}
 
@@ -287,7 +281,7 @@ function renderResumo() {
       <p class="nota">As categorias somam todas as saídas do mês. Toque numa para ver os lançamentos.</p>` : '<p class="vazio">Nenhuma saída neste mês.</p>'}
     </section>` : ''}
 
-    <p class="nota" style="padding:0 4px">Calculado com ${numero(lista.length)} ${lista.length === 1 ? 'lançamento' : 'lançamentos'} de ${nomeMes(st.mes)}${lista.length ? `: ${numero(lista.length - nCap)} manuais e ${numero(nCap)} capturados automaticamente` : ''}. Pagamentos de fatura de cartão não entram, para não contar as compras duas vezes.</p>
+    <p class="nota" style="padding:0 4px">Calculado com ${numero(lista.length)} ${lista.length === 1 ? 'lançamento' : 'lançamentos'} de ${nomeMes(st.mes)}${lista.length ? `: ${numero(lista.length - nCap)} manuais e ${numero(nCap)} por foto ou print` : ''}. Pagamentos de fatura de cartão não entram, para não contar as compras duas vezes.</p>
   `;
 
   contaAte($('#kSaldo'), saldo, `saldo:${st.mes}`, moedaSinal);
@@ -816,7 +810,7 @@ function filtrados() {
 }
 
 function renderLancamentos() {
-  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['credito', 'Crédito'], ['dinheiro', 'Dinheiro'], ['agendados', 'Agendados'], ['capturados', 'Capturados']];
+  const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['credito', 'Crédito'], ['dinheiro', 'Dinheiro'], ['agendados', 'Agendados'], ['capturados', 'Por foto']];
   $('#view').innerHTML = `
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
@@ -862,193 +856,12 @@ function renderLista() {
     }).join('')}`;
 }
 
-// ------------------------------------------------------------ Capturas
-
-function rotuloOrigem(o) {
-  return ({ sms: 'SMS', email: 'E-mail', wallet: 'Apple Pay', foto: 'Foto ou print', colado: 'Colado', atalho: 'Atalho', teste: 'Teste', manual: 'Manual' })[o] || o || 'Atalho';
-}
-
-function previa(c) {
-  const r = interpretar(c.texto, { recebidoEm: c.recebido_em, remetente: c.remetente || '' });
-  if (r.ignorar) return `<div class="cap-res"><span class="texto" style="margin:0">Não parece transação</span></div>`;
-  const v = r.tipo === 'saida' ? -r.valor : r.valor;
-  return `<div class="cap-res"><span><b>${esc(r.descricao)}</b> <span class="nota" style="margin:0">· ${esc(dataCurta(r.data))}${r.conta ? ` · ${esc(r.conta)}` : ''}</span></span><span class="item-val ${clsValor(v)}">${r.valor ? moedaSinal(v) : '—'}</span></div>`;
-}
-
-// ---- foto ou print: st.foto = { estado: 'lendo'|'pronto'|'erro', etapa, pct, texto, miniatura, erro, confianca }
-const LS_OCR_PRONTO = 'fin:ocr-baixado:v1';
-
-async function lerFoto(arquivo) {
-  st.foto = { estado: 'lendo', etapa: 'Abrindo a imagem', pct: 0 };
-  renderFoto();
-  try {
-    const { lerTextoDaImagem } = await import('./ocr.js');
-    const r = await lerTextoDaImagem(arquivo, p => {
-      if (st.foto?.estado !== 'lendo') return;
-      st.foto.etapa = p.etapa; st.foto.pct = p.pct;
-      atualizarProgressoFoto();
-    });
-    try { localStorage.setItem(LS_OCR_PRONTO, '1'); } catch { /* ignora */ }
-    st.foto = { estado: 'pronto', texto: r.texto, miniatura: r.miniatura, confianca: r.confianca };
-  } catch (ex) {
-    st.foto = { estado: 'erro', erro: ex.message || 'Não consegui ler a imagem.' };
-  }
-  if (st.aba === 'capturas') { renderFoto(); $('#cardFoto')?.scrollIntoView({ block: 'nearest', behavior: movimento() ? 'smooth' : 'auto' }); }
-}
-
-function atualizarProgressoFoto() {
-  const f = st.foto, el = $('#fotoProg');
-  if (!el || !f) return renderFoto();
-  el.querySelector('.foto-etapa').textContent = `${f.etapa}…`;
-  el.querySelector('.foto-pct').textContent = `${numero(Math.round((f.pct || 0) * 100))}%`;
-  el.querySelector('.foto-fill').style.width = `${Math.round((f.pct || 0) * 100)}%`;
-}
-
-function previaFoto(texto) {
-  const r = interpretarImagem(texto);
-  const v = r.valor === null ? null : r.tipo === 'saida' ? -r.valor : r.valor;
-  return `<div class="cap-res"><span><b>${esc(r.descricao || (r.tipo === 'entrada' ? 'Entrada' : 'Saída'))}</b> <span class="nota" style="margin:0">· ${esc(dataCurta(r.data))}${r.conta ? ` · ${esc(r.conta)}` : ''}${r.fonte === 'comprovante' ? ' · comprovante' : ' · aviso'}</span></span><span class="item-val ${v === null ? '' : clsValor(v)}">${v === null ? 'sem valor' : moedaSinal(v)}</span></div>
-    ${r.motivo ? `<div class="cap-motivo">${esc(r.motivo)}</div>` : ''}`;
-}
-
-function renderFoto() {
-  const el = $('#fotoArea');
-  if (!el) return;
-  const f = st.foto;
-  if (!f) {
-    let baixado = false;
-    try { baixado = !!localStorage.getItem(LS_OCR_PRONTO); } catch { /* ignora */ }
-    el.innerHTML = baixado ? '' : '<p class="nota">Na primeira leitura o app baixa o leitor de texto (cerca de 5 MB). Depois funciona até sem internet.</p>';
-    return;
-  }
-  if (f.estado === 'lendo') {
-    el.innerHTML = `<div class="foto-prog" id="fotoProg" role="status" aria-live="polite">
-      <div class="foto-prog-cab"><span class="foto-etapa">${esc(f.etapa)}…</span><span class="foto-pct">${numero(Math.round((f.pct || 0) * 100))}%</span></div>
-      <span class="foto-trilha"><span class="foto-fill" style="width:${Math.round((f.pct || 0) * 100)}%"></span></span>
-      <p class="nota" style="margin-top:6px">Pode levar alguns segundos. A imagem fica só neste aparelho.</p>
-    </div>`;
-    return;
-  }
-  if (f.estado === 'erro') {
-    el.innerHTML = `<div class="alerta alerta-crit"><span>${esc(f.erro)}</span></div>
-      <div class="btns"><button class="btn btn-peq" data-acao="foto-descartar">Fechar</button></div>`;
-    return;
-  }
-  const fraco = !f.texto || f.confianca < 45;
-  el.innerHTML = `<div class="foto-res">
-      <img class="foto-mini" src="${f.miniatura}" alt="Imagem escolhida">
-      <div class="foto-meio">
-        <div id="fotoPrevia">${f.texto ? previaFoto(f.texto) : ''}</div>
-        ${fraco ? `<div class="alerta alerta-lim"><span>${f.texto ? 'A leitura ficou fraca: confira o texto abaixo.' : 'Não achei texto nesta imagem.'} Fotos retas, com boa luz e sem reflexo leem melhor.</span></div>` : ''}
-      </div>
-    </div>
-    <label class="campo" style="margin-top:12px"><span>Texto lido (pode corrigir)</span>
-      <textarea id="fotoTexto" maxlength="2000" rows="6">${esc(f.texto)}</textarea></label>
-    <div class="btns" style="margin-top:10px">
-      <button class="btn btn-prim" data-acao="foto-lancar">Conferir e lançar</button>
-      <button class="btn" data-acao="foto-descartar">Descartar</button>
-    </div>`;
-  $('#fotoTexto').addEventListener('input', e => {
-    st.foto.texto = e.target.value;
-    $('#fotoPrevia').innerHTML = e.target.value.trim() ? previaFoto(e.target.value) : '';
-  });
-}
-
-function renderCapturas() {
-  const nuvemOk = store instanceof NuvemStore && store.pronto();
-  const revisar = st.caps.filter(c => c.status === 'revisar');
-  const recentes = st.caps.filter(c => c.status === 'lancada' || c.status === 'ignorada').slice(0, 30);
-  const txPorId = new Map(st.tx.map(t => [t.id, t]));
-  const ultima = st.caps.find(c => c.origem !== 'colado');
-
-  const estado = nuvemOk && st.token
-    ? `<div class="alerta alerta-ok" style="margin-top:0"><span><b>Captura automática ligada.</b> ${ultima ? `Último aviso recebido ${esc(momento(ultima.recebido_em))}.` : 'Nenhum aviso recebido ainda: confira o Atalho no iPhone.'}</span></div>`
-    : nuvemOk
-      ? `<div class="alerta alerta-lim" style="margin-top:0"><span><b>Falta criar a chave do Atalho.</b> <button class="link" data-acao="ir" data-aba="ajustes">Abrir Ajustes</button></span></div>`
-      : `<div class="alerta alerta-neutro" style="margin-top:0"><span><b>Captura automática desligada.</b> Ela precisa do modo nuvem (Supabase, gratuito). Enquanto isso, você pode colar avisos abaixo. <button class="link" data-acao="ir" data-aba="ajustes">Configurar</button></span></div>`;
-
-  $('#view').innerHTML = `
-    <section class="card">
-      ${estado}
-      <p class="texto" style="margin-top:12px">O iPhone não deixa nenhum app ler as notificações de outros apps. Por isso a captura usa o app <b>Atalhos</b>: automações de <b>SMS</b>, <b>e-mail</b> e <b>Apple Pay</b> enviam o texto para cá, e o app lança sozinho. Notificações push do app do banco não chegam: ative os alertas por SMS ou e-mail no seu banco.</p>
-      ${nuvemOk ? `<div class="btns"><button class="btn btn-peq" data-acao="verificar">Verificar agora</button></div>` : ''}
-    </section>
-
-    ${revisar.length ? `<section class="card">
-      <h2 class="sec">Para revisar · ${numero(revisar.length)}</h2>
-      ${revisar.map(c => `
-        <div class="cap">
-          <div class="cap-cab"><span>${esc(rotuloOrigem(c.origem))}${c.remetente ? ` · ${esc(c.remetente)}` : ''}</span><span>${esc(momento(c.recebido_em))}</span></div>
-          <div class="cap-txt">${esc(c.texto)}</div>
-          ${previa(c)}
-          ${c.motivo ? `<div class="cap-motivo">${esc(c.motivo)}</div>` : ''}
-          <div class="cap-acoes">
-            <button class="btn btn-prim btn-peq" data-acao="lancar-cap" data-id="${esc(c.id)}">Conferir e lançar</button>
-            <button class="btn btn-peq" data-acao="ignorar-cap" data-id="${esc(c.id)}">Ignorar</button>
-          </div>
-        </div>`).join('')}
-    </section>` : ''}
-
-    <section class="card" id="cardFoto">
-      <h2 class="sec">Foto ou print</h2>
-      <p class="texto">Fotografe o cupom ou o comprovante, ou escolha o print de uma notificação do banco. O app lê o texto aqui no aparelho e preenche o lançamento para você conferir. A imagem não é enviada para lugar nenhum.</p>
-      <input type="file" accept="image/*" capture="environment" id="fotoCamera" hidden>
-      <input type="file" accept="image/*" id="fotoArquivo" hidden>
-      <div class="btns foto-btns">
-        <button class="btn btn-prim" data-acao="foto-camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.6l1.4-2h7l1.4 2h1.6A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-9Z"/><circle cx="12" cy="12.5" r="3.6"/></svg>Tirar foto</button>
-        <button class="btn" data-acao="foto-arquivo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-8 8"/></svg>Escolher print ou foto</button>
-      </div>
-      <div id="fotoArea"></div>
-    </section>
-
-    <section class="card">
-      <h2 class="sec">Colar um aviso</h2>
-      <p class="texto">Copie o texto de um SMS, e-mail ou notificação e cole aqui. Serve também para testar como o app entende o aviso do seu banco.</p>
-      <textarea id="colar" placeholder="Ex.: Compra de R$ 45,90 APROVADA em IFOOD para o cartão final 1234." maxlength="2000"></textarea>
-      <div id="colarPrevia"></div>
-      <div class="btns" style="margin-top:10px"><button class="btn btn-prim" data-acao="colar">Interpretar e lançar</button></div>
-    </section>
-
-    <section class="card">
-      <h2 class="sec">Recebidos recentemente</h2>
-      ${recentes.length ? recentes.map(c => {
-        const t = txPorId.get(c.transacao_id);
-        return `<div class="cap">
-          <div class="cap-cab"><span>${esc(rotuloOrigem(c.origem))}${c.remetente ? ` · ${esc(c.remetente)}` : ''} ${c.status === 'lancada' ? '<span class="etq etq-pos">lançado</span>' : '<span class="etq etq-cinza">ignorado</span>'}</span><span>${esc(momento(c.recebido_em))}</span></div>
-          <div class="cap-txt">${esc(c.texto)}</div>
-          ${c.status === 'lancada'
-            ? (t ? `<div class="cap-res"><span>${esc(t.descricao)} <span class="nota" style="margin:0">· ${esc(t.categoria)}</span></span><span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span></div>
-                   <div class="cap-acoes"><button class="btn btn-peq" data-acao="editar" data-id="${esc(t.id)}">Editar lançamento</button></div>`
-                 : '<div class="nota" style="margin:0">O lançamento foi excluído.</div>')
-            : `<div class="cap-motivo" style="color:var(--muted)">${esc(c.motivo || 'Ignorado')}</div>
-               <div class="cap-acoes"><button class="btn btn-peq" data-acao="lancar-cap" data-id="${esc(c.id)}">Lançar mesmo assim</button></div>`}
-        </div>`;
-      }).join('') : '<p class="vazio">Nada recebido ainda. Os avisos que chegarem pelo Atalho, ou que você colar acima, aparecem aqui.</p>'}
-    </section>`;
-
-  renderFoto();
-  for (const id of ['#fotoCamera', '#fotoArquivo']) $(id).addEventListener('change', e => { const a = e.target.files?.[0]; e.target.value = ''; if (a) lerFoto(a); });
-
-  const ta = $('#colar');
-  ta.addEventListener('input', () => {
-    const p = $('#colarPrevia');
-    if (!ta.value.trim()) { p.innerHTML = ''; return; }
-    const r = interpretar(ta.value);
-    p.innerHTML = r.ignorar
-      ? `<p class="cap-motivo" style="color:var(--muted)">Não vou lançar: ${esc(r.motivo)}.</p>`
-      : `<div style="margin-top:10px">${previa({ texto: ta.value, recebido_em: new Date().toISOString() })}${r.confianca !== 'alta' ? `<div class="cap-motivo">${esc(r.motivo || 'Confira os dados')}: vai para revisão.</div>` : ''}</div>`;
-  });
-}
-
 // ------------------------------------------------------------ Ajustes
-
-function urlCaptura() { return `${store.url}/rest/v1/rpc/capturar`; }
 
 function renderAjustes() {
   const nuvem = conf.modo === 'nuvem';
   const logado = store instanceof NuvemStore && store.pronto();
   const local = new LocalStore();
-  const corpoExemplo = st.token ? JSON.stringify({ p_token: st.token, p_texto: '(texto da mensagem)', p_origem: 'sms', p_remetente: '(remetente)' }, null, 2) : '';
 
   $('#view').innerHTML = `
     <section class="card">
@@ -1057,7 +870,7 @@ function renderAjustes() {
         <label class="seg-op seg-modo"><input type="radio" name="modo" value="local" ${!nuvem ? 'checked' : ''}><span>Neste aparelho</span></label>
         <label class="seg-op seg-modo"><input type="radio" name="modo" value="nuvem" ${nuvem ? 'checked' : ''}><span>Nuvem (Supabase)</span></label>
       </div>
-      ${!nuvem ? `<p class="texto">Os dados ficam só neste navegador. Bom para começar, mas o Atalho do iPhone não consegue mandar avisos para cá, e apagar os dados do Safari apaga tudo. Para a captura automática, use a nuvem.</p>` : `
+      ${!nuvem ? `<p class="texto">Os dados ficam só neste navegador. Bom para começar, mas apagar os dados do Safari apaga tudo. Para ter cópia na nuvem e usar em mais de um aparelho, use a nuvem.</p>` : `
       <p class="texto">Crie um projeto grátis em <b>supabase.com</b>, rode o arquivo <code>schema.sql</code> no SQL Editor e copie a URL e a chave <b>anon public</b> (ou <b>publishable</b>) em Project Settings → API.</p>
       <label class="campo"><span>URL do projeto</span><input id="cfUrl" placeholder="https://xxxx.supabase.co" value="${esc(conf.url)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="campo"><span>Chave pública (anon / publishable)</span><input id="cfChave" placeholder="eyJ… ou sb_publishable_…" value="${esc(conf.chave)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -1071,27 +884,16 @@ function renderAjustes() {
         <div class="btns"><button class="btn btn-prim" data-acao="entrar">Entrar</button><button class="btn" data-acao="cadastrar">Criar conta</button></div>`) : ''}`}
     </section>
 
-    <section class="card">
-      <h2 class="sec">Captura automática no iPhone</h2>
-      ${!logado ? '<p class="texto">Disponível no modo nuvem, depois de entrar na conta.</p>' : `
-      ${st.token ? `
-        <p class="texto">Use estes dados na ação <b>Obter conteúdo de URL</b> do Atalho. A chave do Atalho é secreta: quem tiver ela consegue mandar avisos para a sua conta.</p>
-        <label class="campo"><span>URL</span><code class="cod">${esc(urlCaptura())}</code></label>
-        <label class="campo"><span>Cabeçalho apikey</span><code class="cod">${esc(store.chave)}</code></label>
-        <label class="campo"><span>Chave do Atalho (p_token)</span><code class="cod">${esc(st.token)}</code></label>
-        <div class="btns">
-          <button class="btn btn-prim btn-peq" data-acao="copiar-atalho">Copiar tudo</button>
-          <button class="btn btn-peq" data-acao="testar-atalho">Testar envio</button>
-          <button class="btn btn-peq" data-acao="gerar-token">Trocar chave</button>
-        </div>
-        ${guiaAtalho(corpoExemplo)}` : `
-        <p class="texto">Gere a chave que o Atalho usa para enviar os avisos sem precisar de login.</p>
-        <div class="btns"><button class="btn btn-prim" data-acao="gerar-token">Gerar chave do Atalho</button></div>`}`}
-    </section>
+    ${logado && st.token ? `<section class="card">
+      <h2 class="sec">Captura por SMS, e-mail e Apple Pay</h2>
+      <div class="alerta alerta-lim" style="margin-top:0"><span>Esta captura foi desativada no app. Os avisos que o Atalho ainda mandar ficam guardados como ignorados, sem virar lançamento.</span></div>
+      <p class="texto">Para parar de vez, apague a chave do Atalho e remova as automações no app Atalhos do iPhone.</p>
+      <div class="btns"><button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave do Atalho</button></div>
+    </section>` : ''}
 
     <section class="card">
       <h2 class="sec">Regras de categoria</h2>
-      <p class="texto">Se a descrição contém o termo, o lançamento capturado vai para a categoria. Suas regras valem antes das regras prontas (iFood → Alimentação, Uber → Transporte…).</p>
+      <p class="texto">Se a descrição contém o termo, o lançamento vai para a categoria. Suas regras valem antes das regras prontas (iFood → Alimentação, Uber → Transporte…).</p>
       <div>${st.prefs.regras.length ? st.prefs.regras.map((r, i) => `
         <div class="regra"><span><code>${esc(r.termo)}</code> → ${esc(r.categoria)}</span><button class="btn-icone" style="width:30px;height:30px;font-size:18px" data-acao="rem-regra" data-i="${i}" aria-label="Remover regra ${esc(r.termo)}">×</button></div>`).join('')
         : '<p class="vazio">Nenhuma regra sua ainda. Ao editar um lançamento, marque "usar sempre esta categoria" para criar uma.</p>'}</div>
@@ -1137,29 +939,6 @@ function renderAjustes() {
     trocarStore({ ...conf, modo: r.value });
   }));
   $('#importar')?.addEventListener('change', importarBackup);
-}
-
-function guiaAtalho(corpo) {
-  return `
-  <details class="guia">
-    <summary>Como montar o Atalho (5 minutos)</summary>
-    <ol>
-      <li>No iPhone, abra <b>Atalhos</b> → aba <b>Automação</b> → <b>+</b>.</li>
-      <li>Escolha o gatilho:
-        <br>· <b>Mensagem</b>: “Remetente” = número do banco, ou “Mensagem contém” = <code>R$</code>.
-        <br>· <b>Transação</b> (Carteira/Apple Pay): marque seus cartões.
-        <br>· <b>E-mail</b>: “Remetente” = e-mail de alertas do banco.</li>
-      <li>Marque <b>Executar Imediatamente</b> (e desligue “Notificar ao Executar”, se quiser).</li>
-      <li>Ação <b>Obter Conteúdo do URL</b>: cole a URL acima. Toque em <b>Mostrar Mais</b>:
-        <br>· Método: <b>POST</b>
-        <br>· Cabeçalhos: <b>apikey</b> = a chave pública acima
-        <br>· Corpo da Solicitação: <b>JSON</b>, com os campos:
-        <code class="cod">${esc(corpo)}</code>
-        Em <b>p_texto</b>, use a variável <b>Conteúdo</b> da mensagem (SMS/e-mail). Para Apple Pay, escreva <code>Apple Pay: compra de</code> + variável <b>Valor</b> + <code>em</code> + variável <b>Comerciante</b>. Em <b>p_origem</b>: <code>sms</code>, <code>email</code> ou <code>wallet</code>.</li>
-      <li>Toque em <b>Testar envio</b> aqui para conferir a conexão. Depois, faça uma compra pequena: ela aparece em Capturas quando você abrir o app.</li>
-    </ol>
-    <p class="nota">O passo a passo com imagens está no arquivo ATALHOS.md do projeto.</p>
-  </details>`;
 }
 
 // ------------------------------------------------------------ Patrimônio
@@ -1504,10 +1283,51 @@ function abrirForm({ t = null, previaCap = null, captura = null, foto = null } =
   origem.hidden = !capTexto && !foto;
   origem.textContent = foto ? `Texto lido da imagem: ${foto.replace(/\s+/g, ' ').slice(0, 400)}` : capTexto ? `Aviso original: ${capTexto}` : '';
   atualizarLembrar();
+  $('#fotoTxWrap').hidden = !!(t || captura);
+  if (foto === null) mostrarStatusFoto(null);
   const dlg = $('#dlgTx');
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
   // foco na hora (sem atraso): um foco atrasado roubava o cursor de quem já estava digitando em outro campo
   if (!t && !captura && !(foto !== null && previaCap?.valor)) f.valor.focus();
+}
+
+// ---- foto ou print dentro do formulário: lê o texto no aparelho e preenche os campos
+const LS_OCR_PRONTO = 'fin:ocr-baixado:v1';
+
+function mostrarStatusFoto(html, tom = '') {
+  const el = $('#fotoTxStatus');
+  if (!el) return;
+  el.hidden = !html;
+  el.className = `foto-tx-status ${tom}`;
+  el.innerHTML = html || '';
+}
+
+async function lerFoto(arquivo) {
+  const btns = [$('#fotoBtnCamera'), $('#fotoBtnArquivo')];
+  btns.forEach(b => { b.disabled = true; });
+  let baixado = false;
+  try { baixado = !!localStorage.getItem(LS_OCR_PRONTO); } catch { /* ignora */ }
+  const barra = (etapa, pct) => mostrarStatusFoto(`<div class="foto-prog-cab"><span>${esc(etapa)}…</span><span class="foto-pct">${numero(Math.round(pct * 100))}%</span></div>
+    <span class="foto-trilha"><span class="foto-fill" style="width:${Math.round(pct * 100)}%"></span></span>
+    ${baixado ? '' : '<p class="nota" style="margin:6px 0 0">Na primeira vez o app baixa o leitor de texto (cerca de 5 MB). Depois funciona sem internet.</p>'}`);
+  barra('Abrindo a imagem', 0);
+  try {
+    const { lerTextoDaImagem } = await import('./ocr.js');
+    const r = await lerTextoDaImagem(arquivo, p => barra(p.etapa, p.pct || 0));
+    try { localStorage.setItem(LS_OCR_PRONTO, '1'); } catch { /* ignora */ }
+    if (!$('#dlgTx').open) return;
+    const lido = interpretarImagem(r.texto);
+    // preenche o formulário aberto com o que foi lido; quem salva é a pessoa
+    abrirForm({ previaCap: { tipo: lido.tipo, valor: lido.valor, descricao: lido.descricao, data: lido.data, conta: lido.conta }, foto: r.texto });
+    const fraco = !r.texto || r.confianca < 45;
+    if (!r.texto) mostrarStatusFoto('Não achei texto nesta imagem. Tente uma foto reta, com boa luz e sem reflexo, ou digite os dados.', 'foto-tx-lim');
+    else if (lido.valor === null) mostrarStatusFoto('Li a imagem, mas não achei o valor: digite abaixo. O texto lido está no fim do formulário.', 'foto-tx-lim');
+    else mostrarStatusFoto(`Preenchido com o que li${fraco ? ', mas a leitura ficou fraca' : ''}. Confira os campos antes de salvar.`, fraco ? 'foto-tx-lim' : 'foto-tx-ok');
+  } catch (ex) {
+    mostrarStatusFoto(esc(ex.message || 'Não consegui ler a imagem.'), 'foto-tx-crit');
+  } finally {
+    btns.forEach(b => { b.disabled = false; });
+  }
 }
 
 /** Lê as opções de repetição do formulário e devolve a série que seria criada (ou null). */
@@ -1592,7 +1412,7 @@ async function salvarForm(e) {
     else if (lote.length > 1) await store.salvarTransacoes(lote);
     else await store.salvarTransacao(t);
     if (captura) await store.atualizarCaptura(captura.id, { status: 'lancada', transacao_id: t.id, motivo: null });
-    if (capFoto) { await store.atualizarCaptura(capFoto.id, { status: 'lancada', transacao_id: t.id, motivo: null }); st.foto = null; }
+    if (capFoto) await store.atualizarCaptura(capFoto.id, { status: 'lancada', transacao_id: t.id, motivo: null });
     if (f.lembrar.checked && t.descricao) {
       const termo = semAcento(t.descricao).trim();
       st.prefs.regras = [{ termo, categoria: t.categoria }, ...st.prefs.regras.filter(r => r.termo !== termo)];
@@ -1766,14 +1586,6 @@ const acoes = {
     await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
     window.scrollTo({ top: 0 });
   },
-  'foto-camera': () => $('#fotoCamera').click(),
-  'foto-arquivo': () => $('#fotoArquivo').click(),
-  'foto-descartar': () => { st.foto = null; renderFoto(); },
-  'foto-lancar': () => {
-    const texto = st.foto?.texto ?? '';
-    const r = interpretarImagem(texto);
-    abrirForm({ previaCap: { tipo: r.tipo, valor: r.valor, descricao: r.descricao, data: r.data, conta: r.conta }, foto: texto });
-  },
   'pn-dia': b => {
     st.pnDia = st.pnDia === b.dataset.iso ? '' : b.dataset.iso;
     document.querySelectorAll('.pn-dia-sel').forEach(x => x.classList.remove('pn-dia-sel'));
@@ -1787,31 +1599,6 @@ const acoes = {
   filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
   editar: b => { const t = st.tx.find(x => x.id === b.dataset.id); if (t) abrirForm({ t }); },
 
-  'lancar-cap': b => {
-    const c = st.caps.find(x => x.id === b.dataset.id);
-    if (!c) return;
-    const r = interpretar(c.texto, { recebidoEm: c.recebido_em, remetente: c.remetente || '' });
-    abrirForm({ previaCap: r.ignorar ? { tipo: 'saida', valor: 0, descricao: '', data: c.recebido_em.slice(0, 10), conta: '' } : r, captura: c });
-  },
-  'ignorar-cap': async b => {
-    await store.atualizarCaptura(b.dataset.id, { status: 'ignorada', motivo: 'Ignorado por você' });
-    await carregar({ silencioso: true });
-  },
-  verificar: () => carregar(),
-  colar: async () => {
-    const txt = $('#colar').value.trim();
-    if (!txt) { toast('Cole o texto do aviso primeiro.', true); return; }
-    try {
-      await store.adicionarCaptura({ texto: txt, origem: 'colado' });
-      limparRascunhos('colar');
-      const antes = st.tx.length;
-      await carregar({ silencioso: true });
-      if (st.tx.length === antes) {
-        const c = st.caps[0];
-        toast(c?.status === 'revisar' ? 'Precisa de revisão: veja abaixo' : `Não lançado: ${c?.motivo || 'não parece transação'}`);
-      }
-    } catch (ex) { toast(ex.message, true); }
-  },
 
   'salvar-conexao': () => {
     const url = $('#cfUrl').value.trim(), chave = $('#cfChave').value.trim();
@@ -1836,29 +1623,12 @@ const acoes = {
   },
   sair: () => { store.sair(); st.token = ''; carregar(); },
 
-  'gerar-token': async () => {
-    if (st.token && !confirm('Trocar a chave? Os Atalhos com a chave antiga param de funcionar até você atualizar.')) return;
+  'apagar-token': async () => {
+    if (!confirm('Apagar a chave do Atalho? Os Atalhos que ainda usam essa chave param de funcionar.')) return;
     try {
-      const tk = gerarToken();
-      await store.salvarToken(tk);
-      st.token = tk; toast('Chave do Atalho criada'); render();
+      await store.apagarToken();
+      st.token = ''; toast('Chave do Atalho apagada'); render();
     } catch (ex) { toast(ex.message, true); }
-  },
-  'copiar-atalho': () => copiar(`URL: ${urlCaptura()}\napikey: ${store.chave}\np_token: ${st.token}`, 'Dados do Atalho copiados'),
-  'testar-atalho': async () => {
-    try {
-      const r = await fetch(urlCaptura(), {
-        method: 'POST',
-        headers: { apikey: store.chave, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_token: st.token, p_texto: `Teste do Atalho ${new Date().toLocaleString('pt-BR')}`, p_origem: 'teste' }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        throw new Error(/does not exist|Could not find the function/i.test(j.message || '') ? 'A função capturar não existe. Rode schema.sql de novo.' : (j.message || `Erro ${r.status}`));
-      }
-      toast('Envio de teste chegou. A conexão do Atalho funciona.');
-      await carregar({ silencioso: true });
-    } catch (ex) { toast(`Teste falhou: ${ex.message}`, true); }
   },
 
   'add-regra': async () => {
@@ -1925,6 +1695,9 @@ function iniciar() {
   $('#modoChip').addEventListener('click', () => irPara('ajustes'));
   $('#btnNovo').addEventListener('click', () => abrirForm());
   $('#txFechar').addEventListener('click', () => $('#dlgTx').close());
+  $('#fotoBtnCamera').addEventListener('click', () => $('#fotoCamera').click());
+  $('#fotoBtnArquivo').addEventListener('click', () => $('#fotoArquivo').click());
+  for (const id of ['#fotoCamera', '#fotoArquivo']) $(id).addEventListener('change', e => { const a = e.target.files?.[0]; e.target.value = ''; if (a) lerFoto(a); });
   $('#txExcluir').addEventListener('click', excluirForm);
   $('#formTx').addEventListener('submit', salvarForm);
   // sugere a categoria enquanto digita, até a pessoa escolher uma

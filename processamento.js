@@ -45,6 +45,9 @@ function possivelDuplicado(t, captura, transacoes, horaCaptura) {
  * Confiança alta -> vira lançamento. Baixa ou possível duplicado -> "revisar". Não é transação -> "ignorada".
  * @returns {Promise<{lancadas:number, revisar:number, ignoradas:number}>}
  */
+/** Capturas que a própria pessoa fez no app (texto colado). Foto ou print é tratado à parte. */
+const ORIGENS_MANUAIS = new Set(['colado', 'manual']);
+
 export async function processarPendentes(store, prefs, transacoes) {
   const res = { lancadas: 0, revisar: 0, ignoradas: 0 };
   const capturas = await store.listarCapturas();
@@ -56,6 +59,11 @@ export async function processarPendentes(store, prefs, transacoes) {
   for (const c of pendentes) {
     // foto ou print: o próprio app liga a captura ao lançamento que a pessoa conferiu
     if (c.origem === 'foto') continue;
+    // a captura por SMS, e-mail e Apple Pay (Atalhos do iPhone) foi desativada: o que ainda chegar fica guardado, sem lançar
+    if (!ORIGENS_MANUAIS.has(c.origem)) {
+      if (await store.atualizarCaptura(c.id, { status: 'ignorada', motivo: 'Captura por SMS, e-mail e Apple Pay desativada. Toque em "Lançar mesmo assim" se quiser.' }, 'pendente')) res.ignoradas++;
+      continue;
+    }
     if (c.origem === 'teste') {
       await store.atualizarCaptura(c.id, { status: 'ignorada', motivo: 'Teste de conexão: chegou certinho' }, 'pendente');
       continue;
