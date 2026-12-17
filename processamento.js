@@ -54,6 +54,8 @@ export async function processarPendentes(store, prefs, transacoes) {
   const horaCaptura = x => recebidoPorId.get(x.captura_id) ?? new Date(x.criado_em || 0).getTime();
 
   for (const c of pendentes) {
+    // foto ou print: o próprio app liga a captura ao lançamento que a pessoa conferiu
+    if (c.origem === 'foto') continue;
     if (c.origem === 'teste') {
       await store.atualizarCaptura(c.id, { status: 'ignorada', motivo: 'Teste de conexão: chegou certinho' }, 'pendente');
       continue;
