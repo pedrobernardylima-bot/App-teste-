@@ -3,6 +3,10 @@
 App de finanças pessoais para iPhone (e qualquer navegador) com:
 
 - **Lançamento manual** de entradas e saídas, com categoria, conta/cartão e data.
+- **Importar extrato (OFX ou CSV)**: na aba Lançamentos, no formulário Lançar ou em Ajustes. Lê o OFX dos bancos
+  (conta e cartão) e CSV de faturas e planilhas (escolha das colunas, lembrada para o próximo arquivo do mesmo banco).
+  Mostra uma prévia com categoria sugerida; pagamentos de fatura e lançamentos parecidos vêm desmarcados, e importar
+  o mesmo extrato de novo não duplica nada.
 - **Lançar por foto ou print**: no formulário de lançamento, tire uma foto do cupom ou comprovante, ou escolha o
   print de uma notificação do banco. O texto é lido no próprio aparelho (Tesseract, em `vendor/tesseract`) e os
   campos são preenchidos para você conferir e salvar.
@@ -82,6 +86,7 @@ removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como i
 |---|---|
 | `index.html`, `app.css` | Interface |
 | `app.js` | Telas, formulário, ações |
+| `importar.js` | Leitura de extratos OFX e CSV, datas e valores em vários formatos, chaves contra duplicidade |
 | `parser.js` | Interpretador de avisos de banco e de comprovantes lidos de foto ou print |
 | `ocr.js`, `vendor/tesseract/` | Leitura de texto de imagens no aparelho (tesseract.js, Apache-2.0) |
 | `categorias.js` | Categorias e regras prontas |

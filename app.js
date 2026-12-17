@@ -7,6 +7,7 @@ import { interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
+import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, pareceRepetido } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
@@ -15,7 +16,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.6.0';
+const VERSAO = '2.7.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -934,6 +935,7 @@ function filtrados() {
     if (st.filtro === 'saidas' && t.valor >= 0) return false;
     if (st.filtro === 'entradas' && t.valor <= 0) return false;
     if (st.filtro === 'capturados' && t.origem !== 'captura') return false;
+    if (st.filtro === 'importados' && t.origem !== 'importado') return false;
     if ((st.filtro === 'credito' || st.filtro === 'dinheiro') && (t.valor >= 0 || t.pagamento !== st.filtro)) return false;
     if (st.filtroCat && t.categoria !== st.filtroCat) return false;
     if (st.filtro === 'agendados' && t.data <= hojeISO()) return false;
@@ -944,7 +946,9 @@ function filtrados() {
 
 function renderLancamentos() {
   const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['credito', 'Crédito'], ['dinheiro', 'Dinheiro'], ['agendados', 'Agendados'], ['capturados', 'Por foto']];
+  if (st.tx.some(t => t.origem === 'importado') || st.filtro === 'importados') fs.push(['importados', 'Importados']);
   $('#view').innerHTML = `
+    <div class="lanc-topo"><button class="btn btn-peq" data-acao="importar-extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar extrato (OFX ou CSV)</button></div>
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
       ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
@@ -1054,18 +1058,19 @@ function renderAjustes() {
     <section class="card meia">
       <h2 class="sec">Dados</h2>
       <div class="btns">
+        <button class="btn btn-peq btn-prim" data-acao="importar-extrato">Importar extrato (OFX ou CSV)</button>
         <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
         <button class="btn btn-peq" data-acao="exportar-json">Baixar backup</button>
         <label class="btn btn-peq" style="display:inline-flex;align-items:center">Restaurar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
         ${logado && local._ler().transacoes.length ? `<button class="btn btn-peq" data-acao="migrar">Enviar ${numero(local._ler().transacoes.length)} lançamentos deste aparelho para a nuvem</button>` : ''}
         ${!nuvem ? '<button class="btn btn-peq btn-perigo" data-acao="apagar-local">Apagar dados deste aparelho</button>' : ''}
       </div>
-      <p class="nota">O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
+      <p class="nota">Extrato: baixe no app ou site do banco em OFX (Money/Quicken) ou CSV e importe aqui; você confere tudo antes de gravar. O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
     </section>
 
     <section class="card meia card-plano">
       <h2 class="sec">O que este app não faz</h2>
-      <p class="texto">Não lê notificações push no iPhone (a Apple não permite), não se conecta ao banco (Open Finance) e não faz previsão do mês: mostra só o que foi lançado. Versão ${VERSAO}.</p>
+      <p class="texto">Não lê notificações push no iPhone (a Apple não permite), não se conecta sozinho ao banco (Open Finance; use a importação de extrato) e não faz previsão do mês: mostra só o que foi lançado. Versão ${VERSAO}.</p>
     </section>`;
 
   document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', () => {
@@ -1733,6 +1738,11 @@ const acoes = {
     r.hidden = !r.hidden;
     for (const it of document.querySelectorAll(`.pz-item[data-alvo="${b.dataset.alvo}"]`)) it.setAttribute('aria-expanded', String(!r.hidden));
   },
+  'importar-extrato': () => {
+    if ($('#dlgTx').open) $('#dlgTx').close();
+    const inp = $('#arqExtrato'); inp.value = ''; inp.click();
+  },
+  'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe') r.marcado = b.dataset.v === '1'; renderImp(); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
   filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
@@ -1822,6 +1832,170 @@ const acoes = {
   },
 };
 
+// ------------------------------------------------------------ Importar extrato (OFX / CSV)
+
+let imp = null;
+
+async function abrirExtrato(arq) {
+  if (!arq) return;
+  if (arq.size > 8 * 1024 * 1024) { toast('Arquivo grande demais (mais de 8 MB).', true); return; }
+  let texto;
+  try { texto = decodificar(await arq.arrayBuffer()); } catch { toast('Não consegui abrir o arquivo.', true); return; }
+  const memoria = st.prefs.importacao || {};
+  if (ehOFX(texto)) {
+    const r = lerOFX(texto);
+    if (!r.itens.length) { toast('Nenhum lançamento encontrado neste OFX.', true); return; }
+    const lembr = memoria[`ofx|${r.banco}|${r.conta}`] || {};
+    imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados,
+      conta: lembr.conta ?? [r.banco, r.conta && `final ${r.conta.replace(/\D/g, '').slice(-4)}`].filter(Boolean).join(' '),
+      pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro') };
+  } else {
+    const linhas = lerCSV(texto);
+    if (linhas.length < 2) { toast('Não encontrei linhas neste arquivo. Use um CSV ou OFX do banco.', true); return; }
+    const iCab = linhaCabecalho(linhas);
+    const cab = linhas[iCab];
+    const chave = `csv|${assinatura(cab)}`;
+    const lembr = memoria[chave] || {};
+    const mapa = lembr.mapa && lembr.mapa.data < cab.length ? { ...lembr.mapa } : adivinharMapa(cab);
+    imp = { nome: arq.name, tipo: 'csv', linhas, iCab, cab, mapa, chave, sep: mapa.valor < 0 && (mapa.entrada >= 0 || mapa.saida >= 0),
+      conta: lembr.conta ?? arq.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 40),
+      pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro') };
+  }
+  await montarImp();
+  renderImp();
+  const dlg = $('#dlgImp');
+  if (!dlg.open) dlg.showModal();
+}
+
+/** Lê os itens com o mapeamento atual e marca o que já existe. */
+async function montarImp() {
+  let itens;
+  if (imp.tipo === 'ofx') itens = imp.ofx.itens;
+  else {
+    const m = imp.mapa;
+    const ok = m.data >= 0 && (m.valor >= 0 || m.entrada >= 0 || m.saida >= 0);
+    const r = ok ? converterLinhas(imp.linhas.slice(imp.iCab + 1), m) : { itens: [], ignoradas: imp.linhas.length - imp.iCab - 1 };
+    itens = r.itens; imp.ignoradas = r.ignoradas;
+  }
+  const ks = chaves(itens, { conta: imp.conta });
+  const ids = await Promise.all(ks.map(uuidDe));
+  const existentes = new Set(st.tx.map(t => t.id));
+  const outros = st.tx.filter(t => t.origem !== 'importado');
+  imp.rows = itens.map((it, i) => {
+    const tipo = it.valor > 0 ? 'entrada' : 'saida';
+    const status = existentes.has(ids[i]) ? 'existe' : ehPagamentoFatura(it.descricao) ? 'fatura' : pareceRepetido(it, outros) ? 'parecido' : 'novo';
+    return { ...it, id: ids[i], tipo, cat: categorizar(it.descricao, tipo, st.prefs.regras), status, marcado: status === 'novo' };
+  });
+}
+
+const IMP_TAG = { existe: 'já importado', fatura: 'pagamento de fatura', parecido: 'parecido com um lançamento' };
+
+function renderImp() {
+  const f = $('#formImp');
+  const rows = imp.rows;
+  const marc = rows.filter(r => r.marcado);
+  const n = k => rows.filter(r => r.status === k).length;
+  const datas = rows.map(r => r.data).sort();
+  const colOpts = (sel, vazio) => `${vazio ? `<option value="-1">${vazio}</option>` : ''}${imp.cab.map((c, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(c || `coluna ${i + 1}`)}</option>`).join('')}`;
+  const m = imp.mapa || {};
+  const separadas = imp.tipo === 'csv' && imp.sep;
+  const somaE = arred(marc.filter(r => r.valor > 0).reduce((s, r) => s + r.valor, 0));
+  const somaS = arred(-marc.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
+  f.innerHTML = `
+    <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
+    <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
+    ${imp.tipo === 'csv' ? `<fieldset class="imp-mapa"><legend>Colunas do arquivo</legend>
+      <label class="campo"><span>Data</span><select data-imp="data">${colOpts(m.data, 'escolha')}</select></label>
+      <label class="campo"><span>Descrição</span><select data-imp="descricao">${colOpts(m.descricao, 'nenhuma')}</select></label>
+      ${separadas ? `<label class="campo"><span>Entradas</span><select data-imp="entrada">${colOpts(m.entrada, 'nenhuma')}</select></label>
+      <label class="campo"><span>Saídas</span><select data-imp="saida">${colOpts(m.saida, 'nenhuma')}</select></label>` : `<label class="campo"><span>Valor</span><select data-imp="valor">${colOpts(m.valor, 'escolha')}</select></label>`}
+      <label class="imp-chk"><input type="checkbox" data-imp="separadas" ${separadas ? 'checked' : ''}> Entradas e saídas em colunas separadas</label>
+      <label class="imp-chk"><input type="checkbox" data-imp="inverter" ${m.inverter ? 'checked' : ''}> Valores positivos são gastos (fatura de cartão)</label>
+    </fieldset>` : ''}
+    <div class="imp-op">
+      <label class="campo"><span>Conta ou cartão</span><input data-imp="conta" value="${esc(imp.conta)}" maxlength="60" placeholder="Ex.: Nubank"></label>
+      <label class="campo"><span>Forma de pagamento das saídas</span><select data-imp="pagamento">
+        <option value="credito" ${imp.pagamento === 'credito' ? 'selected' : ''}>Crédito</option>
+        <option value="dinheiro" ${imp.pagamento === 'dinheiro' ? 'selected' : ''}>Dinheiro, débito ou Pix</option>
+        <option value="" ${!imp.pagamento ? 'selected' : ''}>Não informar</option></select></label>
+    </div>
+    ${rows.length ? `<div class="imp-resumo">
+      <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b></span>
+      <span class="imp-tags">${['existe', 'fatura', 'parecido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k}">${numero(n(k))} ${IMP_TAG[k]}</span>`).join('')}</span>
+      <span><button type="button" class="link" data-acao="imp-todos" data-v="1">Marcar todos</button> · <button type="button" class="link" data-acao="imp-todos" data-v="0">Nenhum</button></span>
+    </div>
+    <div class="imp-lista">${rows.map((r, i) => `<div class="imp-l ${r.marcado ? '' : 'imp-off'}">
+      <input type="checkbox" data-imp-i="${i}" ${r.marcado ? 'checked' : ''} ${r.status === 'existe' ? 'disabled' : ''} aria-label="Importar ${esc(r.descricao)} ${moeda(r.valor)}">
+      <span class="imp-d">${dataCurta(r.data)}</span>
+      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status}">${IMP_TAG[r.status]}</span>` : ''}</span>
+      <select data-imp-cat="${i}" aria-label="Categoria" ${r.status === 'existe' ? 'disabled' : ''}>${categoriasDoTipo(st.prefs, r.tipo).concat(categoriasDoTipo(st.prefs, r.tipo).includes(r.cat) ? [] : [r.cat]).map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <span class="imp-v ${clsValor(r.valor)}">${moedaSinal(r.valor)}</span>
+    </div>`).join('')}</div>` : `<div class="alerta alerta-lim"><span>${imp.tipo === 'csv' ? 'Nenhuma linha virou lançamento com essas colunas. Escolha a coluna da data e a do valor acima.' : 'Nenhum lançamento no arquivo.'}</span></div>`}
+    ${imp.ignoradas ? `<p class="nota">${numero(imp.ignoradas)} ${imp.ignoradas === 1 ? 'linha ficou de fora' : 'linhas ficaram de fora'} por não ter data ou valor (saldos, totais, linhas vazias).</p>` : ''}
+    <p class="nota">Pagamentos de fatura e lançamentos parecidos com os que você já tem vêm desmarcados, para não contar duas vezes. Importar de novo o mesmo extrato não duplica nada.</p>
+    <div class="sheet-acoes imp-pe">
+      <button type="button" class="btn" data-acao="imp-fechar">Cancelar</button>
+      <button type="button" class="btn btn-prim" data-acao="imp-salvar" ${marc.length ? '' : 'disabled'}>Importar ${numero(marc.length)} ${marc.length === 1 ? 'lançamento' : 'lançamentos'}</button>
+    </div>`;
+}
+
+async function salvarImp(btn) {
+  const marc = imp.rows.filter(r => r.marcado && r.status !== 'existe');
+  if (!marc.length) return;
+  const conta = imp.conta.trim();
+  const lista = marc.map(r => ({
+    id: r.id, data: r.data, descricao: r.descricao, valor: r.valor, categoria: r.cat, conta,
+    pagamento: r.valor < 0 ? (imp.pagamento || null) : null, origem: 'importado', captura_id: null,
+  }));
+  btn.disabled = true; btn.textContent = 'Importando…';
+  try {
+    await store.salvarTransacoes(lista);
+    st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
+    await salvarPrefs();
+    $('#dlgImp').close();
+    const ultimo = lista.map(t => t.data).sort().at(-1);
+    st.mes = ultimo.slice(0, 7) > mesISO() ? mesISO() : ultimo.slice(0, 7);
+    st.filtro = 'importados'; st.filtroCat = ''; st.busca = '';
+    await carregar({ silencioso: true });
+    irPara('lancamentos');
+    toast(`${numero(lista.length)} ${lista.length === 1 ? 'lançamento importado' : 'lançamentos importados'}`);
+  } catch (e) {
+    btn.disabled = false; btn.textContent = `Importar ${numero(marc.length)}`;
+    toast(e.message, true);
+  }
+}
+
+function ligarImp() {
+  $('#arqExtrato').addEventListener('change', e => abrirExtrato(e.target.files[0]));
+  const f = $('#formImp');
+  f.addEventListener('change', async e => {
+    const el = e.target;
+    if (el.dataset.impI !== undefined) { imp.rows[el.dataset.impI].marcado = el.checked; renderImp(); return; }
+    if (el.dataset.impCat !== undefined) { imp.rows[el.dataset.impCat].cat = el.value; return; }
+    const k = el.dataset.imp;
+    if (!k) return;
+    if (k === 'pagamento') { imp.pagamento = el.value; return; }
+    if (k === 'conta') imp.conta = el.value;
+    else if (k === 'inverter') imp.mapa.inverter = el.checked;
+    else if (k === 'separadas') {
+      imp.sep = el.checked;
+      const g = adivinharMapa(imp.cab);
+      if (el.checked) { imp.mapa.valor = -1; imp.mapa.entrada = g.entrada; imp.mapa.saida = g.saida; }
+      else { imp.mapa.valor = g.valor; imp.mapa.entrada = imp.mapa.saida = -1; }
+    } else imp.mapa[k] = Number(el.value);
+    await montarImp();
+    renderImp();
+  });
+  f.addEventListener('click', e => {
+    const b = e.target.closest('[data-acao]');
+    if (!b) return;
+    if (b.dataset.acao === 'imp-fechar') $('#dlgImp').close();
+    else if (b.dataset.acao === 'imp-salvar') salvarImp(b);
+    else if (acoes[b.dataset.acao]) acoes[b.dataset.acao](b);
+  });
+  $('#dlgTx').addEventListener('click', e => { if (e.target.closest('[data-acao="importar-extrato"]')) acoes['importar-extrato'](); });
+}
+
 // ------------------------------------------------------------ inicialização
 
 function iniciar() {
@@ -1833,6 +2007,7 @@ function iniciar() {
   $('#mesProx').addEventListener('click', () => { st.mes = somarMes(st.mes, 1); render(); });
   $('#modoChip').addEventListener('click', () => irPara('ajustes'));
   $('#btnNovo').addEventListener('click', () => abrirForm());
+  ligarImp();
   $('#txFechar').addEventListener('click', () => $('#dlgTx').close());
   $('#fotoBtnCamera').addEventListener('click', () => $('#fotoCamera').click());
   $('#fotoBtnArquivo').addEventListener('click', () => $('#fotoArquivo').click());
