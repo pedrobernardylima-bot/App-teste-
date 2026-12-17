@@ -15,7 +15,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.4.0';
+const VERSAO = '2.5.0';
 const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -237,7 +237,6 @@ function renderResumo() {
   const porCat = new Map();
   for (const t of lista) if (t.valor < 0) porCat.set(t.categoria || 'Outros', (porCat.get(t.categoria || 'Outros') || 0) - t.valor);
   const cats = [...porCat.entries()].sort((a, b) => b[1] - a[1]);
-  const maxCat = cats[0]?.[1] || 1;
 
   const nCap = lista.filter(t => t.origem === 'captura').length;
 
@@ -260,26 +259,18 @@ function renderResumo() {
     </section>
 
 
-    ${compromissosHTML()}
-
     ${lista.length ? `
+    <section class="card ${futuro ? '' : 'meia'}">
+      <div class="sec-linha"><h2 class="sec">${futuro ? 'Agendado por categoria' : 'Para onde foi o dinheiro'}</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
+      ${cats.length ? pizzaHTML(cats, sai) + '<p class="nota">Cada fatia é a parte da categoria no total de saídas do mês. Toque numa categoria para ver os lançamentos.</p>' : '<p class="vazio">Nenhuma saída neste mês.</p>'}
+    </section>
     ${futuro ? '' : `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Saldo acumulado no mês</h2></div>
       <div class="graf" id="grafSaldo"></div>
       <p class="nota">Soma de entradas e saídas dia a dia${st.mes === mesAtual ? ', até hoje' : ''}. Toque no gráfico para ver cada dia.</p>
-    </section>`}
-    <section class="card meia">
-      <div class="sec-linha"><h2 class="sec">${futuro ? 'Agendado por categoria' : 'Para onde foi o dinheiro'}</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
-      ${cats.length ? `<div class="bars ${movimento() ? 'anim' : ''}" id="barras">
-        ${cats.map(([c, v]) => `
-          <button class="bar" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(-v)}">
-            <span class="bar-nome">${esc(c)}</span>
-            <span class="bar-trilha"><span class="bar-fill" style="--w:${(v / maxCat * 100).toFixed(1)}%"></span></span>
-            <span class="bar-val">${moeda(-v)}<span class="bar-pct">${numero(Math.round(v / sai * 100))}%</span></span>
-          </button>`).join('')}
-      </div>
-      <p class="nota">As categorias somam todas as saídas do mês. Toque numa para ver os lançamentos.</p>` : '<p class="vazio">Nenhuma saída neste mês.</p>'}
-    </section>` : ''}
+    </section>`}` : ''}
+
+    ${compromissosHTML()}
 
     <p class="nota" style="padding:0 4px">Calculado com ${numero(lista.length)} ${lista.length === 1 ? 'lançamento' : 'lançamentos'} de ${nomeMes(st.mes)}${lista.length ? `: ${numero(lista.length - nCap)} manuais e ${numero(nCap)} por foto ou print` : ''}. Pagamentos de fatura de cartão não entram, para não contar as compras duas vezes.</p>
   `;
@@ -305,10 +296,61 @@ function renderResumo() {
     st.grafAnt = chave;
     st.grafPontos = pontos;
   }
-  const b = $('#barras');
-  if (b && b.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('on')));
-  const cb = $('#barrasComp');
-  if (cb && cb.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => cb.classList.add('on')));
+  for (const el of [$('#pizza'), $('#barrasComp')]) {
+    if (el && el.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+  }
+  ligarPizza();
+}
+
+// cores categóricas em ordem fixa (validadas contra fundo branco); verde e vermelho ficam para entrada/saída
+const CORES_PIZZA = ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#6A4CE2'];
+const COR_OUTRAS = '#A3AEBD';
+
+/** Pizza de saídas por categoria: até 6 fatias + "Outras", com legenda de valores e %. */
+function pizzaHTML(cats, total) {
+  const MAXF = 6;
+  const top = cats.length > MAXF + 1 ? cats.slice(0, MAXF) : cats;
+  const resto = cats.length > MAXF + 1 ? cats.slice(MAXF) : [];
+  const somaResto = arred(resto.reduce((s, [, v]) => s + v, 0));
+  const fatias = top.map(([c, v], i) => ({ c, v, cor: CORES_PIZZA[i] }));
+  if (resto.length) fatias.push({ c: `Outras (${resto.length})`, v: somaResto, cor: COR_OUTRAS, outras: true });
+  const soma = fatias.reduce((s, f) => s + f.v, 0) || 1;
+  const R = 96, C = 100;
+  const pt = a => `${(C + R * Math.sin(a)).toFixed(2)} ${(C - R * Math.cos(a)).toFixed(2)}`;
+  let ang = 0;
+  const pct = v => `${numero(Math.round(v / total * 100))}%`;
+  const paths = fatias.map((f, i) => {
+    const a0 = ang, a1 = ang + f.v / soma * Math.PI * 2;
+    ang = a1;
+    const d = fatias.length === 1 ? `M${C} ${C - R}A${R} ${R} 0 1 1 ${C - 0.01} ${C - R}Z`
+      : `M${C} ${C}L${pt(a0)}A${R} ${R} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}Z`;
+    const acao = f.outras ? 'data-acao="pz-outras"' : `data-acao="filtrar-cat" data-cat="${esc(f.c)}"`;
+    return `<path class="pz-fatia" d="${d}" fill="${f.cor}" data-pz="${i}" ${acao}><title>${esc(f.c)}: ${moeda(f.v)} (${pct(f.v)})</title></path>`;
+  }).join('');
+  const leg = fatias.map((f, i) => `<button class="pz-item" data-pz="${i}" ${f.outras ? 'data-acao="pz-outras" aria-expanded="false"' : `data-acao="filtrar-cat" data-cat="${esc(f.c)}"`} aria-label="${esc(f.c)}: ${moeda(-f.v)}, ${pct(f.v)}">
+      <span class="pz-cor" style="background:${f.cor}"></span><span class="pz-nome">${esc(f.c)}</span><span class="pz-val">${moeda(f.v)}</span><span class="pz-pct">${pct(f.v)}</span>
+    </button>`).join('');
+  const extra = resto.length ? `<div class="pz-resto" id="pzResto" hidden>${resto.map(([c, v]) => `<button class="pz-item pz-sub" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(-v)}, ${pct(v)}"><span class="pz-cor"></span><span class="pz-nome">${esc(c)}</span><span class="pz-val">${moeda(v)}</span><span class="pz-pct">${pct(v)}</span></button>`).join('')}</div>` : '';
+  return `<div class="pz-caixa"><div class="pz ${movimento() ? 'anim' : ''}" id="pizza">
+    <svg class="pz-svg" viewBox="0 0 200 200" role="img" aria-label="Saídas por categoria: ${esc(fatias.map(f => `${f.c} ${pct(f.v)}`).join(', '))}">${paths}</svg>
+    <div class="pz-leg">${leg}${extra}</div>
+  </div></div>`;
+}
+
+/** Destaca a fatia e a linha da legenda juntas ao passar o ponteiro ou focar. */
+function ligarPizza() {
+  const pz = $('#pizza');
+  if (!pz) return;
+  const marcar = i => {
+    pz.classList.toggle('foco', i != null);
+    for (const el of pz.querySelectorAll('[data-pz]')) el.classList.toggle('ativo', el.dataset.pz === i);
+  };
+  for (const el of pz.querySelectorAll('[data-pz]')) {
+    el.addEventListener('pointerenter', () => marcar(el.dataset.pz));
+    el.addEventListener('pointerleave', () => marcar(null));
+    el.addEventListener('focus', () => marcar(el.dataset.pz));
+    el.addEventListener('blur', () => marcar(null));
+  }
 }
 
 /** Saídas já agendadas nos próximos 6 meses (parcelas, repetições e lançamentos com data futura). */
@@ -321,16 +363,16 @@ function compromissosHTML() {
   if (!meses.some(x => x.tot > 0)) return '';
   const max = Math.max(...meses.map(x => x.tot)) || 1;
   const total = arred(meses.reduce((s, x) => s + x.tot, 0));
-  return `<section class="card">
-    <div class="sec-linha"><h2 class="sec">Já comprometido nos próximos meses</h2><span class="nota" style="margin:0">${moeda(-total)}</span></div>
-    <div class="bars ${movimento() ? 'anim' : ''}" id="barrasComp">
-      ${meses.map(x => `<button class="bar" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(-x.tot)}">
-        <span class="bar-nome">${esc(nomeMes(x.m).replace(' de ', '/').replace(/^(\p{L}{3})\p{L}*/u, '$1'))}</span>
-        <span class="bar-trilha"><span class="bar-fill" style="--w:${(x.tot / max * 100).toFixed(1)}%"></span></span>
-        <span class="bar-val">${x.tot ? moeda(-x.tot) : '—'}</span>
+  return `<section class="card card-comp">
+    <div class="sec-linha"><h2 class="sec">Já comprometido nos próximos meses</h2><span class="nota sec-tot">${moeda(-total)}</span></div>
+    <div class="cols ${movimento() ? 'anim' : ''}" id="barrasComp">
+      ${meses.map(x => `<button class="col" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(-x.tot)}">
+        <span class="col-val">${x.tot ? compacto(x.tot) : '—'}</span>
+        <span class="col-trilha">${x.tot ? `<span class="col-fill" style="--h:${(x.tot / max * 100).toFixed(1)}%"></span>` : ''}</span>
+        <span class="col-nome">${mesAbrev(Number(x.m.slice(5)))}${x.m.endsWith('-01') ? `<small>/${x.m.slice(2, 4)}</small>` : ''}</span>
       </button>`).join('')}
     </div>
-    <p class="nota">Soma das saídas já lançadas para cada mês: parcelas, repetições e contas com data futura. Os gastos do dia a dia desses meses ainda não aparecem. Toque num mês para ver o detalhe.</p>
+    <p class="nota">Parcelas, repetições e contas já lançadas, em R$. Não inclui o dia a dia.</p>
   </section>`;
 }
 
@@ -1594,6 +1636,12 @@ const acoes = {
   },
   'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
   'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
+  'pz-outras': () => {
+    const r = $('#pzResto'), it = $('.pz-item[data-acao="pz-outras"]');
+    if (!r) return;
+    r.hidden = !r.hidden;
+    if (it) it.setAttribute('aria-expanded', String(!r.hidden));
+  },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
   filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
