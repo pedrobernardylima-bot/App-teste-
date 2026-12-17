@@ -456,3 +456,49 @@ i.pn-orc-ok{background:var(--pos)} i.pn-orc-lim{background:var(--amb)} i.pn-orc-
 .foto-trilha{display:block;height:6px;border-radius:3px;background:var(--surface);margin-top:8px;overflow:hidden}
 .foto-fill{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .3s ease}
 @media (prefers-reduced-motion:reduce){ .foto-fill{transition:none} }
+
+/* ---------- versão computador (troca sozinha pela largura da tela) ----------
+   até 1023px: versão celular (abas embaixo, botão Lançar flutuante, uma coluna)
+   a partir de 1024px: menu lateral, botão Lançar no menu, cartões lado a lado */
+.lado-marca{display:none}
+@media (min-width:1024px){
+  :root{--lado:236px}
+  body{padding-left:var(--lado)}
+  .top-in{max-width:1240px;padding:14px 32px}
+  .top-mes h1{font-size:20px}
+  .view{max-width:1240px;padding:22px 32px 48px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;align-items:start}
+  .view>*{grid-column:1/-1;min-width:0}
+  .view>.meia{grid-column:auto}
+  .card{padding:22px 24px}
+
+  /* menu lateral */
+  .tabs{top:0;bottom:0;right:auto;width:var(--lado);flex-direction:column;justify-content:flex-start;align-items:stretch;gap:2px;
+    padding:18px 14px calc(18px + env(safe-area-inset-bottom));border-top:0;border-right:1px solid var(--line);
+    box-shadow:none;overflow-y:auto}
+  .lado-marca{display:flex;align-items:center;gap:10px;padding:2px 10px 0;height:44px;font-weight:700;font-size:17px;letter-spacing:-.02em;color:var(--fg)}
+  .lado-marca img{border-radius:8px}
+  .tab{flex:none;max-width:none;height:44px;flex-direction:row;justify-content:flex-start;gap:12px;padding:0 12px;
+    border-radius:11px;font-size:14px;font-weight:600;color:var(--muted);letter-spacing:0}
+  .tab:first-of-type{margin-top:70px}
+  .tab .rot-longo{display:inline} .tab .rot-curto{display:none}
+  .tab svg{width:20px;height:20px}
+  .tab:hover{background:var(--line2);color:var(--fg)}
+  .tab.on{background:var(--accent-s);color:var(--accent)}
+
+  /* botão Lançar fixo no menu, logo abaixo do nome */
+  .fab,.fab.fab-oculto{z-index:35;left:14px;right:auto;top:calc(18px + 44px + 12px);bottom:auto;width:calc(var(--lado) - 28px);justify-content:center;
+    padding:11px 16px;border-radius:12px;font-size:14px;transform:none;opacity:1;pointer-events:auto;box-shadow:0 6px 16px -8px rgba(14,116,144,.6)}
+  .fab span{font-size:18px}
+  .fab[hidden]+.tabs .tab:first-of-type{margin-top:8px}
+
+  /* formulários e listas ficam mais confortáveis */
+  .sheet{width:min(560px,100%)}
+  .pn-kpi{flex:1 1 200px}
+  .pn-cal{grid-template-columns:repeat(7,minmax(46px,1fr))}
+  .pn-dia{min-height:64px}
+}
+@media (min-width:1440px){
+  :root{--lado:256px}
+  .view{max-width:1320px}
+  .top-in{max-width:1320px}
+}
