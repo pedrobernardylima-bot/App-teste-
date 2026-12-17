@@ -15,7 +15,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.3.0';
+const VERSAO = '2.4.0';
 const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -263,12 +263,12 @@ function renderResumo() {
     ${compromissosHTML()}
 
     ${lista.length ? `
-    ${futuro ? '' : `<section class="card">
+    ${futuro ? '' : `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Saldo acumulado no mês</h2></div>
       <div class="graf" id="grafSaldo"></div>
       <p class="nota">Soma de entradas e saídas dia a dia${st.mes === mesAtual ? ', até hoje' : ''}. Toque no gráfico para ver cada dia.</p>
     </section>`}
-    <section class="card">
+    <section class="card meia">
       <div class="sec-linha"><h2 class="sec">${futuro ? 'Agendado por categoria' : 'Para onde foi o dinheiro'}</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
       ${cats.length ? `<div class="bars ${movimento() ? 'anim' : ''}" id="barras">
         ${cats.map(([c, v]) => `
@@ -435,7 +435,7 @@ function renderPainel() {
     const sobra = Math.max(0, T.saldo), falta = Math.max(0, -T.saldo);
     const totalBarra = arred(T.consumo + T.aportes + sobra);
     const fat = [['Gastos', T.consumo, 'neg'], ['Investido', T.aportes, 'acc'], ['Sobrou', sobra, 'pos']].filter(x => x[1] > 0);
-    destino = `<section class="card">
+    destino = `<section class="card meia">
       <h2 class="sec">Para onde foram as entradas</h2>
       <div class="pn-pilha" role="img" aria-label="${fat.map(f => `${f[0]} ${moeda(f[1])}`).join(', ')}">
         ${fat.map(f => `<span class="pn-fatia pn-${f[2]}" style="flex:${f[1]}"></span>`).join('')}
@@ -455,7 +455,7 @@ function renderPainel() {
   for (const [c, v] of Object.entries(orc)) if (v > 0 && !porCat.has(c)) porCat.set(c, 0);
   const cats = [...porCat].sort((a, b) => b[1] - a[1]);
   const maxCat = Math.max(1, ...cats.map(([c, v]) => Math.max(v, orc[c] || 0)));
-  const catsHTML = cats.length ? `<section class="card">
+  const catsHTML = cats.length ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Gastos por categoria × orçamento</h2></div>
       <div class="pn-cats ${movimento() ? 'anim' : ''}" id="pnCats">
         ${cats.map(([c, v]) => {
@@ -480,7 +480,7 @@ function renderPainel() {
       <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; dívidas abaixo de 30% dos bens; parcelas futuras abaixo de 30% da renda.</p>
     </section>
 
-    <section class="card">
+    <section class="card meia">
       <div class="sec-linha"><h2 class="sec">Calendário: saldo de cada dia</h2></div>
       <p class="nota" style="margin-top:0">${temConta ? `Parte de <b>${moeda(cal.saldoInicial)}</b>, o saldo em contas de ${esc(nomeMes(ant))} no Patrimônio, e soma as entradas e saídas de cada dia.` : 'Soma as entradas e saídas do mês dia a dia, partindo de zero. Cadastre suas contas no Patrimônio para partir do saldo real.'}</p>
       <div class="pn-cal-rola"><div class="pn-cal" role="grid" aria-label="Calendário de ${esc(nomeMes(m))}">
@@ -493,20 +493,20 @@ function renderPainel() {
       <p class="nota">Em cada dia: o movimento (em cima) e o saldo ao fim do dia (embaixo), resumidos: 11,4k = R$ 11.400. Toque num dia para ver os lançamentos.${algumPrev ? ' Dias depois de hoje somam só o que já está agendado.' : ''}</p>
     </section>
 
-    ${temSerie ? `<section class="card">
+    ${temSerie ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Entradas e saídas por mês</h2></div>
       <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-pos"></i>Entradas</span><span><i class="pn-neg"></i>Saídas</span>${serie.at(-1).parcial ? '<span><i class="pn-leg-parc"></i>mês em curso</span>' : ''}</div>
       <div class="graf" id="pnGrafES"></div>
       <p class="nota">Últimos ${numero(serie.length)} ${serie.length === 1 ? 'mês' : 'meses'}${serie.at(-1).parcial ? '; o mês atual vai só até hoje' : ''}. Toque numa barra para ver o resultado do mês.</p>
     </section>
 
-    <section class="card">
+    <section class="card meia">
       <div class="sec-linha"><h2 class="sec">Taxa de poupança</h2></div>
       <div class="graf" id="pnGrafPoup"></div>
       <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês. A linha tracejada marca a referência de 20%.${serie.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
     </section>` : ''}
 
-    ${evo.length > 1 ? `<section class="card">
+    ${evo.length > 1 ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Evolução do patrimônio líquido</h2></div>
       <div class="graf" id="pnGrafPat"></div>
       <p class="nota">Bens e investimentos menos dívidas, pelo que foi informado na aba Patrimônio.</p>
@@ -515,7 +515,7 @@ function renderPainel() {
     ${destino}
     ${catsHTML}
 
-    ${totComp > 0 ? `<section class="card">
+    ${totComp > 0 ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Compromissos dos próximos meses</h2></div>
       <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-leg-prev"></i>previsto (parcelas e contas agendadas)</span>${renda.valor ? '<span><i class="pn-leg-ref"></i>renda média</span>' : ''}</div>
       <div class="graf" id="pnGrafComp"></div>
@@ -864,7 +864,7 @@ function renderAjustes() {
   const local = new LocalStore();
 
   $('#view').innerHTML = `
-    <section class="card">
+    <section class="card meia">
       <h2 class="sec">Onde guardar os dados</h2>
       <div class="seg" role="radiogroup" aria-label="Modo">
         <label class="seg-op seg-modo"><input type="radio" name="modo" value="local" ${!nuvem ? 'checked' : ''}><span>Neste aparelho</span></label>
@@ -884,14 +884,14 @@ function renderAjustes() {
         <div class="btns"><button class="btn btn-prim" data-acao="entrar">Entrar</button><button class="btn" data-acao="cadastrar">Criar conta</button></div>`) : ''}`}
     </section>
 
-    ${logado && st.token ? `<section class="card">
+    ${logado && st.token ? `<section class="card meia">
       <h2 class="sec">Captura por SMS, e-mail e Apple Pay</h2>
       <div class="alerta alerta-lim" style="margin-top:0"><span>Esta captura foi desativada no app. Os avisos que o Atalho ainda mandar ficam guardados como ignorados, sem virar lançamento.</span></div>
       <p class="texto">Para parar de vez, apague a chave do Atalho e remova as automações no app Atalhos do iPhone.</p>
       <div class="btns"><button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave do Atalho</button></div>
     </section>` : ''}
 
-    <section class="card">
+    <section class="card meia">
       <h2 class="sec">Regras de categoria</h2>
       <p class="texto">Se a descrição contém o termo, o lançamento vai para a categoria. Suas regras valem antes das regras prontas (iFood → Alimentação, Uber → Transporte…).</p>
       <div>${st.prefs.regras.length ? st.prefs.regras.map((r, i) => `
@@ -904,7 +904,7 @@ function renderAjustes() {
       </div>
     </section>
 
-    <section class="card">
+    <section class="card meia">
       <h2 class="sec">Categorias</h2>
       <h3 class="sub-sec">De saída (gastos)</h3>
       <div class="chips">${st.prefs.categorias.map((c, i) => `<span class="chip-x">${esc(c)}<button data-acao="rem-cat" data-lista="saida" data-i="${i}" aria-label="Remover ${esc(c)}">×</button></span>`).join('')}</div>
@@ -918,7 +918,7 @@ function renderAjustes() {
       </div>
     </section>
 
-    <section class="card">
+    <section class="card meia">
       <h2 class="sec">Dados</h2>
       <div class="btns">
         <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
@@ -930,7 +930,7 @@ function renderAjustes() {
       <p class="nota">O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
     </section>
 
-    <section class="card card-plano">
+    <section class="card meia card-plano">
       <h2 class="sec">O que este app não faz</h2>
       <p class="texto">Não lê notificações push no iPhone (a Apple não permite), não se conecta ao banco (Open Finance) e não faz previsão do mês: mostra só o que foi lançado. Versão ${VERSAO}.</p>
     </section>`;
@@ -1026,7 +1026,7 @@ function renderPatrimonio() {
   const liq = resumoLiquidez(pat.itens, m);
   const apl = resumoAplicado(pat.itens, m);
   const venc = m === mesISO() ? vencimentos(pat.itens, hojeISO(), 180, m) : [];
-  const liqHTML = liq.length && (liq.length > 1 || liq[0].id !== 'sem' || venc.length) ? `<section class="card">
+  const liqHTML = liq.length && (liq.length > 1 || liq[0].id !== 'sem' || venc.length) ? `<section class="card meia">
       <h2 class="sec">Liquidez e vencimentos</h2>
       <div class="orc-lista pat-aloc ${movimento() ? 'anim' : ''}" id="barrasLiq">
         ${liq.map(f => `<div class="orc-item"><span class="orc-cab"><span class="orc-nome">${esc(f.nome)}</span><span class="orc-val"><b>${moeda(f.valor)}</b> · ${numero(Math.round(f.pct * 100))}%</span></span><span class="orc-trilha"><span class="orc-fill ${f.id === 'rapida' ? 'pat-fill' : f.id === 'sem' ? 'liq-sem' : 'liq-fill'}" style="--w:${(f.pct * 100).toFixed(1)}%"></span></span></div>`).join('')}
@@ -1052,7 +1052,7 @@ function renderPatrimonio() {
       ${r.nRepetidos && !futuro ? `<p class="nota">${numero(r.nRepetidos)} ${r.nRepetidos === 1 ? 'item está' : 'itens estão'} com o último valor informado, não o de ${esc(nomeMesSo(m))}. <button class="link" data-acao="pat-atualizar">Atualizar saldos</button></p>` : ''}
     </section>
 
-    ${aloc.length ? `<section class="card">
+    ${aloc.length ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Investimentos por classe</h2><span class="nota" style="margin:0">${moeda(r.grupos.investimento)}</span></div>
       <div class="orc-lista pat-aloc ${movimento() ? 'anim' : ''}" id="barrasAloc">
         ${aloc.map(a => `<div class="orc-item"><span class="orc-cab"><span class="orc-nome">${esc(a.classe)}</span><span class="orc-val"><b>${moeda(a.valor)}</b> · ${numero(Math.round(a.pct * 100))}%</span></span><span class="orc-trilha"><span class="orc-fill pat-fill" style="--w:${(a.pct * 100).toFixed(1)}%"></span></span></div>`).join('')}
@@ -1066,7 +1066,7 @@ function renderPatrimonio() {
 
     ${liqHTML}
 
-    <section class="card">
+    <section class="card meia">
       <div class="sec-linha"><h2 class="sec">Reserva de emergência</h2>
         <label class="pat-meta"><span class="nota" style="margin:0">Meta</span><select id="patMeta" aria-label="Meta da reserva em meses de gastos">${[3, 6, 12].map(n => `<option value="${n}" ${n === pat.metaMeses ? 'selected' : ''}>${n} meses</option>`).join('')}</select></label></div>
       ${!res.valor ? `<p class="texto">Nenhum investimento marcado como "Reserva de emergência". Ao adicionar ou editar um investimento, escolha essa classe para acompanhar aqui.${gasto.n ? ` Com seus gastos, a meta de ${numero(pat.metaMeses)} meses seria <b>${moeda(res.meta)}</b>.` : ''}</p>`
@@ -1078,7 +1078,7 @@ function renderPatrimonio() {
         <p class="nota">Gasto médio de ${moeda(gasto.valor)} por mês, ${gasto.n === 1 ? 'pelo último mês' : `pela média dos últimos ${numero(gasto.n)} meses`} com lançamentos (sem as aplicações).</p>`}
     </section>
 
-    ${evo.length > 1 ? `<section class="card">
+    ${evo.length > 1 ? `<section class="card meia">
       <h2 class="sec">Evolução do patrimônio líquido</h2>
       <div class="bars ${movimento() ? 'anim' : ''}" id="barrasEvo">
         ${evo.map(x => `<button class="bar ${x.m === m ? 'bar-atual' : ''}" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(x.liquido)}"><span class="bar-nome">${mesCurtoPat(x.m)}</span><span class="bar-trilha"><span class="bar-fill ${x.liquido >= 0 ? 'pat' : ''}" style="--w:${(Math.abs(x.liquido) / maxEvo * 100).toFixed(1)}%"></span></span><span class="bar-val ${x.liquido < 0 ? 'neg' : ''}">${moeda(x.liquido)}</span></button>`).join('')}
