@@ -241,6 +241,10 @@ export class NuvemStore {
     const l = await this._req('tokens_captura?select=token');
     return l?.[0]?.token || '';
   }
+  /** Apaga a chave usada pelos Atalhos do iPhone: a função capturar deixa de aceitar avisos desta conta. */
+  async apagarToken() {
+    await this._req(`tokens_captura?user_id=eq.${encodeURIComponent(this.userId)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  }
   async salvarToken(token) {
     await this._req('tokens_captura?on_conflict=user_id', {
       method: 'POST', body: { user_id: this.userId, token },
