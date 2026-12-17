@@ -1,6 +1,6 @@
 // Service worker: o app abre sem internet. Arquivos do app vêm da rede quando possível (pega atualizações)
 // e do cache quando offline. Chamadas ao Supabase nunca passam pelo cache.
-const CACHE = 'financas-v2.5.0';
+const CACHE = 'financas-v2.6.0';
 // muda só quando os arquivos de vendor/tesseract mudarem
 const CACHE_OCR = 'financas-ocr-tesseract-7.0.0';
 const ARQUIVOS = [
@@ -10,7 +10,7 @@ const ARQUIVOS = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -30,8 +30,9 @@ self.addEventListener('fetch', e => {
     }))));
     return;
   }
+  // 'no-cache': sempre confere com o servidor (o GitHub Pages pede ao navegador guardar por 10 min)
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then(r => {
         if (r.ok) { const copia = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copia)); }
         return r;

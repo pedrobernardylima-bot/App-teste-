@@ -12,11 +12,11 @@ import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
 } from './patrimonio.js';
-import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido } from './painel.js';
+import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.5.0';
-const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
+const VERSAO = '2.6.0';
+const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -25,7 +25,7 @@ let store = criarStore(conf);
 
 const st = {
   mes: mesISO(),
-  aba: 'resumo',
+  aba: 'painel',
   tx: [],
   caps: [],
   prefs: { categorias: [...CATEGORIAS_PADRAO], categoriasEntrada: [...CATEGORIAS_ENTRADA_PADRAO], regras: [], orcamento: {}, orcamentoMes: {}, patrimonio: normalizarPatrimonio(null) },
@@ -262,7 +262,7 @@ function renderResumo() {
     ${lista.length ? `
     <section class="card ${futuro ? '' : 'meia'}">
       <div class="sec-linha"><h2 class="sec">${futuro ? 'Agendado por categoria' : 'Para onde foi o dinheiro'}</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
-      ${cats.length ? pizzaHTML(cats, sai) + '<p class="nota">Cada fatia é a parte da categoria no total de saídas do mês. Toque numa categoria para ver os lançamentos.</p>' : '<p class="vazio">Nenhuma saída neste mês.</p>'}
+      ${cats.length ? pizzaHTML(cats, sai, { rotulo: 'Saídas por categoria' }) + '<p class="nota">Cada fatia é a parte da categoria no total de saídas do mês. Toque numa categoria para ver os lançamentos.</p>' : '<p class="vazio">Nenhuma saída neste mês.</p>'}
     </section>
     ${futuro ? '' : `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Saldo acumulado no mês</h2></div>
@@ -296,62 +296,70 @@ function renderResumo() {
     st.grafAnt = chave;
     st.grafPontos = pontos;
   }
-  for (const el of [$('#pizza'), $('#barrasComp')]) {
-    if (el && el.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
-  }
-  ligarPizza();
+  const cb = $('#barrasComp');
+  if (cb && cb.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => cb.classList.add('on')));
+  ligarPizzas();
 }
 
 // cores categóricas em ordem fixa (validadas contra fundo branco); verde e vermelho ficam para entrada/saída
 const CORES_PIZZA = ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#6A4CE2'];
 const COR_OUTRAS = '#A3AEBD';
 
-/** Pizza de saídas por categoria: até 6 fatias + "Outras", com legenda de valores e %. */
-function pizzaHTML(cats, total) {
-  const MAXF = 6;
-  const top = cats.length > MAXF + 1 ? cats.slice(0, MAXF) : cats;
-  const resto = cats.length > MAXF + 1 ? cats.slice(MAXF) : [];
+/**
+ * Gráfico de pizza com legenda (nome, valor, %).
+ * itens: [[nome, valor], ...] do maior para o menor. Até maxF fatias; o resto vira "Outras", que abre a lista.
+ * acao: 'filtrar-cat' deixa tocar na categoria para ver os lançamentos; sem acao, só mostra.
+ * cores: lista fixa por entidade (opcional); sem ela, a ordem categórica.
+ */
+function pizzaHTML(itens, total, { id = 'pizza', acao = 'filtrar-cat', cores = null, maxF = 6, rotulo = 'Distribuição' } = {}) {
+  const corta = itens.length > maxF + 1;
+  const top = corta ? itens.slice(0, maxF) : itens;
+  const resto = corta ? itens.slice(maxF) : [];
   const somaResto = arred(resto.reduce((s, [, v]) => s + v, 0));
-  const fatias = top.map(([c, v], i) => ({ c, v, cor: CORES_PIZZA[i] }));
+  const fatias = top.map(([c, v], i) => ({ c, v, cor: cores?.[i] || CORES_PIZZA[i] }));
   if (resto.length) fatias.push({ c: `Outras (${resto.length})`, v: somaResto, cor: COR_OUTRAS, outras: true });
   const soma = fatias.reduce((s, f) => s + f.v, 0) || 1;
+  const tot = total || soma;
   const R = 96, C = 100;
   const pt = a => `${(C + R * Math.sin(a)).toFixed(2)} ${(C - R * Math.cos(a)).toFixed(2)}`;
   let ang = 0;
-  const pct = v => `${numero(Math.round(v / total * 100))}%`;
+  const pct = v => `${numero(Math.round(v / tot * 100))}%`;
+  const attrs = (f, i) => f.outras ? `data-acao="pz-outras" data-alvo="${id}Resto"` : acao ? `data-acao="${acao}" data-cat="${esc(f.c)}"` : '';
+  const tag = f => (f.outras || acao ? 'button' : 'div');
   const paths = fatias.map((f, i) => {
     const a0 = ang, a1 = ang + f.v / soma * Math.PI * 2;
     ang = a1;
     const d = fatias.length === 1 ? `M${C} ${C - R}A${R} ${R} 0 1 1 ${C - 0.01} ${C - R}Z`
       : `M${C} ${C}L${pt(a0)}A${R} ${R} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}Z`;
-    const acao = f.outras ? 'data-acao="pz-outras"' : `data-acao="filtrar-cat" data-cat="${esc(f.c)}"`;
-    return `<path class="pz-fatia" d="${d}" fill="${f.cor}" data-pz="${i}" ${acao}><title>${esc(f.c)}: ${moeda(f.v)} (${pct(f.v)})</title></path>`;
+    return `<path class="pz-fatia ${f.outras || acao ? '' : 'pz-fixa'}" d="${d}" fill="${f.cor}" data-pz="${i}" ${attrs(f, i)}><title>${esc(f.c)}: ${moeda(f.v)} (${pct(f.v)})</title></path>`;
   }).join('');
-  const leg = fatias.map((f, i) => `<button class="pz-item" data-pz="${i}" ${f.outras ? 'data-acao="pz-outras" aria-expanded="false"' : `data-acao="filtrar-cat" data-cat="${esc(f.c)}"`} aria-label="${esc(f.c)}: ${moeda(-f.v)}, ${pct(f.v)}">
+  const leg = fatias.map((f, i) => `<${tag(f)} class="pz-item" data-pz="${i}" ${attrs(f, i)} ${f.outras ? 'aria-expanded="false"' : ''} ${tag(f) === 'button' ? `aria-label="${esc(f.c)}: ${moeda(f.v)}, ${pct(f.v)}"` : ''}>
       <span class="pz-cor" style="background:${f.cor}"></span><span class="pz-nome">${esc(f.c)}</span><span class="pz-val">${moeda(f.v)}</span><span class="pz-pct">${pct(f.v)}</span>
-    </button>`).join('');
-  const extra = resto.length ? `<div class="pz-resto" id="pzResto" hidden>${resto.map(([c, v]) => `<button class="pz-item pz-sub" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(-v)}, ${pct(v)}"><span class="pz-cor"></span><span class="pz-nome">${esc(c)}</span><span class="pz-val">${moeda(v)}</span><span class="pz-pct">${pct(v)}</span></button>`).join('')}</div>` : '';
-  return `<div class="pz-caixa"><div class="pz ${movimento() ? 'anim' : ''}" id="pizza">
-    <svg class="pz-svg" viewBox="0 0 200 200" role="img" aria-label="Saídas por categoria: ${esc(fatias.map(f => `${f.c} ${pct(f.v)}`).join(', '))}">${paths}</svg>
+    </${tag(f)}>`).join('');
+  const extra = resto.length ? `<div class="pz-resto" id="${id}Resto" hidden>${resto.map(([c, v]) => `<${acao ? 'button' : 'div'} class="pz-item pz-sub" ${acao ? `data-acao="${acao}" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(v)}, ${pct(v)}"` : ''}><span class="pz-cor"></span><span class="pz-nome">${esc(c)}</span><span class="pz-val">${moeda(v)}</span><span class="pz-pct">${pct(v)}</span></${acao ? 'button' : 'div'}>`).join('')}</div>` : '';
+  return `<div class="pz-caixa"><div class="pz ${movimento() ? 'anim' : ''}" id="${id}">
+    <svg class="pz-svg" viewBox="0 0 200 200" role="img" aria-label="${esc(rotulo)}: ${esc(fatias.map(f => `${f.c} ${pct(f.v)}`).join(', '))}">${paths}</svg>
     <div class="pz-leg">${leg}${extra}</div>
   </div></div>`;
 }
 
-/** Destaca a fatia e a linha da legenda juntas ao passar o ponteiro ou focar. */
-function ligarPizza() {
-  const pz = $('#pizza');
-  if (!pz) return;
-  const marcar = i => {
-    pz.classList.toggle('foco', i != null);
-    for (const el of pz.querySelectorAll('[data-pz]')) el.classList.toggle('ativo', el.dataset.pz === i);
-  };
-  for (const el of pz.querySelectorAll('[data-pz]')) {
-    el.addEventListener('pointerenter', () => marcar(el.dataset.pz));
-    el.addEventListener('pointerleave', () => marcar(null));
-    el.addEventListener('focus', () => marcar(el.dataset.pz));
-    el.addEventListener('blur', () => marcar(null));
+/** Liga as pizzas da tela: destaque junto (fatia + legenda) e animação de entrada. */
+function ligarPizzas() {
+  for (const pz of document.querySelectorAll('#view .pz')) {
+    if (pz.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => pz.classList.add('on')));
+    const marcar = i => {
+      pz.classList.toggle('foco', i != null);
+      for (const el of pz.querySelectorAll('[data-pz]')) el.classList.toggle('ativo', el.dataset.pz === i);
+    };
+    for (const el of pz.querySelectorAll('[data-pz]')) {
+      el.addEventListener('pointerenter', () => marcar(el.dataset.pz));
+      el.addEventListener('pointerleave', () => marcar(null));
+      el.addEventListener('focus', () => marcar(el.dataset.pz));
+      el.addEventListener('blur', () => marcar(null));
+    }
   }
 }
+
 
 /** Saídas já agendadas nos próximos 6 meses (parcelas, repetições e lançamentos com data futura). */
 function compromissosHTML() {
@@ -449,6 +457,9 @@ function renderPainel() {
     { id: 'credito', rot: 'Compras no crédito', val: T.sai ? pctTxt(T.cred / T.sai) : '—',
       sub: T.sai ? `${moeda(T.cred)} no crédito · ${moeda(T.din)} em dinheiro` : 'sem saídas no mês' },
   ];
+  const kpiPor = id => kpis.find(k => k.id === id);
+  const grupoMes = ['resultado', 'poupanca', 'dia', 'orcamento', 'credito', 'comprometido'].map(kpiPor);
+  const grupoPat = ['patrimonio', 'reserva', 'endividamento', 'rentabilidade'].map(kpiPor);
   const crit = kpis.filter(k => k.est === 'crit'), lim = kpis.filter(k => k.est === 'lim');
   const nomes = l => l.map(k => k.rot.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' e $1');
   const alerta = !T.n && !r.temDados ? ['neutro', `Ainda não há dados para ${esc(nomeMes(m))}. Lance entradas e saídas e cadastre seu patrimônio para ver a avaliação completa.`]
@@ -471,25 +482,81 @@ function renderPainel() {
   };
   const algumPrev = cal.dias.some(d => d.previsto && d.n);
 
-  // ---- composição das entradas
-  let destino = '';
+  // ---- composição das entradas (pizza com cores fixas por entidade)
+  let destino = '', pagamento = '';
   if (T.ent > 0 || T.sai > 0) {
     const sobra = Math.max(0, T.saldo), falta = Math.max(0, -T.saldo);
-    const totalBarra = arred(T.consumo + T.aportes + sobra);
-    const fat = [['Gastos', T.consumo, 'neg'], ['Investido', T.aportes, 'acc'], ['Sobrou', sobra, 'pos']].filter(x => x[1] > 0);
+    const fat = [['Gastos', T.consumo, '#F47230'], ['Investido', T.aportes, '#257DE0'], ['Sobrou', sobra, '#00B894']].filter(x => x[1] > 0);
     destino = `<section class="card meia">
-      <h2 class="sec">Para onde foram as entradas</h2>
-      <div class="pn-pilha" role="img" aria-label="${fat.map(f => `${f[0]} ${moeda(f[1])}`).join(', ')}">
-        ${fat.map(f => `<span class="pn-fatia pn-${f[2]}" style="flex:${f[1]}"></span>`).join('')}
-      </div>
-      <div class="pn-legenda">${fat.map(f => `<span><i class="pn-${f[2]}"></i>${f[0]} <b>${moeda(f[1])}</b> · ${pctTxt(totalBarra ? f[1] / totalBarra : 0)}</span>`).join('')}</div>
+      <div class="sec-linha"><h2 class="sec">Para onde foram as entradas</h2><span class="nota sec-tot">${esc(nomeMes(m).split(' ')[0])}</span></div>
+      ${pizzaHTML(fat.map(f => [f[0], f[1]]), 0, { id: 'pzDestino', acao: null, cores: fat.map(f => f[2]), rotulo: 'Destino das entradas' })}
       ${falta ? `<div class="alerta alerta-crit"><span>As saídas passaram as entradas em <b>${moeda(falta)}</b>: ${futuro ? 'vai sair' : 'saiu'} da reserva ou do saldo em conta.</span></div>` : ''}
-      ${T.sai ? `<h3 class="sub-sec">Como você pagou</h3>
-      <div class="pn-pilha">${[['cred', T.cred], ['din', T.din], ['sem', T.semForma]].filter(x => x[1] > 0).map(x => `<span class="pn-fatia pn-pag-${x[0]}" style="flex:${x[1]}"></span>`).join('')}</div>
-      <div class="pn-legenda">${[['cred', 'Crédito', T.cred], ['din', 'Dinheiro', T.din], ['sem', 'Sem forma', T.semForma]].filter(x => x[2] > 0).map(x => `<span><i class="pn-pag-${x[0]}"></i>${x[1]} <b>${moeda(x[2])}</b></span>`).join('')}</div>` : ''}
       <p class="nota">Gastos são as saídas sem a categoria Investimentos; o que foi aplicado conta como dinheiro guardado.</p>
     </section>`;
+    const pags = [['Crédito', T.cred, '#6A4CE2'], ['Dinheiro', T.din, '#F2A600'], ['Sem forma', T.semForma, COR_OUTRAS]].filter(x => x[1] > 0);
+    if (T.sai) pagamento = `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Como você pagou</h2><span class="nota sec-tot">${moeda(T.sai)}</span></div>
+      ${pizzaHTML(pags.map(x => [x[0], x[1]]), 0, { id: 'pzPag', acao: null, cores: pags.map(x => x[2]), rotulo: 'Saídas por forma de pagamento' })}
+      <p class="nota">Saídas de ${esc(nomeMes(m))} por forma de pagamento.</p>
+    </section>`;
   }
+
+  // ---- ganhos acumulados no ano
+  const ano = Number(m.slice(0, 4));
+  const anos = ganhosPorAno(st.tx, hoje);
+  const gA = anos.find(x => x.ano === ano);
+  let rendAno = null;
+  if (gA) for (const x of gA.mensal) {
+    const mv = movInvestimentos(x.m);
+    const r1 = rendimentoEstimado(pat.itens, x.m, mv.aportes, mv.resgates);
+    if (r1) rendAno = arred((rendAno || 0) + r1.rend);
+  }
+  const totGeral = anos.reduce((acc, x) => ({ ent: arred(acc.ent + x.ent), saldo: arred(acc.saldo + x.saldo) }), { ent: 0, saldo: 0 });
+  const ganhosHTML = gA ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Ganhos acumulados em ${ano}</h2>${gA.parcial ? '<span class="nota sec-tot">até hoje</span>' : ''}</div>
+      <div class="pn-kpis pn-kpis-5">${[
+        { id: 'g-ent', rot: 'Ganhos no ano', val: moeda(gA.ent), cls: 'pos', sub: `soma de ${numero(gA.meses)} ${gA.meses === 1 ? 'mês' : 'meses'} · média ${moeda(gA.meses ? gA.ent / gA.meses : 0)} por mês` },
+        { id: 'g-sobra', rot: 'Sobra acumulada', val: moedaSinal(gA.saldo), cls: clsValor(gA.saldo), sub: gA.ent ? `${pctTxt(gA.saldo / gA.ent)} dos ganhos ficaram` : 'sem entradas no ano', est: gA.saldo < 0 ? 'crit' : gA.ent && gA.saldo / gA.ent < 0.1 ? 'lim' : 'ok' },
+        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca) },
+        { id: 'g-rend', rot: 'Rendimento no ano', val: rendAno === null ? '—' : moedaSinal(rendAno), cls: rendAno === null ? '' : clsValor(rendAno), sub: rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
+        { id: 'g-total', rot: 'Ganhos desde o início', val: moeda(totGeral.ent), sub: `${anos.length === 1 ? `só ${anos[0].ano}` : `${anos[0].ano} a ${anos.at(-1).ano}`} · sobra total ${moedaSinal(totGeral.saldo)}` },
+      ].map(kpiPainel).join('')}</div>
+      <div class="pn-ganhos">
+        <div>
+          <h3 class="sub-sec">Ganhos acumulados mês a mês</h3>
+          <div class="graf" id="pnGrafGanhos"></div>
+        </div>
+        <div>
+          <h3 class="sub-sec">Ano a ano</h3>
+          <table class="pn-tab">
+            <thead><tr><th>Ano</th><th>Ganhos</th><th>Saídas</th><th>Sobra</th><th>Guardou</th></tr></thead>
+            <tbody>${anos.slice().reverse().map(x => `<tr class="${x.ano === ano ? 'pn-tab-atual' : ''}"><td>${x.ano}${x.parcial ? '*' : ''}</td><td>${inteiro(x.ent)}</td><td>${inteiro(x.sai)}</td><td class="${clsValor(x.saldo)}">${inteiro(x.saldo, true)}</td><td>${x.taxaPoupanca === null ? '—' : pctTxt(x.taxaPoupanca)}</td></tr>`).join('')}</tbody>
+            ${anos.length > 1 ? `<tfoot><tr><td>Total</td><td>${inteiro(totGeral.ent)}</td><td>${inteiro(totGeral.ent - totGeral.saldo)}</td><td class="${clsValor(totGeral.saldo)}">${inteiro(totGeral.saldo, true)}</td><td>${totGeral.ent ? pctTxt((totGeral.saldo + anos.reduce((s, x) => s + x.aportes, 0)) / totGeral.ent) : '—'}</td></tr></tfoot>` : ''}
+          </table>
+          <p class="nota">Valores em R$, sem centavos. Ganhos são todas as entradas; sobra é entradas menos saídas. Guardou: sobra mais o que foi investido, sobre os ganhos.${gA.parcial ? ' * ano em curso, até hoje.' : ''}</p>
+        </div>
+      </div>
+    </section>` : '';
+
+  // ---- pizzas do ano
+  const tsAno = st.tx.filter(t => t.data.startsWith(`${ano}-`) && t.data <= hoje);
+  const entCat = porCategoria(tsAno, 1), saiCat = porCategoria(tsAno, -1);
+  const origemHTML = entCat.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">De onde vieram os ganhos</h2><span class="nota sec-tot">${ano}</span></div>
+      ${pizzaHTML(entCat, 0, { id: 'pzOrigem', acao: null, rotulo: `Entradas de ${ano} por categoria` })}
+      <p class="nota">Entradas de ${ano} por categoria${gA?.parcial ? ', até hoje' : ''}.</p>
+    </section>` : '';
+  const gastoAnoHTML = saiCat.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Gastos do ano por categoria</h2><span class="nota sec-tot">${ano}</span></div>
+      ${pizzaHTML(saiCat, 0, { id: 'pzGastoAno', acao: null, rotulo: `Saídas de ${ano} por categoria` })}
+      <p class="nota">Saídas de ${ano} por categoria${gA?.parcial ? ', até hoje' : ''}. Inclui o que foi aplicado em Investimentos.</p>
+    </section>` : '';
+  const aloc = alocacao(pat.itens, m);
+  const alocHTML = aloc.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Onde estão os investimentos</h2><span class="nota sec-tot">${moeda(aloc.reduce((s, x) => s + x.valor, 0))}</span></div>
+      ${pizzaHTML(aloc.map(x => [x.classe, x.valor]), 0, { id: 'pzAloc', acao: null, rotulo: 'Investimentos por classe' })}
+      <p class="nota">Por classe, com os valores de ${esc(nomeMes(m))} da aba Patrimônio.</p>
+    </section>` : '';
 
   // ---- gastos por categoria × orçamento
   const porCat = new Map();
@@ -518,22 +585,17 @@ function renderPainel() {
     <section class="card">
       <p class="kpi-rot">Sua vida financeira em ${esc(nomeMes(m))}${futuro ? ' <span class="etq etq-agend">agendado</span>' : corrente ? ' até hoje' : ''}</p>
       <div class="alerta alerta-${alerta[0]}" style="margin-top:8px"><span>${alerta[1]}</span></div>
-      <div class="pn-kpis">${kpis.map(kpiPainel).join('')}</div>
+      <h3 class="sub-sec pn-grupo">O mês</h3>
+      <div class="pn-kpis">${grupoMes.map(kpiPainel).join('')}</div>
+      <h3 class="sub-sec pn-grupo">Patrimônio</h3>
+      <div class="pn-kpis">${grupoPat.map(kpiPainel).join('')}</div>
       <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; dívidas abaixo de 30% dos bens; parcelas futuras abaixo de 30% da renda.</p>
     </section>
 
-    <section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Calendário: saldo de cada dia</h2></div>
-      <p class="nota" style="margin-top:0">${temConta ? `Parte de <b>${moeda(cal.saldoInicial)}</b>, o saldo em contas de ${esc(nomeMes(ant))} no Patrimônio, e soma as entradas e saídas de cada dia.` : 'Soma as entradas e saídas do mês dia a dia, partindo de zero. Cadastre suas contas no Patrimônio para partir do saldo real.'}</p>
-      <div class="pn-cal-rola"><div class="pn-cal" role="grid" aria-label="Calendário de ${esc(nomeMes(m))}">
-        ${SEMANA.map(s => `<span class="pn-sem" aria-hidden="true">${s}</span>`).join('')}
-        ${'<span></span>'.repeat(cal.offset)}
-        ${cal.dias.map(celula).join('')}
-      </div></div>
-      <div class="pn-legenda"><span><i class="pn-leg-ent"></i>entrou mais</span><span><i class="pn-leg-sai"></i>saiu mais</span>${algumPrev || futuro ? '<span><i class="pn-leg-prev"></i>previsto</span>' : ''}</div>
-      <div id="pnDiaDet"></div>
-      <p class="nota">Em cada dia: o movimento (em cima) e o saldo ao fim do dia (embaixo), resumidos: 11,4k = R$ 11.400. Toque num dia para ver os lançamentos.${algumPrev ? ' Dias depois de hoje somam só o que já está agendado.' : ''}</p>
-    </section>
+    ${ganhosHTML}
+
+    ${destino}
+    ${origemHTML}
 
     ${temSerie ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Entradas e saídas por mês</h2></div>
@@ -548,14 +610,30 @@ function renderPainel() {
       <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês. A linha tracejada marca a referência de 20%.${serie.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
     </section>` : ''}
 
+    ${gastoAnoHTML}
+    ${catsHTML}
+
+    ${pagamento}
+    ${alocHTML}
+
+    <section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Calendário: saldo de cada dia</h2></div>
+      <p class="nota" style="margin-top:0">${temConta ? `Parte de <b>${moeda(cal.saldoInicial)}</b>, o saldo em contas de ${esc(nomeMes(ant))} no Patrimônio, e soma as entradas e saídas de cada dia.` : 'Soma as entradas e saídas do mês dia a dia, partindo de zero. Cadastre suas contas no Patrimônio para partir do saldo real.'}</p>
+      <div class="pn-cal-rola"><div class="pn-cal" role="grid" aria-label="Calendário de ${esc(nomeMes(m))}">
+        ${SEMANA.map(s => `<span class="pn-sem" aria-hidden="true">${s}</span>`).join('')}
+        ${'<span></span>'.repeat(cal.offset)}
+        ${cal.dias.map(celula).join('')}
+      </div></div>
+      <div class="pn-legenda"><span><i class="pn-leg-ent"></i>entrou mais</span><span><i class="pn-leg-sai"></i>saiu mais</span>${algumPrev || futuro ? '<span><i class="pn-leg-prev"></i>previsto</span>' : ''}</div>
+      <div id="pnDiaDet"></div>
+      <p class="nota">Em cada dia: o movimento (em cima) e o saldo ao fim do dia (embaixo), resumidos: 11,4k = R$ 11.400. Toque num dia para ver os lançamentos.${algumPrev ? ' Dias depois de hoje somam só o que já está agendado.' : ''}</p>
+    </section>
+
     ${evo.length > 1 ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Evolução do patrimônio líquido</h2></div>
       <div class="graf" id="pnGrafPat"></div>
       <p class="nota">Bens e investimentos menos dívidas, pelo que foi informado na aba Patrimônio.</p>
     </section>` : ''}
-
-    ${destino}
-    ${catsHTML}
 
     ${totComp > 0 ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Compromissos dos próximos meses</h2></div>
@@ -596,6 +674,12 @@ function renderPainel() {
       fmtEixo: compacto, fmtFim: moedaSinal, aria: 'Evolução do patrimônio líquido',
       tip: i => { const x = evo[i]; const d = i ? arred(x.liquido - evo[i - 1].liquido) : null; return `<b>${esc(nomeMes(x.m))}</b><br>Líquido <span class="${clsValor(x.liquido)}">${moedaSinal(x.liquido)}</span>${d !== null ? `<br>No mês: <span class="${clsValor(d)}">${moedaSinal(d)}</span>` : ''}`; },
     });
+    const g5 = $('#pnGrafGanhos');
+    if (g5 && gA) desenharLinha(g5, {
+      rotulos: gA.mensal.map(x => mesRot(x.m)), valores: gA.mensal.map(x => x.acumEnt), animar: anim, incluirZero: true,
+      ultimoParcial: gA.mensal.at(-1).parcial, fmtEixo: compacto, fmtFim: moeda, aria: `Ganhos acumulados em ${ano}`,
+      tip: i => { const x = gA.mensal[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Ganhos no mês <span class="pos">${moeda(x.ent)}</span><br>Acumulado no ano <b>${moeda(x.acumEnt)}</b><br>Sobra acumulada <span class="${clsValor(x.acumSaldo)}">${moedaSinal(x.acumSaldo)}</span>`; },
+    });
     const g4 = $('#pnGrafComp');
     if (g4) desenharBarras(g4, {
       rotulos: comp.map(x => mesRot(x.m)), series: [{ nome: 'Compromissos', cls: 'neg', valores: comp.map(x => x.tot) }],
@@ -607,6 +691,13 @@ function renderPainel() {
   st.pnDesenhar(animar);
   const pc = $('#pnCats');
   if (pc && pc.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => pc.classList.add('on')));
+  ligarPizzas();
+}
+
+/** Valor em reais sem centavos, para tabelas estreitas: 74.700 / +3.050 / -1.200. */
+function inteiro(v, sinal = false) {
+  const r = Math.round(v);
+  return (sinal && r > 0 ? '+' : r < 0 ? '-' : '') + numero(Math.abs(r));
 }
 
 /** Lançamentos do dia escolhido no calendário. */
@@ -1636,11 +1727,11 @@ const acoes = {
   },
   'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
   'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
-  'pz-outras': () => {
-    const r = $('#pzResto'), it = $('.pz-item[data-acao="pz-outras"]');
+  'pz-outras': b => {
+    const r = document.getElementById(b.dataset.alvo);
     if (!r) return;
     r.hidden = !r.hidden;
-    if (it) it.setAttribute('aria-expanded', String(!r.hidden));
+    for (const it of document.querySelectorAll(`.pz-item[data-alvo="${b.dataset.alvo}"]`)) it.setAttribute('aria-expanded', String(!r.hidden));
   },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
@@ -1896,7 +1987,20 @@ function iniciar() {
   }, 30000);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // updateViaCache 'none': o navegador sempre confere se há sw.js novo, sem usar cópia guardada
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      // ao voltar para o app, procura versão nova
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+    // quando uma versão nova assume, recarrega uma vez para trocar o código que está na memória
+    const tinhaControle = !!navigator.serviceWorker.controller;
+    let recarregou = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!tinhaControle || recarregou) return;
+      if ($('#dlgTx').open || $('#dlgPat').open) return; // não perde o que está sendo digitado
+      recarregou = true;
+      location.reload();
+    });
   }
 
   render();
