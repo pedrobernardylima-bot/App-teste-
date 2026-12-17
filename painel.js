@@ -122,3 +122,42 @@ export function estadoComprometido(pctRenda) {
   if (pctRenda === null) return 'neutro';
   return pctRenda < 0.3 ? 'ok' : pctRenda < 0.5 ? 'lim' : 'crit';
 }
+
+/**
+ * Ganhos acumulados ano a ano: soma de todos os meses de cada ano que tem lançamentos.
+ * Usa só o que já aconteceu (até hoje); o agendado fica de fora.
+ * @returns {{ano:number, ent:number, sai:number, saldo:number, aportes:number, consumo:number, poupanca:number,
+ *   taxaPoupanca:number|null, meses:number, parcial:boolean, mensal:{m:string, ent:number, saldo:number, acumEnt:number, acumSaldo:number, parcial:boolean}[]}[]}
+ */
+export function ganhosPorAno(tx, hoje) {
+  const atual = hoje.slice(0, 7);
+  const passados = tx.filter(t => t.data <= hoje);
+  const anos = [...new Set(passados.map(t => Number(t.data.slice(0, 4))))].sort((a, b) => a - b);
+  return anos.map(ano => {
+    const mensal = [];
+    let acumEnt = 0, acumSaldo = 0, meses = 0;
+    for (let i = 1; i <= 12; i++) {
+      const m = `${ano}-${String(i).padStart(2, '0')}`;
+      if (m > atual) break;
+      const ts = doMes(passados, m, hoje);
+      const T = totais(ts);
+      if (ts.length) meses++;
+      acumEnt = arred(acumEnt + T.ent); acumSaldo = arred(acumSaldo + T.saldo);
+      mensal.push({ m, ent: T.ent, saldo: T.saldo, acumEnt, acumSaldo, parcial: m === atual, vazio: !ts.length });
+    }
+    while (mensal.length > 1 && mensal[0].vazio) mensal.shift();
+    const T = totais(passados.filter(t => t.data.startsWith(`${ano}-`)));
+    return { ano, ...T, meses, parcial: ano === Number(hoje.slice(0, 4)), mensal };
+  });
+}
+
+/** Soma por categoria (entradas: valor > 0; saídas: valor < 0), do maior para o menor. */
+export function porCategoria(txs, sinal) {
+  const m = new Map();
+  for (const t of txs) {
+    if (sinal > 0 ? t.valor <= 0 : t.valor >= 0) continue;
+    const c = t.categoria || 'Outros';
+    m.set(c, arred((m.get(c) || 0) + Math.abs(t.valor)));
+  }
+  return [...m].sort((a, b) => b[1] - a[1]);
+}

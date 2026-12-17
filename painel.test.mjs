@@ -59,3 +59,26 @@ test('estados', () => {
   assert.equal(estadoPoupanca(0.25), 'ok'); assert.equal(estadoPoupanca(0.1), 'lim'); assert.equal(estadoPoupanca(-0.1), 'crit'); assert.equal(estadoPoupanca(null), 'neutro');
   assert.equal(estadoEndividamento(0.2), 'ok'); assert.equal(estadoEndividamento(0.4), 'lim'); assert.equal(estadoEndividamento(0.7), 'crit');
 });
+
+test('ganhosPorAno: soma os meses de cada ano, só até hoje', async () => {
+  const { ganhosPorAno } = await import('./painel.js');
+  const tx = [
+    { data: '2025-11-05', valor: 5000 }, { data: '2025-11-10', valor: -3000, categoria: 'Moradia' },
+    { data: '2025-12-05', valor: 5000 }, { data: '2025-12-12', valor: -1000, categoria: 'Investimentos' },
+    { data: '2026-01-05', valor: 6000 }, { data: '2026-02-05', valor: 6000 }, { data: '2026-02-20', valor: -500 },
+    { data: '2026-03-01', valor: 9999 }, // depois de hoje: agendado, não conta
+  ];
+  const a = ganhosPorAno(tx, '2026-02-25');
+  assert.deepEqual(a.map(x => x.ano), [2025, 2026]);
+  assert.equal(a[0].ent, 10000); assert.equal(a[0].saldo, 6000); assert.equal(a[0].aportes, 1000); assert.equal(a[0].meses, 2);
+  assert.equal(a[0].mensal.length, 2); assert.equal(a[0].mensal[1].acumEnt, 10000);
+  assert.equal(a[1].ent, 12000); assert.equal(a[1].saldo, 11500); assert.equal(a[1].parcial, true);
+  assert.deepEqual(a[1].mensal.map(x => x.acumEnt), [6000, 12000]);
+});
+
+test('porCategoria separa entradas e saídas', async () => {
+  const { porCategoria } = await import('./painel.js');
+  const tx = [{ valor: 100, categoria: 'Salário' }, { valor: 50, categoria: 'Extra' }, { valor: 30, categoria: 'Extra' }, { valor: -20, categoria: 'Mercado' }];
+  assert.deepEqual(porCategoria(tx, 1), [['Salário', 100], ['Extra', 80]]);
+  assert.deepEqual(porCategoria(tx, -1), [['Mercado', 20]]);
+});
