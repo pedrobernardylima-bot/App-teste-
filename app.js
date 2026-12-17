@@ -3,7 +3,7 @@ import {
   diasNoMes, somarMes, semAcento, esc, gerarId, gerarToken, mesAbrev, mascararValor, formatarValorCampo, compacto,
 } from './format.js';
 import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDoTipo, migrarCategorias } from './categorias.js';
-import { interpretar } from './parser.js';
+import { interpretar, interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
@@ -15,7 +15,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.0.0';
+const VERSAO = '2.1.0';
 const ABAS = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio', 'capturas', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -865,7 +865,7 @@ function renderLista() {
 // ------------------------------------------------------------ Capturas
 
 function rotuloOrigem(o) {
-  return ({ sms: 'SMS', email: 'E-mail', wallet: 'Apple Pay', colado: 'Colado', atalho: 'Atalho', teste: 'Teste', manual: 'Manual' })[o] || o || 'Atalho';
+  return ({ sms: 'SMS', email: 'E-mail', wallet: 'Apple Pay', foto: 'Foto ou print', colado: 'Colado', atalho: 'Atalho', teste: 'Teste', manual: 'Manual' })[o] || o || 'Atalho';
 }
 
 function previa(c) {
@@ -873,6 +873,85 @@ function previa(c) {
   if (r.ignorar) return `<div class="cap-res"><span class="texto" style="margin:0">Não parece transação</span></div>`;
   const v = r.tipo === 'saida' ? -r.valor : r.valor;
   return `<div class="cap-res"><span><b>${esc(r.descricao)}</b> <span class="nota" style="margin:0">· ${esc(dataCurta(r.data))}${r.conta ? ` · ${esc(r.conta)}` : ''}</span></span><span class="item-val ${clsValor(v)}">${r.valor ? moedaSinal(v) : '—'}</span></div>`;
+}
+
+// ---- foto ou print: st.foto = { estado: 'lendo'|'pronto'|'erro', etapa, pct, texto, miniatura, erro, confianca }
+const LS_OCR_PRONTO = 'fin:ocr-baixado:v1';
+
+async function lerFoto(arquivo) {
+  st.foto = { estado: 'lendo', etapa: 'Abrindo a imagem', pct: 0 };
+  renderFoto();
+  try {
+    const { lerTextoDaImagem } = await import('./ocr.js');
+    const r = await lerTextoDaImagem(arquivo, p => {
+      if (st.foto?.estado !== 'lendo') return;
+      st.foto.etapa = p.etapa; st.foto.pct = p.pct;
+      atualizarProgressoFoto();
+    });
+    try { localStorage.setItem(LS_OCR_PRONTO, '1'); } catch { /* ignora */ }
+    st.foto = { estado: 'pronto', texto: r.texto, miniatura: r.miniatura, confianca: r.confianca };
+  } catch (ex) {
+    st.foto = { estado: 'erro', erro: ex.message || 'Não consegui ler a imagem.' };
+  }
+  if (st.aba === 'capturas') { renderFoto(); $('#cardFoto')?.scrollIntoView({ block: 'nearest', behavior: movimento() ? 'smooth' : 'auto' }); }
+}
+
+function atualizarProgressoFoto() {
+  const f = st.foto, el = $('#fotoProg');
+  if (!el || !f) return renderFoto();
+  el.querySelector('.foto-etapa').textContent = `${f.etapa}…`;
+  el.querySelector('.foto-pct').textContent = `${numero(Math.round((f.pct || 0) * 100))}%`;
+  el.querySelector('.foto-fill').style.width = `${Math.round((f.pct || 0) * 100)}%`;
+}
+
+function previaFoto(texto) {
+  const r = interpretarImagem(texto);
+  const v = r.valor === null ? null : r.tipo === 'saida' ? -r.valor : r.valor;
+  return `<div class="cap-res"><span><b>${esc(r.descricao || (r.tipo === 'entrada' ? 'Entrada' : 'Saída'))}</b> <span class="nota" style="margin:0">· ${esc(dataCurta(r.data))}${r.conta ? ` · ${esc(r.conta)}` : ''}${r.fonte === 'comprovante' ? ' · comprovante' : ' · aviso'}</span></span><span class="item-val ${v === null ? '' : clsValor(v)}">${v === null ? 'sem valor' : moedaSinal(v)}</span></div>
+    ${r.motivo ? `<div class="cap-motivo">${esc(r.motivo)}</div>` : ''}`;
+}
+
+function renderFoto() {
+  const el = $('#fotoArea');
+  if (!el) return;
+  const f = st.foto;
+  if (!f) {
+    let baixado = false;
+    try { baixado = !!localStorage.getItem(LS_OCR_PRONTO); } catch { /* ignora */ }
+    el.innerHTML = baixado ? '' : '<p class="nota">Na primeira leitura o app baixa o leitor de texto (cerca de 5 MB). Depois funciona até sem internet.</p>';
+    return;
+  }
+  if (f.estado === 'lendo') {
+    el.innerHTML = `<div class="foto-prog" id="fotoProg" role="status" aria-live="polite">
+      <div class="foto-prog-cab"><span class="foto-etapa">${esc(f.etapa)}…</span><span class="foto-pct">${numero(Math.round((f.pct || 0) * 100))}%</span></div>
+      <span class="foto-trilha"><span class="foto-fill" style="width:${Math.round((f.pct || 0) * 100)}%"></span></span>
+      <p class="nota" style="margin-top:6px">Pode levar alguns segundos. A imagem fica só neste aparelho.</p>
+    </div>`;
+    return;
+  }
+  if (f.estado === 'erro') {
+    el.innerHTML = `<div class="alerta alerta-crit"><span>${esc(f.erro)}</span></div>
+      <div class="btns"><button class="btn btn-peq" data-acao="foto-descartar">Fechar</button></div>`;
+    return;
+  }
+  const fraco = !f.texto || f.confianca < 45;
+  el.innerHTML = `<div class="foto-res">
+      <img class="foto-mini" src="${f.miniatura}" alt="Imagem escolhida">
+      <div class="foto-meio">
+        <div id="fotoPrevia">${f.texto ? previaFoto(f.texto) : ''}</div>
+        ${fraco ? `<div class="alerta alerta-lim"><span>${f.texto ? 'A leitura ficou fraca: confira o texto abaixo.' : 'Não achei texto nesta imagem.'} Fotos retas, com boa luz e sem reflexo leem melhor.</span></div>` : ''}
+      </div>
+    </div>
+    <label class="campo" style="margin-top:12px"><span>Texto lido (pode corrigir)</span>
+      <textarea id="fotoTexto" maxlength="2000" rows="6">${esc(f.texto)}</textarea></label>
+    <div class="btns" style="margin-top:10px">
+      <button class="btn btn-prim" data-acao="foto-lancar">Conferir e lançar</button>
+      <button class="btn" data-acao="foto-descartar">Descartar</button>
+    </div>`;
+  $('#fotoTexto').addEventListener('input', e => {
+    st.foto.texto = e.target.value;
+    $('#fotoPrevia').innerHTML = e.target.value.trim() ? previaFoto(e.target.value) : '';
+  });
 }
 
 function renderCapturas() {
@@ -910,6 +989,18 @@ function renderCapturas() {
         </div>`).join('')}
     </section>` : ''}
 
+    <section class="card" id="cardFoto">
+      <h2 class="sec">Foto ou print</h2>
+      <p class="texto">Fotografe o cupom ou o comprovante, ou escolha o print de uma notificação do banco. O app lê o texto aqui no aparelho e preenche o lançamento para você conferir. A imagem não é enviada para lugar nenhum.</p>
+      <input type="file" accept="image/*" capture="environment" id="fotoCamera" hidden>
+      <input type="file" accept="image/*" id="fotoArquivo" hidden>
+      <div class="btns foto-btns">
+        <button class="btn btn-prim" data-acao="foto-camera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.6l1.4-2h7l1.4 2h1.6A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-9Z"/><circle cx="12" cy="12.5" r="3.6"/></svg>Tirar foto</button>
+        <button class="btn" data-acao="foto-arquivo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-8 8"/></svg>Escolher print ou foto</button>
+      </div>
+      <div id="fotoArea"></div>
+    </section>
+
     <section class="card">
       <h2 class="sec">Colar um aviso</h2>
       <p class="texto">Copie o texto de um SMS, e-mail ou notificação e cole aqui. Serve também para testar como o app entende o aviso do seu banco.</p>
@@ -934,6 +1025,9 @@ function renderCapturas() {
         </div>`;
       }).join('') : '<p class="vazio">Nada recebido ainda. Os avisos que chegarem pelo Atalho, ou que você colar acima, aparecem aqui.</p>'}
     </section>`;
+
+  renderFoto();
+  for (const id of ['#fotoCamera', '#fotoArquivo']) $(id).addEventListener('change', e => { const a = e.target.files?.[0]; e.target.value = ''; if (a) lerFoto(a); });
 
   const ta = $('#colar');
   ta.addEventListener('input', () => {
@@ -1369,9 +1463,9 @@ function atualizarPagamento() {
   $('#pagWrap').hidden = $('#formTx').tipo.value !== 'saida';
 }
 
-function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
+function abrirForm({ t = null, previaCap = null, captura = null, foto = null } = {}) {
   const f = $('#formTx');
-  formCtx = { t, captura, catManual: !!t || !!captura, pagManual: !!t };
+  formCtx = { t, captura, foto, catManual: !!t || !!captura, pagManual: !!t };
   f.reset();
   $('#txErro').hidden = true;
   const base = t || previaCap || {};
@@ -1382,16 +1476,17 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   f.descricao.value = base.descricao || '';
   f.data.value = base.data || (st.mes === mesISO() ? hojeISO() : `${st.mes}-01`);
   f.conta.value = base.conta || '';
-  const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto) : categoriaPadrao(tipo));
+  const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto || foto || '') : categoriaPadrao(tipo));
   preencherCategorias(f.categoria, cat, tipo);
   $('#listaContas').innerHTML = [...new Set(st.tx.map(x => x.conta).filter(Boolean))].slice(0, 30).map(c => `<option value="${esc(c)}">`).join('');
-  $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : 'Novo lançamento';
+  $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : foto !== null ? 'Conferir foto' : 'Novo lançamento';
   $('#txExcluir').hidden = !t;
   // repetição só ao criar um lançamento manual; escopo só ao editar parte de uma série
   // lançamento antigo sem forma de pagamento fica sem nada marcado
-  marcarPagamento(t ? t.pagamento : captura ? inferirPagamento(captura.texto, tipo) || ultimoPagamento() : ultimoPagamento());
+  const textoCap = captura?.texto || foto;
+  marcarPagamento(t ? t.pagamento : textoCap ? inferirPagamento(textoCap, tipo) || ultimoPagamento() : ultimoPagamento());
   atualizarPagamento();
-  $('#repWrap').hidden = !!(t || captura);
+  $('#repWrap').hidden = !!(t || captura || foto !== null);
   f.rep.value = 'nao'; f.repN.value = '2'; f.repBase.value = 'total';
   formCtx.repNManual = false;
   atualizarRepeticao();
@@ -1406,13 +1501,13 @@ function abrirForm({ t = null, previaCap = null, captura = null } = {}) {
   }
   const origem = $('#txOrigem');
   const capTexto = captura?.texto || (t?.captura_id && st.caps.find(c => c.id === t.captura_id)?.texto);
-  origem.hidden = !capTexto;
-  origem.textContent = capTexto ? `Aviso original: ${capTexto}` : '';
+  origem.hidden = !capTexto && !foto;
+  origem.textContent = foto ? `Texto lido da imagem: ${foto.replace(/\s+/g, ' ').slice(0, 400)}` : capTexto ? `Aviso original: ${capTexto}` : '';
   atualizarLembrar();
   const dlg = $('#dlgTx');
   dlg.showModal();
   // foco na hora (sem atraso): um foco atrasado roubava o cursor de quem já estava digitando em outro campo
-  if (!t && !captura) f.valor.focus();
+  if (!t && !captura && !(foto !== null && previaCap?.valor)) f.valor.focus();
 }
 
 /** Lê as opções de repetição do formulário e devolve a série que seria criada (ou null). */
@@ -1459,7 +1554,7 @@ async function salvarForm(e) {
   if (!Number.isFinite(v) || v <= 0) { err.textContent = 'Informe um valor maior que zero, como 45,90.'; err.hidden = false; f.valor.focus(); return; }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.data.value)) { err.textContent = 'Escolha a data.'; err.hidden = false; return; }
   const tipo = f.tipo.value;
-  const { t: antigo, captura } = formCtx || {};
+  const { t: antigo, captura, foto } = formCtx || {};
   const t = {
     ...(antigo || {}),
     id: antigo?.id || gerarId(),
@@ -1473,7 +1568,7 @@ async function salvarForm(e) {
     captura_id: antigo?.captura_id || captura?.id || null,
   };
   // série nova (parcelado / todo mês)
-  const rs = !antigo && !captura ? serieDoFormulario() : null;
+  const rs = !antigo && !captura && foto == null ? serieDoFormulario() : null;
   if (rs?.erro) { err.textContent = rs.erro; err.hidden = false; f.repN.focus(); return; }
   // edição de série: "esta e as próximas" e "todas as agendadas" levam descrição, valor, categoria, conta e
   // pagamento; a data muda só nesta. As que já aconteceram ficam como estão.
@@ -1487,10 +1582,17 @@ async function salvarForm(e) {
   const btn = $('#txSalvar');
   btn.disabled = true;
   try {
+    // foto ou print: guarda o texto lido como captura, já ligada ao lançamento
+    let capFoto = null;
+    if (foto != null && !antigo) {
+      capFoto = await store.adicionarCaptura({ texto: foto.slice(0, 2000) || '(imagem sem texto)', origem: 'foto' });
+      t.origem = 'captura'; t.captura_id = capFoto.id;
+    }
     if (rs?.serie) await store.salvarTransacoes(rs.serie);
     else if (lote.length > 1) await store.salvarTransacoes(lote);
     else await store.salvarTransacao(t);
     if (captura) await store.atualizarCaptura(captura.id, { status: 'lancada', transacao_id: t.id, motivo: null });
+    if (capFoto) { await store.atualizarCaptura(capFoto.id, { status: 'lancada', transacao_id: t.id, motivo: null }); st.foto = null; }
     if (f.lembrar.checked && t.descricao) {
       const termo = semAcento(t.descricao).trim();
       st.prefs.regras = [{ termo, categoria: t.categoria }, ...st.prefs.regras.filter(r => r.termo !== termo)];
@@ -1663,6 +1765,14 @@ const acoes = {
     st.patEditando = false; gravarRascunhoPat(null);
     await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
     window.scrollTo({ top: 0 });
+  },
+  'foto-camera': () => $('#fotoCamera').click(),
+  'foto-arquivo': () => $('#fotoArquivo').click(),
+  'foto-descartar': () => { st.foto = null; renderFoto(); },
+  'foto-lancar': () => {
+    const texto = st.foto?.texto ?? '';
+    const r = interpretarImagem(texto);
+    abrirForm({ previaCap: { tipo: r.tipo, valor: r.valor, descricao: r.descricao, data: r.data, conta: r.conta }, foto: texto });
   },
   'pn-dia': b => {
     st.pnDia = st.pnDia === b.dataset.iso ? '' : b.dataset.iso;

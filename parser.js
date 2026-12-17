@@ -160,3 +160,132 @@ export function interpretar(texto, ctx = {}) {
     valor: arred(v.valor), descricao, data: acharData(original, recebido) || dataPadrao, conta,
   };
 }
+
+// ------------------------------------------------------------ foto ou print
+
+/** Corrige trocas comuns do leitor de texto (OCR) antes de interpretar. */
+export function limparOCR(texto) {
+  return String(texto ?? '')
+    .replace(/\r/g, '')
+    .replace(/\bR\s?[S5$]\s?(?=-?\s?\d)/g, 'R$ ')     // "RS 45,90", "R5 45,90" → "R$ 45,90"
+    .replace(/(\d)\s+,\s*(\d{2})\b/g, '$1,$2')        // "45 ,90" → "45,90"
+    .replace(/(\d),\s+(\d{2})\b/g, '$1,$2')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const COMPROVANTE = /\b(cupom|nfc-?e|nota fiscal|cnpj|subtotal|valor a pagar|total a pagar|valor total|qtd|quantidade|itens?|troco|documento auxiliar|comprovante|recibo)\b/;
+// do mais confiável para o menos: "valor a pagar" vence "total"
+const ROTULOS_TOTAL = [
+  /\b(valor|total) a pagar\b/, /\bvalor pago\b/, /\btotal pago\b/, /\bvalor total\b/, /\btotal (geral|r\$)\b/,
+  /\bvalor da (compra|transferencia|transacao)\b/, /^\s*valor\b/, /\btotal\b/,
+];
+const NAO_TOTAL = /\b(subtotal|sub total|total de itens|qtd|quantidade|tributos|impostos|lei 12\.?741|desconto|troco|acrescimo)\b/;
+const NUM_BR = /-?\d{1,3}(?:\.\d{3})+,\d{2}|-?\d+,\d{2}/g;
+const LINHA_RUIM = /\b(cnpj|cpf|ie|im|cupom|nfc|nota|documento|auxiliar|extrato|consumidor|data|hora|emiss|rua|r\.|av\.?|avenida|rod\.?|cep|bairro|tel|fone|www|http|via|comprovante|recibo|protocolo|autentica|chave|serie|codigo|sat|pdv|caixa|operador|qtd|total|valor)\b|\d{2}[./]\d{3}[./]\d{3}/;
+
+function linhas(texto) { return texto.split('\n').map(l => l.trim()).filter(Boolean); }
+
+function valorDaLinha(l, prox) {
+  const nums = (l.match(NUM_BR) || []).concat(!(l.match(NUM_BR)) && prox ? (prox.match(NUM_BR) || []) : []);
+  const vals = nums.map(n => parseValorBR(n)).filter(v => Number.isFinite(v) && v > 0);
+  return vals.length ? vals[vals.length - 1] : null; // o valor fica no fim da linha
+}
+
+const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const ROTULOS_RECEBEDOR = /^(para|destino|destinatario|favorecido|recebedor|quem recebeu|estabelecimento|beneficiario|pago a)\b\s*:?/;
+const ROTULOS_PAGADOR = /^(de|origem|pagador|quem pagou|remetente)\b\s*:?/;
+// rótulos que não são o nome: dentro do bloco "Destino" vêm "Nome", "CPF", "Instituição"…
+const ROTULO_CAMPO = /^(nome|cpf|cnpj|institui\w*|banco|ag[eê]ncia|conta|chave|tipo|valor|data|id|autentica\w*|origem|destino)\b\s*:?\s*/i;
+
+/** Nome no bloco de um comprovante: depois de "Para"/"Destino" (ou "De"/"Origem" quando é entrada). */
+function nomeDoBloco(ls, rotulos) {
+  for (let i = 0; i < ls.length; i++) {
+    const n = semAcento(ls[i]);
+    if (!rotulos.test(n)) continue;
+    // "Para: Maria" na mesma linha
+    const resto = ls[i].replace(/^[^:]*:\s*/, '');
+    const candidatos = (resto !== ls[i] && resto ? [resto] : []).concat(ls.slice(i + 1, i + 6));
+    for (const c of candidatos) {
+      const semRot = /^nome\b\s*:?\s*/i.test(c) ? c.replace(/^nome\b\s*:?\s*/i, '') : c;
+      if (!semRot || ROTULO_CAMPO.test(semRot) || ROTULO_CAMPO.test(semAcento(semRot))) continue;
+      const letras = (semRot.match(/\p{L}/gu) || []).length;
+      if (letras >= 3 && letras / semRot.length > 0.6 && !/\d{3}/.test(semRot)) return semRot.trim().slice(0, 40);
+    }
+  }
+  return '';
+}
+
+/** Nome do estabelecimento: a primeira linha com cara de nome no topo do cupom. */
+function nomeDoTopo(ls) {
+  for (const l of ls.slice(0, 8)) {
+    const n = semAcento(l);
+    const letras = (l.match(/\p{L}/gu) || []).length;
+    if (letras < 3 || letras / l.length < 0.5 || LINHA_RUIM.test(n) || /\d{4,}/.test(l)) continue;
+    let d = l.replace(/[^\p{L}\p{N}&'. -]/gu, ' ').replace(/\s+/g, ' ').trim();
+    d = d.replace(/\s+(ltda|eireli|me|epp|s\.?\s?a\.?)\.?$/i, '').trim();
+    if (d.length > 40) d = d.slice(0, 40).trim();
+    if (d === d.toUpperCase()) d = d.toLowerCase().replace(/(^|[\s.'-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
+    if (d.length >= 3) return d;
+  }
+  return '';
+}
+
+/**
+ * Interpreta o texto lido de uma foto (cupom, comprovante) ou de um print de notificação.
+ * Sempre devolve algo para conferir: quem lança é a pessoa, no formulário.
+ * @returns {{ok:boolean, tipo:'entrada'|'saida', valor:number|null, descricao:string, data:string, conta:string, fonte:'aviso'|'comprovante', motivo?:string}}
+ */
+export function interpretarImagem(textoBruto, ctx = {}) {
+  const texto = limparOCR(textoBruto);
+  const norm = semAcento(texto);
+  const hoje = ctx.recebidoEm ? new Date(ctx.recebidoEm) : new Date();
+  const dataPadrao = isoLocal(hoje);
+  if (!texto) return { ok: false, motivo: 'Não consegui ler texto nesta imagem.', tipo: 'saida', valor: null, descricao: '', data: dataPadrao, conta: '', fonte: 'aviso' };
+
+  const pareceComprovante = COMPROVANTE.test(norm);
+  const aviso = interpretar(texto, ctx);
+  if (!pareceComprovante && !aviso.ignorar) {
+    return { ok: true, tipo: aviso.tipo, valor: aviso.valor, descricao: aviso.descricao, data: aviso.data, conta: aviso.conta, fonte: 'aviso', ...(aviso.confianca !== 'alta' ? { motivo: aviso.motivo } : {}) };
+  }
+
+  // cupom ou comprovante: procura a linha do total
+  const ls = linhas(texto);
+  const lsNorm = ls.map(l => semAcento(l));
+  let valor = null;
+  for (const rot of ROTULOS_TOTAL) {
+    for (let i = 0; i < ls.length && valor === null; i++) {
+      if (!rot.test(lsNorm[i]) || NAO_TOTAL.test(lsNorm[i])) continue;
+      valor = valorDaLinha(ls[i], ls[i + 1]);
+    }
+    if (valor !== null) break;
+  }
+  if (valor === null && !aviso.ignorar) valor = aviso.valor;
+  if (valor === null) {
+    // último recurso: o maior valor com centavos (num cupom, o total é o maior número)
+    const todos = (texto.match(NUM_BR) || []).map(n => parseValorBR(n)).filter(v => Number.isFinite(v) && v > 0 && v < 1e6);
+    if (todos.length) valor = Math.max(...todos);
+  }
+  const entrada = /\b(recebid[ao]|recebeu|recebimento|deposito|credito em conta|estorno|reembolso)\b/.test(norm) && !/\b(pagamento|pago|compra)\b/.test(norm.slice(0, 80));
+  // cupom fiscal: o nome da loja está no topo; comprovante de Pix/transferência: depois de "Para", "Destino"…
+  const cupom = /\b(cnpj|cupom|nfc-?e|nota fiscal|documento auxiliar|sat)\b/.test(norm);
+  let descricao = cupom ? nomeDoTopo(ls) : '';
+  if (!descricao) descricao = nomeDoBloco(ls, entrada ? ROTULOS_PAGADOR : ROTULOS_RECEBEDOR);
+  if (!descricao && !aviso.ignorar && aviso.descricao && !/^(pix|transferencia|compra|pagamento)/i.test(semAcento(aviso.descricao))) descricao = aviso.descricao;
+  if (!descricao) descricao = nomeDoTopo(ls);
+  if (!descricao) descricao = aviso.ignorar ? (entrada ? 'Entrada' : 'Compra') : aviso.descricao;
+  let data = dataPadrao;
+  const m = texto.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/);
+  const mt = norm.match(/\b(\d{1,2})\s+(?:de\s+)?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?\s+(?:de\s+)?(\d{4})\b/);
+  const partes = m ? [+m[1], +m[2], +m[3] < 100 ? 2000 + +m[3] : +m[3]] : mt ? [+mt[1], MESES_CURTOS.indexOf(mt[2]) + 1, +mt[3]] : null;
+  if (partes) {
+    const dt = new Date(partes[2], partes[1] - 1, partes[0]);
+    if (dt.getDate() === partes[0] && dt.getMonth() === partes[1] - 1 && Math.abs(hoje - dt) / 864e5 <= 400) data = isoLocal(dt);
+  }
+  return {
+    ok: valor !== null, tipo: entrada ? 'entrada' : 'saida', valor: valor === null ? null : arred(valor),
+    descricao: limparDescricao(descricao), data, conta: aviso.ignorar ? acharBanco(norm, '') : aviso.conta, fonte: 'comprovante',
+    ...(valor === null ? { motivo: 'Não achei o valor: digite no formulário.' } : {}),
+  };
+}

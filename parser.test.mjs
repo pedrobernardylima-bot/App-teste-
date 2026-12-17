@@ -139,3 +139,20 @@ test('descrição não leva "cartão final 1234" junto do nome da loja', () => {
     ['Compra de R$ 40,00 aprovada em CARTOLA BAR', 'Cartola Bar'],
   ]) assert.equal(interpretar(txt, quando).descricao, esperado, txt);
 });
+
+test('foto ou print: cupom, notificação, comprovante de Pix e erros do OCR', async () => {
+  const { interpretarImagem, limparOCR } = await import('./parser.js');
+  const ctx = { recebidoEm: '2026-12-17T12:00:00' };
+  assert.equal(limparOCR('Compra de RS 45 ,90'), 'Compra de R$ 45,90');
+  const cupom = interpretarImagem(`SUPERMERCADO BOM PRECO LTDA\nCNPJ: 12.345.678/0001-90\nRua das Flores, 123\nDOCUMENTO AUXILIAR DA NFC-e\n001 ARROZ 5KG 1 UN X 24,90 24,90\nQTD. TOTAL DE ITENS 3\nVALOR TOTAL R$ 41,90\nDesconto R$ 0,00\nVALOR A PAGAR R$ 41,90\nEmissao: 15/12/2026 14:32`, ctx);
+  assert.deepEqual([cupom.ok, cupom.tipo, cupom.valor, cupom.descricao, cupom.data, cupom.fonte], [true, 'saida', 41.9, 'Supermercado Bom Preco', '2026-12-15', 'comprovante']);
+  const notif = interpretarImagem('NUBANK agora\nCompra aprovada\nCompra de RS 45,90 APROVADA em IFOOD para o cartão final 1234.', ctx);
+  assert.deepEqual([notif.valor, notif.descricao, notif.conta, notif.fonte], [45.9, 'Ifood', 'Nubank final 1234', 'aviso']);
+  const pix = interpretarImagem('Comprovante de transferência\nPix enviado\nValor\nR$ 1.150,00\nData 16/12/2026\nPara\nMaria da Silva\nInstituição Banco Inter', ctx);
+  assert.deepEqual([pix.tipo, pix.valor, pix.descricao, pix.data], ['saida', 1150, 'Maria da Silva', '2026-12-16']);
+  const rec = interpretarImagem('Pix recebido\nVocê recebeu R$ 300,00 de JOAO PEREIRA', ctx);
+  assert.deepEqual([rec.tipo, rec.valor], ['entrada', 300]);
+  const sem = interpretarImagem('foto de um gato', ctx);
+  assert.equal(sem.ok, false); assert.equal(sem.valor, null);
+  assert.equal(interpretarImagem('', ctx).ok, false);
+});
