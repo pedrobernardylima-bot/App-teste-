@@ -7,7 +7,7 @@ import { interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
-import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, pareceRepetido } from './importar.js';
+import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, pareceRepetido, detectarParcela } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
@@ -16,7 +16,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.7.0';
+const VERSAO = '2.9.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -35,6 +35,7 @@ const st = {
   token: '',
   busca: '',
   filtro: 'todos',
+  sel: new Set(),
   filtroCat: '',
   estado: 'ok',      // ok | sync | erro
   erro: '',
@@ -61,6 +62,7 @@ async function carregar({ silencioso = false } = {}) {
       orcamento: prefs.orcamento && typeof prefs.orcamento === 'object' ? prefs.orcamento : {},
       orcamentoMes: prefs.orcamentoMes && typeof prefs.orcamentoMes === 'object' ? prefs.orcamentoMes : {},
       patrimonio: normalizarPatrimonio(prefs.patrimonio),
+      importacao: prefs.importacao && typeof prefs.importacao === 'object' ? prefs.importacao : {},
     };
     if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
     if (caps.some(c => c.status === 'pendente')) {
@@ -93,13 +95,20 @@ function trocarStore(novaConf) {
 
 // ------------------------------------------------------------ interface comum
 
-function toast(msg, erro = false) {
+function toast(msg, erro = false, acao = null) {
   const t = $('#toast');
   t.textContent = msg;
+  if (acao) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast-acao'; b.textContent = acao.rot;
+    b.addEventListener('click', () => { t.classList.remove('on', 'com-acao'); acao.fn(); }, { once: true });
+    t.append(b);
+  }
   t.classList.toggle('erro', erro);
+  t.classList.toggle('com-acao', !!acao);
   t.classList.add('on');
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove('on'), erro ? 5200 : 3200);
+  toast.t = setTimeout(() => t.classList.remove('on', 'com-acao'), acao ? 7000 : erro ? 5200 : 3200);
 }
 
 function atualizarChip() {
@@ -969,17 +978,29 @@ function renderLista() {
   }
   const ent = l.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0);
   const sai = l.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0);
+  // seleção: só vale para o que está na tela (mudar filtro ou busca tira da seleção o que sumiu)
+  const visiveis = new Set(l.map(t => t.id));
+  for (const id of st.sel) if (!visiveis.has(id)) st.sel.delete(id);
   const grupos = new Map();
   const hoje = hojeISO();
   for (const t of l) { if (!grupos.has(t.data)) grupos.set(t.data, []); grupos.get(t.data).push(t); }
+  const marcaTodos = (ids) => { const n = ids.filter(id => st.sel.has(id)).length; return n === ids.length ? 'checked' : n ? 'data-misto="1"' : ''; };
   el.innerHTML = `
+    <div class="sel-barra" id="selBarra">
+      <label class="sel-todos"><input type="checkbox" data-sel-todos ${marcaTodos(l.map(t => t.id))} aria-label="Selecionar todos os ${numero(l.length)} lançamentos da lista"><span id="selInfo"></span></label>
+      <span class="sel-acoes">
+        <button class="btn btn-peq" data-acao="sel-limpar" id="selLimpar">Limpar</button>
+        <button class="btn btn-peq btn-perigo" data-acao="sel-excluir" id="selExcluir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>Excluir</button>
+      </span>
+    </div>
     <p class="nota" style="margin:0 4px 12px">${numero(l.length)} ${l.length === 1 ? 'lançamento' : 'lançamentos'} · entradas <span class="pos">${moeda(ent)}</span> · saídas <span class="neg">${moeda(sai)}</span></p>
     ${[...grupos.entries()].map(([dia, ts]) => {
       const tot = ts.reduce((s, t) => s + t.valor, 0);
       return `<div class="dia">
-        <div class="dia-cab"><span>${esc(dataLonga(dia))}</span><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>
+        <div class="dia-cab"><label class="sel-dia"><input type="checkbox" data-sel-dia="${dia}" ${marcaTodos(ts.map(t => t.id))} aria-label="Selecionar os lançamentos de ${esc(dataLonga(dia))}"><span>${esc(dataLonga(dia))}</span></label><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>
         <div class="card dia-lista" style="padding:4px 0">
-          ${ts.map(t => `
+          ${ts.map(t => `<div class="item-linha ${st.sel.has(t.id) ? 'sel' : ''}">
+          <label class="item-sel"><input type="checkbox" data-sel="${esc(t.id)}" ${st.sel.has(t.id) ? 'checked' : ''} aria-label="Selecionar ${esc(t.descricao || t.categoria)} ${moedaSinal(t.valor)}"></label>
           <button class="item ${t.data > hoje ? 'agendado' : ''}" data-acao="editar" data-id="${esc(t.id)}">
             <span class="item-ic" aria-hidden="true">${esc((t.categoria || '?').slice(0, 2))}</span>
             <span class="item-meio">
@@ -987,10 +1008,60 @@ function renderLista() {
               <span class="item-sub" style="display:block">${esc([t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : '', t.conta].filter(Boolean).join(' · '))}</span>
             </span>
             <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>
-          </button>`).join('')}
+          </button></div>`).join('')}
         </div>
       </div>`;
     }).join('')}`;
+  for (const c of el.querySelectorAll('[data-misto]')) c.indeterminate = true;
+  atualizarSel();
+}
+
+/** Barra de seleção: quantos, total e botões. */
+function atualizarSel() {
+  const info = $('#selInfo');
+  if (!info) return;
+  const sel = st.tx.filter(t => st.sel.has(t.id));
+  const tot = arred(sel.reduce((s, t) => s + t.valor, 0));
+  info.innerHTML = sel.length ? `<b>${numero(sel.length)}</b> ${sel.length === 1 ? 'selecionado' : 'selecionados'} · <span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span>` : 'Selecionar todos';
+  $('#selBarra').classList.toggle('ativa', sel.length > 0);
+  $('#selExcluir').disabled = !sel.length;
+  $('#selExcluir').lastChild.textContent = sel.length ? `Excluir ${numero(sel.length)}` : 'Excluir';
+  $('#selLimpar').hidden = !sel.length;
+}
+
+/** Marca ou desmarca e acerta as caixas de "todos" sem redesenhar a lista. */
+function marcarSel(ids, marcar) {
+  for (const id of ids) marcar ? st.sel.add(id) : st.sel.delete(id);
+  const el = $('#lista');
+  for (const c of el.querySelectorAll('[data-sel]')) { c.checked = st.sel.has(c.dataset.sel); c.closest('.item-linha').classList.toggle('sel', c.checked); }
+  const estado = (c, ids2) => { const n = ids2.filter(id => st.sel.has(id)).length; c.checked = n === ids2.length && n > 0; c.indeterminate = n > 0 && n < ids2.length; };
+  for (const c of el.querySelectorAll('[data-sel-dia]')) estado(c, [...c.closest('.dia').querySelectorAll('[data-sel]')].map(x => x.dataset.sel));
+  const todos = el.querySelector('[data-sel-todos]');
+  if (todos) estado(todos, [...el.querySelectorAll('[data-sel]')].map(x => x.dataset.sel));
+  atualizarSel();
+}
+
+async function excluirSelecionados() {
+  const alvo = st.tx.filter(t => st.sel.has(t.id));
+  if (!alvo.length) return;
+  const tot = arred(alvo.reduce((s, t) => s + t.valor, 0));
+  const parc = alvo.filter(t => t.serie_id).length;
+  const pergunta = alvo.length === 1
+    ? `Excluir "${alvo[0].descricao || alvo[0].categoria}" (${moedaSinal(alvo[0].valor)})?`
+    : `Excluir ${numero(alvo.length)} lançamentos selecionados (total ${moedaSinal(tot)})?`;
+  if (!confirm(pergunta + (parc ? ` ${parc === 1 ? 'Um deles faz' : `${numero(parc)} deles fazem`} parte de parcelas ou repetições; as outras parcelas da série continuam.` : ''))) return;
+  try {
+    await store.excluirTransacoes(alvo.map(t => t.id));
+    st.sel.clear();
+    await carregar({ silencioso: true });
+    toast(`${numero(alvo.length)} ${alvo.length === 1 ? 'lançamento excluído' : 'lançamentos excluídos'}`, false, {
+      rot: 'Desfazer',
+      fn: async () => {
+        try { await store.salvarTransacoes(alvo); await carregar({ silencioso: true }); toast(alvo.length === 1 ? 'Lançamento restaurado' : `${numero(alvo.length)} lançamentos restaurados`); }
+        catch (e) { toast(e.message, true); }
+      },
+    });
+  } catch (e) { toast(e.message, true); }
 }
 
 // ------------------------------------------------------------ Ajustes
@@ -1742,7 +1813,9 @@ const acoes = {
     if ($('#dlgTx').open) $('#dlgTx').close();
     const inp = $('#arqExtrato'); inp.value = ''; inp.click();
   },
-  'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe') r.marcado = b.dataset.v === '1'; renderImp(); },
+  'sel-excluir': () => excluirSelecionados(),
+  'sel-limpar': () => marcarSel([...st.sel], false),
+  'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe' && !(r.parc && imp.semParceladas)) r.marcado = b.dataset.v === '1'; renderImp(); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
   filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
@@ -1848,7 +1921,7 @@ async function abrirExtrato(arq) {
     const lembr = memoria[`ofx|${r.banco}|${r.conta}`] || {};
     imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados,
       conta: lembr.conta ?? [r.banco, r.conta && `final ${r.conta.replace(/\D/g, '').slice(-4)}`].filter(Boolean).join(' '),
-      pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro') };
+      pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas };
   } else {
     const linhas = lerCSV(texto);
     if (linhas.length < 2) { toast('Não encontrei linhas neste arquivo. Use um CSV ou OFX do banco.', true); return; }
@@ -1859,7 +1932,7 @@ async function abrirExtrato(arq) {
     const mapa = lembr.mapa && lembr.mapa.data < cab.length ? { ...lembr.mapa } : adivinharMapa(cab);
     imp = { nome: arq.name, tipo: 'csv', linhas, iCab, cab, mapa, chave, sep: mapa.valor < 0 && (mapa.entrada >= 0 || mapa.saida >= 0),
       conta: lembr.conta ?? arq.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 40),
-      pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro') };
+      pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas };
   }
   await montarImp();
   renderImp();
@@ -1884,7 +1957,8 @@ async function montarImp() {
   imp.rows = itens.map((it, i) => {
     const tipo = it.valor > 0 ? 'entrada' : 'saida';
     const status = existentes.has(ids[i]) ? 'existe' : ehPagamentoFatura(it.descricao) ? 'fatura' : pareceRepetido(it, outros) ? 'parecido' : 'novo';
-    return { ...it, id: ids[i], tipo, cat: categorizar(it.descricao, tipo, st.prefs.regras), status, marcado: status === 'novo' };
+    const parc = it.valor < 0 ? detectarParcela(it.descricao) : null;
+    return { ...it, id: ids[i], tipo, cat: categorizar(it.descricao, tipo, st.prefs.regras), status, parc, marcado: status === 'novo' && !(parc && imp.semParceladas) };
   });
 }
 
@@ -1899,6 +1973,8 @@ function renderImp() {
   const colOpts = (sel, vazio) => `${vazio ? `<option value="-1">${vazio}</option>` : ''}${imp.cab.map((c, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(c || `coluna ${i + 1}`)}</option>`).join('')}`;
   const m = imp.mapa || {};
   const separadas = imp.tipo === 'csv' && imp.sep;
+  const parcs = rows.filter(r => r.parc && r.status !== 'existe');
+  const nParc = parcs.length, somaParc = arred(-parcs.reduce((s, r) => s + r.valor, 0));
   const somaE = arred(marc.filter(r => r.valor > 0).reduce((s, r) => s + r.valor, 0));
   const somaS = arred(-marc.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
   f.innerHTML = `
@@ -1919,20 +1995,22 @@ function renderImp() {
         <option value="dinheiro" ${imp.pagamento === 'dinheiro' ? 'selected' : ''}>Dinheiro, débito ou Pix</option>
         <option value="" ${!imp.pagamento ? 'selected' : ''}>Não informar</option></select></label>
     </div>
+    ${nParc ? `<label class="imp-chk imp-parc-op"><input type="checkbox" data-imp="semParceladas" ${imp.semParceladas ? 'checked' : ''}>
+      <span>Não importar compras parceladas <small>${numero(nParc)} ${nParc === 1 ? 'parcela encontrada' : 'parcelas encontradas'}, ${moeda(somaParc)}</small></span></label>` : ''}
     ${rows.length ? `<div class="imp-resumo">
       <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b></span>
-      <span class="imp-tags">${['existe', 'fatura', 'parecido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k}">${numero(n(k))} ${IMP_TAG[k]}</span>`).join('')}</span>
+      <span class="imp-tags">${['existe', 'fatura', 'parecido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k}">${numero(n(k))} ${IMP_TAG[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}</span>
       <span><button type="button" class="link" data-acao="imp-todos" data-v="1">Marcar todos</button> · <button type="button" class="link" data-acao="imp-todos" data-v="0">Nenhum</button></span>
     </div>
     <div class="imp-lista">${rows.map((r, i) => `<div class="imp-l ${r.marcado ? '' : 'imp-off'}">
-      <input type="checkbox" data-imp-i="${i}" ${r.marcado ? 'checked' : ''} ${r.status === 'existe' ? 'disabled' : ''} aria-label="Importar ${esc(r.descricao)} ${moeda(r.valor)}">
+      <input type="checkbox" data-imp-i="${i}" ${r.marcado ? 'checked' : ''} ${r.status === 'existe' || (r.parc && imp.semParceladas) ? 'disabled' : ''} aria-label="Importar ${esc(r.descricao)} ${moeda(r.valor)}">
       <span class="imp-d">${dataCurta(r.data)}</span>
-      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status}">${IMP_TAG[r.status]}</span>` : ''}</span>
+      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.parc ? `<span class="etq imp-etq-parc" title="Compra parcelada">parcela ${r.parc.parcela}/${r.parc.parcelas}</span>` : ''}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status}">${IMP_TAG[r.status]}</span>` : ''}</span>
       <select data-imp-cat="${i}" aria-label="Categoria" ${r.status === 'existe' ? 'disabled' : ''}>${categoriasDoTipo(st.prefs, r.tipo).concat(categoriasDoTipo(st.prefs, r.tipo).includes(r.cat) ? [] : [r.cat]).map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <span class="imp-v ${clsValor(r.valor)}">${moedaSinal(r.valor)}</span>
     </div>`).join('')}</div>` : `<div class="alerta alerta-lim"><span>${imp.tipo === 'csv' ? 'Nenhuma linha virou lançamento com essas colunas. Escolha a coluna da data e a do valor acima.' : 'Nenhum lançamento no arquivo.'}</span></div>`}
     ${imp.ignoradas ? `<p class="nota">${numero(imp.ignoradas)} ${imp.ignoradas === 1 ? 'linha ficou de fora' : 'linhas ficaram de fora'} por não ter data ou valor (saldos, totais, linhas vazias).</p>` : ''}
-    <p class="nota">Pagamentos de fatura e lançamentos parecidos com os que você já tem vêm desmarcados, para não contar duas vezes. Importar de novo o mesmo extrato não duplica nada.</p>
+    <p class="nota">Pagamentos de fatura e lançamentos parecidos com os que você já tem vêm desmarcados, para não contar duas vezes. A parcela é lida da descrição do extrato (como "Parcela 2/6"). Importar de novo o mesmo extrato não duplica nada.</p>
     <div class="sheet-acoes imp-pe">
       <button type="button" class="btn" data-acao="imp-fechar">Cancelar</button>
       <button type="button" class="btn btn-prim" data-acao="imp-salvar" ${marc.length ? '' : 'disabled'}>Importar ${numero(marc.length)} ${marc.length === 1 ? 'lançamento' : 'lançamentos'}</button>
@@ -1950,7 +2028,7 @@ async function salvarImp(btn) {
   btn.disabled = true; btn.textContent = 'Importando…';
   try {
     await store.salvarTransacoes(lista);
-    st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
+    st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
     await salvarPrefs();
     $('#dlgImp').close();
     const ultimo = lista.map(t => t.data).sort().at(-1);
@@ -1975,6 +2053,11 @@ function ligarImp() {
     const k = el.dataset.imp;
     if (!k) return;
     if (k === 'pagamento') { imp.pagamento = el.value; return; }
+    if (k === 'semParceladas') {
+      imp.semParceladas = el.checked;
+      for (const r of imp.rows) if (r.parc && r.status !== 'existe') r.marcado = !el.checked && r.status === 'novo';
+      renderImp(); return;
+    }
     if (k === 'conta') imp.conta = el.value;
     else if (k === 'inverter') imp.mapa.inverter = el.checked;
     else if (k === 'separadas') {
@@ -2109,6 +2192,12 @@ function iniciar() {
     if (!b || !acoes[b.dataset.acao]) return;
     e.preventDefault();
     await acoes[b.dataset.acao](b);
+  });
+  view.addEventListener('change', e => {
+    const c = e.target;
+    if (c.dataset.sel !== undefined) marcarSel([c.dataset.sel], c.checked);
+    else if (c.dataset.selDia !== undefined) marcarSel([...c.closest('.dia').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
+    else if (c.dataset.selTodos !== undefined) marcarSel([...$('#lista').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
   });
   view.addEventListener('input', e => {
     if (e.target.id === 'busca') { st.busca = e.target.value; renderLista(); }
