@@ -11,6 +11,10 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   (3/6 a 6/6) na mesma série. Cada parcela tem identidade fixa (conta, loja, valor e número), então a fatura do mês
   seguinte, um arquivo importado duas vezes ou uma parcela já lançada à mão não viram lançamento duplicado. Mudar a
   categoria de uma parcela muda a da compra inteira, na importação e na edição.
+- **Datas e valores como no arquivo**: a importação guarda a data e o valor de cada linha do extrato e, depois de
+  importar, mostra tudo o que veio no arquivo numa página só ("Último arquivo"), em ordem cronológica, mesmo as
+  despesas de outros meses. A exportação (CSV ou OFX, em Ajustes ou nessa página) segue a mesma regra: datas
+  dd/mm/aaaa, valores com duas casas, todos os meses num arquivo só, do mais antigo ao mais novo.
 - **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
   o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
   Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".
@@ -94,6 +98,7 @@ removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como i
 | `index.html`, `app.css` | Interface |
 | `app.js` | Telas, formulário, ações |
 | `duplicados.js` | Regras de duplicidade (valor, data, semelhança da descrição e parcelas) e grupos de repetidos |
+| `exportar.js` | Exportação em CSV e OFX no formato dos bancos, em ordem cronológica |
 | `importar.js` | Leitura de extratos OFX e CSV, datas e valores em vários formatos, chaves contra duplicidade |
 | `parser.js` | Interpretador de avisos de banco e de comprovantes lidos de foto ou print |
 | `ocr.js`, `vendor/tesseract/` | Leitura de texto de imagens no aparelho (tesseract.js, Apache-2.0) |
