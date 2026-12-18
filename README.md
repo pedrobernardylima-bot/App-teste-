@@ -11,6 +11,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   (3/6 a 6/6) na mesma série. Cada parcela tem identidade fixa (conta, loja, valor e número), então a fatura do mês
   seguinte, um arquivo importado duas vezes ou uma parcela já lançada à mão não viram lançamento duplicado. Mudar a
   categoria de uma parcela muda a da compra inteira, na importação e na edição.
+- **Mês das despesas na importação**: ao abrir um CSV ou OFX, o app pergunta em qual mês as despesas entram (sugere o
+  mês da maior parte das linhas). Linhas com data de outro mês passam para o mês escolhido, no mesmo dia, e tudo fica
+  em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
 - **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
   o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
   Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".
