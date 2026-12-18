@@ -7,6 +7,13 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   (conta e cartão) e CSV de faturas e planilhas (escolha das colunas, lembrada para o próximo arquivo do mesmo banco).
   Mostra uma prévia com categoria sugerida; pagamentos de fatura e lançamentos parecidos vêm desmarcados, e importar
   o mesmo extrato de novo não duplica nada.
+- **Compras parceladas na importação**: ao importar uma parcela (por exemplo 2/6), o app já agenda as próximas
+  (3/6 a 6/6) na mesma série. Cada parcela tem identidade fixa (conta, loja, valor e número), então a fatura do mês
+  seguinte, um arquivo importado duas vezes ou uma parcela já lançada à mão não viram lançamento duplicado. Mudar a
+  categoria de uma parcela muda a da compra inteira, na importação e na edição.
+- **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
+  o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
+  Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".
 - **Lançar por foto ou print**: no formulário de lançamento, tire uma foto do cupom ou comprovante, ou escolha o
   print de uma notificação do banco. O texto é lido no próprio aparelho (Tesseract, em `vendor/tesseract`) e os
   campos são preenchidos para você conferir e salvar.
@@ -86,6 +93,7 @@ removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como i
 |---|---|
 | `index.html`, `app.css` | Interface |
 | `app.js` | Telas, formulário, ações |
+| `duplicados.js` | Regras de duplicidade (valor, data, semelhança da descrição e parcelas) e grupos de repetidos |
 | `importar.js` | Leitura de extratos OFX e CSV, datas e valores em vários formatos, chaves contra duplicidade |
 | `parser.js` | Interpretador de avisos de banco e de comprovantes lidos de foto ou print |
 | `ocr.js`, `vendor/tesseract/` | Leitura de texto de imagens no aparelho (tesseract.js, Apache-2.0) |

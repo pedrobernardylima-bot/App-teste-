@@ -7,8 +7,9 @@ import { interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
-import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, pareceRepetido, detectarParcela } from './importar.js';
-import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie } from './recorrencia.js';
+import { acharDuplicado, gruposDuplicados, chavePar, semelhanca } from './duplicados.js';
+import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas } from './importar.js';
+import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
@@ -16,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.9.0';
+const VERSAO = '2.12.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -63,6 +64,7 @@ async function carregar({ silencioso = false } = {}) {
       orcamentoMes: prefs.orcamentoMes && typeof prefs.orcamentoMes === 'object' ? prefs.orcamentoMes : {},
       patrimonio: normalizarPatrimonio(prefs.patrimonio),
       importacao: prefs.importacao && typeof prefs.importacao === 'object' ? prefs.importacao : {},
+      naoDuplicados: Array.isArray(prefs.naoDuplicados) ? prefs.naoDuplicados : [],
     };
     if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
     if (caps.some(c => c.status === 'pendente')) {
@@ -938,8 +940,25 @@ function rascunhoOrcAtual() {
 
 // ------------------------------------------------------------ Lançamentos
 
+/** Possíveis duplicidades que tocam o mês na tela (calculado uma vez por carga de dados e mês). */
+function duplicadosDoMes() {
+  const ign = st.prefs.naoDuplicados || [];
+  const chave = `${st.mes}|${ign.length}`;
+  if (st.dupCache?.tx !== st.tx || st.dupCache.chave !== chave) {
+    const todos = gruposDuplicados(st.tx, new Set(ign));
+    const porId = new Map(st.tx.map(t => [t.id, t]));
+    const grupos = todos.filter(g => g.ids.some(id => porId.get(id)?.data.startsWith(st.mes)))
+      .map(g => ({ ...g, txs: g.ids.map(id => porId.get(id)).sort((a, b) => a.data.localeCompare(b.data) || String(a.criado_em || '').localeCompare(String(b.criado_em || ''))) }));
+    st.dupCache = { tx: st.tx, chave, grupos };
+  }
+  return st.dupCache.grupos;
+}
+
 function filtrados() {
   const q = semAcento(st.busca.trim());
+  if (st.filtro === 'duplicados') {
+    return duplicadosDoMes().flatMap(g => g.txs).filter(t => !q || semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q));
+  }
   return txDoMes().filter(t => {
     if (st.filtro === 'saidas' && t.valor >= 0) return false;
     if (st.filtro === 'entradas' && t.valor <= 0) return false;
@@ -956,7 +975,10 @@ function filtrados() {
 function renderLancamentos() {
   const fs = [['todos', 'Todos'], ['saidas', 'Saídas'], ['entradas', 'Entradas'], ['credito', 'Crédito'], ['dinheiro', 'Dinheiro'], ['agendados', 'Agendados'], ['capturados', 'Por foto']];
   if (st.tx.some(t => t.origem === 'importado') || st.filtro === 'importados') fs.push(['importados', 'Importados']);
+  const nDup = duplicadosDoMes().length;
+  if (nDup || st.filtro === 'duplicados') fs.push(['duplicados', `Duplicados${nDup ? ` (${numero(nDup)})` : ''}`]);
   $('#view').innerHTML = `
+    ${nDup && st.filtro !== 'duplicados' ? `<div class="alerta alerta-lim dup-aviso"><span><b>${numero(nDup)} ${nDup === 1 ? 'possível compra em duplicidade' : 'possíveis compras em duplicidade'}</b> em ${esc(nomeMes(st.mes))}: mesmo valor e mesmo lugar em datas próximas, ou a mesma parcela lançada duas vezes. <button class="link" data-acao="filtro" data-f="duplicados">Revisar</button></span></div>` : ''}
     <div class="lanc-topo"><button class="btn btn-peq" data-acao="importar-extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar extrato (OFX ou CSV)</button></div>
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
@@ -983,7 +1005,12 @@ function renderLista() {
   for (const id of st.sel) if (!visiveis.has(id)) st.sel.delete(id);
   const grupos = new Map();
   const hoje = hojeISO();
-  for (const t of l) { if (!grupos.has(t.data)) grupos.set(t.data, []); grupos.get(t.data).push(t); }
+  const modoDup = st.filtro === 'duplicados';
+  const dupGrupos = modoDup ? duplicadosDoMes() : [];
+  if (modoDup) {
+    const vis = new Set(l.map(t => t.id));
+    for (const [i, g] of dupGrupos.entries()) { const ts = g.txs.filter(t => vis.has(t.id)); if (ts.length) grupos.set(`dup${i}`, ts); }
+  } else for (const t of l) { if (!grupos.has(t.data)) grupos.set(t.data, []); grupos.get(t.data).push(t); }
   const marcaTodos = (ids) => { const n = ids.filter(id => st.sel.has(id)).length; return n === ids.length ? 'checked' : n ? 'data-misto="1"' : ''; };
   el.innerHTML = `
     <div class="sel-barra" id="selBarra">
@@ -994,10 +1021,14 @@ function renderLista() {
       </span>
     </div>
     <p class="nota" style="margin:0 4px 12px">${numero(l.length)} ${l.length === 1 ? 'lançamento' : 'lançamentos'} · entradas <span class="pos">${moeda(ent)}</span> · saídas <span class="neg">${moeda(sai)}</span></p>
+    ${modoDup ? `<p class="nota dup-nota">Cada grupo junta lançamentos que parecem a mesma compra. Marque os repetidos e toque em Excluir, ou diga que não é duplicidade para o grupo não aparecer mais.</p>` : ''}
     ${[...grupos.entries()].map(([dia, ts]) => {
       const tot = ts.reduce((s, t) => s + t.valor, 0);
-      return `<div class="dia">
-        <div class="dia-cab"><label class="sel-dia"><input type="checkbox" data-sel-dia="${dia}" ${marcaTodos(ts.map(t => t.id))} aria-label="Selecionar os lançamentos de ${esc(dataLonga(dia))}"><span>${esc(dataLonga(dia))}</span></label><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>
+      const g = modoDup ? dupGrupos[Number(dia.slice(3))] : null;
+      return `<div class="dia ${g ? `dup-grupo dup-${g.nivel}` : ''}">
+        ${g ? `<div class="dia-cab dup-cab"><label class="sel-dia"><input type="checkbox" data-sel-dia="${dia}" ${marcaTodos(ts.map(t => t.id))} aria-label="Selecionar este grupo"><span>${g.nivel === 'alta' ? 'Duplicidade provável' : 'Possível duplicidade'}: ${esc(g.motivo)}</span></label>
+          <span class="dup-acoes"><button class="link" data-acao="dup-repetidos" data-g="${dia.slice(3)}">Marcar repetidos</button><button class="link" data-acao="dup-ignorar" data-g="${dia.slice(3)}">Não é duplicidade</button></span></div>`
+        : `<div class="dia-cab"><label class="sel-dia"><input type="checkbox" data-sel-dia="${dia}" ${marcaTodos(ts.map(t => t.id))} aria-label="Selecionar os lançamentos de ${esc(dataLonga(dia))}"><span>${esc(dataLonga(dia))}</span></label><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>`}
         <div class="card dia-lista" style="padding:4px 0">
           ${ts.map(t => `<div class="item-linha ${st.sel.has(t.id) ? 'sel' : ''}">
           <label class="item-sel"><input type="checkbox" data-sel="${esc(t.id)}" ${st.sel.has(t.id) ? 'checked' : ''} aria-label="Selecionar ${esc(t.descricao || t.categoria)} ${moedaSinal(t.valor)}"></label>
@@ -1005,7 +1036,7 @@ function renderLista() {
             <span class="item-ic" aria-hidden="true">${esc((t.categoria || '?').slice(0, 2))}</span>
             <span class="item-meio">
               <span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${rotuloParcela(t) ? `<span class="item-parc">${rotuloParcela(t)}</span>` : ''}${t.origem === 'captura' ? '<span class="etq">auto</span>' : ''}${t.data > hoje ? '<span class="etq etq-agend">agendado</span>' : ''}</span>
-              <span class="item-sub" style="display:block">${esc([t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : '', t.conta].filter(Boolean).join(' · '))}</span>
+              <span class="item-sub" style="display:block">${esc([modoDup ? `${dataCurta(t.data)} de ${t.data.slice(0, 4)}` : '', t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : '', t.conta, modoDup ? ORIGEM_TXT[t.origem] : ''].filter(Boolean).join(' · '))}</span>
             </span>
             <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>
           </button></div>`).join('')}
@@ -1015,6 +1046,8 @@ function renderLista() {
   for (const c of el.querySelectorAll('[data-misto]')) c.indeterminate = true;
   atualizarSel();
 }
+
+const ORIGEM_TXT = { manual: 'lançado à mão', importado: 'importado', captura: 'por foto' };
 
 /** Barra de seleção: quantos, total e botões. */
 function atualizarSel() {
@@ -1483,7 +1516,7 @@ function abrirForm({ t = null, previaCap = null, captura = null, foto = null } =
   f.escopo.value = 'esta';
   if (emSerie) {
     const seguintes = estaEProximas(t, st.tx).length - 1;
-    $('#escopoRot').textContent = `${t.recorrencia === 'mensal' ? 'Repetição' : 'Parcela'} ${t.parcela} de ${t.parcelas}${seguintes ? ` (${seguintes} ${seguintes === 1 ? 'próxima' : 'próximas'})` : ''}. Aplicar a:`;
+    $('#escopoRot').textContent = `${t.recorrencia === 'mensal' ? 'Repetição' : 'Parcela'} ${t.parcela} de ${t.parcelas}${seguintes ? ` (${seguintes} ${seguintes === 1 ? 'próxima' : 'próximas'})` : ''}.${t.recorrencia === 'mensal' ? ' Aplicar a:' : ' A categoria vale para a compra toda. As outras mudanças valem para:'}`;
     $('#escopoWrap').querySelector('input[value=seguintes]').disabled = !seguintes;
     $('#escopoWrap').querySelector('input[value=agendadas]').disabled = !agendadasDaSerie(t, st.tx, hojeISO()).length;
   }
@@ -1608,6 +1641,29 @@ async function salvarForm(e) {
     lote = alvo.map(x => x.id === antigo.id ? t
       : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta, pagamento: t.pagamento });
   }
+  // compra parcelada reclassificada: a categoria vale para todas as parcelas da compra, as que já passaram também
+  let estendidas = 0;
+  if (antigo?.serie_id && antigo.recorrencia !== 'mensal' && t.categoria !== antigo.categoria) {
+    const noLote = new Set(lote.map(x => x.id));
+    for (const x of serieInteira(antigo, st.tx)) {
+      if (noLote.has(x.id)) continue;
+      if (x.categoria !== t.categoria) { lote.push({ ...x, categoria: t.categoria }); estendidas++; }
+    }
+    lote = lote.map(x => ({ ...x, categoria: t.categoria }));
+  }
+  // lançamento novo (ou parcelamento novo) que parece já estar no app: pergunta antes de salvar
+  if (!antigo) {
+    const novos = rs?.serie || [t];
+    const achados = novos.map(x => ({ x, d: acharDuplicado(x, st.tx) })).filter(a => a.d);
+    if (achados.length) {
+      const a = achados[0];
+      const quem = `"${a.d.t.descricao || a.d.t.categoria}" em ${dataCurta(a.d.t.data)} de ${a.d.t.data.slice(0, 4)}, ${moedaSinal(a.d.t.valor)}`;
+      const msg = novos.length > 1
+        ? `${achados.length === 1 ? 'Uma das parcelas parece' : `${numero(achados.length)} das parcelas parecem`} já estar no app (por exemplo, ${quem}: ${a.d.motivo}). Salvar mesmo assim?`
+        : `Parece que este lançamento já está no app: ${quem} (${a.d.motivo}). Salvar mesmo assim?`;
+      if (!confirm(msg)) return;
+    }
+  }
   const btn = $('#txSalvar');
   btn.disabled = true;
   try {
@@ -1631,7 +1687,7 @@ async function salvarForm(e) {
     if (t.pagamento) try { localStorage.setItem(LS_PAG, t.pagamento); } catch { /* ignora */ }
     if (t.pagamento && store.semPagamento) toast('Salvo, mas sem a forma de pagamento: rode o schema.sql atualizado no SQL Editor do Supabase para guardá-la.', true);
     else toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
-      : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
+      : estendidas ? `Categoria ${t.categoria} aplicada a ${numero(lote.length)} parcelas desta compra` : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
     if (!antigo && !t.data.startsWith(st.mes)) st.mes = t.data.slice(0, 7);
     await carregar({ silencioso: true });
   } catch (ex) {
@@ -1814,6 +1870,24 @@ const acoes = {
     const inp = $('#arqExtrato'); inp.value = ''; inp.click();
   },
   'sel-excluir': () => excluirSelecionados(),
+  // marca todos menos um em cada grupo: fica o lançado à mão (ou o mais antigo)
+  'dup-repetidos': b => {
+    const g = duplicadosDoMes()[Number(b.dataset.g)];
+    if (!g) return;
+    const fica = g.txs.find(t => t.origem === 'manual') || g.txs[0];
+    marcarSel(g.txs.filter(t => t.id !== fica.id).map(t => t.id), true);
+  },
+  'dup-ignorar': async b => {
+    const g = duplicadosDoMes()[Number(b.dataset.g)];
+    if (!g) return;
+    const pares = [];
+    for (let i = 0; i < g.ids.length; i++) for (let j = i + 1; j < g.ids.length; j++) pares.push(chavePar(g.ids[i], g.ids[j]));
+    st.prefs.naoDuplicados = [...new Set([...(st.prefs.naoDuplicados || []), ...pares])].slice(-2000);
+    await salvarPrefs();
+    if (!duplicadosDoMes().length) st.filtro = 'todos';
+    renderLancamentos();
+    toast('Certo, esse grupo não aparece mais como duplicidade');
+  },
   'sel-limpar': () => marcarSel([...st.sel], false),
   'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe' && !(r.parc && imp.semParceladas)) r.marcado = b.dataset.v === '1'; renderImp(); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
@@ -1921,7 +1995,7 @@ async function abrirExtrato(arq) {
     const lembr = memoria[`ofx|${r.banco}|${r.conta}`] || {};
     imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados,
       conta: lembr.conta ?? [r.banco, r.conta && `final ${r.conta.replace(/\D/g, '').slice(-4)}`].filter(Boolean).join(' '),
-      pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas };
+      pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
   } else {
     const linhas = lerCSV(texto);
     if (linhas.length < 2) { toast('Não encontrei linhas neste arquivo. Use um CSV ou OFX do banco.', true); return; }
@@ -1930,14 +2004,28 @@ async function abrirExtrato(arq) {
     const chave = `csv|${assinatura(cab)}`;
     const lembr = memoria[chave] || {};
     const mapa = lembr.mapa && lembr.mapa.data < cab.length ? { ...lembr.mapa } : adivinharMapa(cab);
+    if (mapa.parcela === undefined) mapa.parcela = adivinharMapa(cab).parcela; // mapeamentos lembrados de antes da coluna de parcela
     imp = { nome: arq.name, tipo: 'csv', linhas, iCab, cab, mapa, chave, sep: mapa.valor < 0 && (mapa.entrada >= 0 || mapa.saida >= 0),
       conta: lembr.conta ?? arq.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 40),
-      pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas };
+      pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
   }
   await montarImp();
   renderImp();
   const dlg = $('#dlgImp');
   if (!dlg.open) dlg.showModal();
+}
+
+/** Parcela k/n desta compra já lançada no app como parte de uma série (criada à mão, por outra fatura ou agendada). */
+function parcelaNaSerie(it, parc, usados) {
+  let melhor = null, dm = Infinity;
+  for (const t of st.tx) {
+    if (!t.serie_id || usados.has(t.id) || t.parcela !== parc.parcela || t.parcelas !== parc.parcelas) continue;
+    if (Math.sign(t.valor) !== Math.sign(it.valor) || Math.abs(Math.abs(t.valor) - Math.abs(it.valor)) > 0.02) continue;
+    const d = Math.abs(Date.parse(t.data) - Date.parse(it.data)) / 86400000;
+    if (d > 45 || !((semelhanca(t.descricao, it.descricao) ?? 1) >= 0.5)) continue;
+    if (d < dm) { melhor = t; dm = d; }
+  }
+  return melhor;
 }
 
 /** Lê os itens com o mapeamento atual e marca o que já existe. */
@@ -1950,19 +2038,90 @@ async function montarImp() {
     const r = ok ? converterLinhas(imp.linhas.slice(imp.iCab + 1), m) : { itens: [], ignoradas: imp.linhas.length - imp.iCab - 1 };
     itens = r.itens; imp.ignoradas = r.ignoradas;
   }
+  itens = itens.map(it => ({ ...it, parc: it.valor < 0 ? (it.parc || detectarParcela(it.descricao)) : null }));
   const ks = chaves(itens, { conta: imp.conta });
   const ids = await Promise.all(ks.map(uuidDe));
-  const existentes = new Set(st.tx.map(t => t.id));
-  const outros = st.tx.filter(t => t.origem !== 'importado');
-  imp.rows = itens.map((it, i) => {
+  const kp = chavesParcelas(itens, { conta: imp.conta });
+  const porId = new Map(st.tx.map(t => [t.id, t]));
+  const usados = new Set();
+  const anteriores = [];
+  imp.rows = [];
+  for (const [i, it] of itens.entries()) {
     const tipo = it.valor > 0 ? 'entrada' : 'saida';
-    const status = existentes.has(ids[i]) ? 'existe' : ehPagamentoFatura(it.descricao) ? 'fatura' : pareceRepetido(it, outros) ? 'parecido' : 'novo';
-    const parc = it.valor < 0 ? detectarParcela(it.descricao) : null;
-    return { ...it, id: ids[i], tipo, cat: categorizar(it.descricao, tipo, st.prefs.regras), status, parc, marcado: status === 'novo' && !(parc && imp.semParceladas) };
-  });
+    const parc = it.parc;
+    let id = ids[i], alvo = null, serie = null, fut = null;
+    if (parc) {
+      // cada parcela tem identidade fixa (conta, loja, valor, k/n): a mesma parcela em outra fatura ou num arquivo repetido cai no mesmo id
+      id = await uuidDe(kp[i].parcela(parc.parcela));
+      alvo = [porId.get(id), porId.get(ids[i])].find(t => t && !usados.has(t.id)) || parcelaNaSerie(it, parc, usados);
+      if (alvo) usados.add(alvo.id);
+      serie = alvo?.serie_id || await uuidDe(kp[i].serie);
+      fut = [];
+      for (let j = parc.parcela + 1; j <= parc.parcelas; j++) fut.push({ j, id: await uuidDe(kp[i].parcela(j)) });
+    } else if (porId.has(id)) alvo = porId.get(id);
+    const base = { ...it, id, parc };
+    let status;
+    if (alvo) {
+      // já está no app: mesmo valor → nada a fazer; parcela agendada com outro valor (ou importada antes sem série) → a fatura acerta.
+      // A data agendada fica: há bancos que repetem a data da compra em todas as parcelas.
+      const igual = Math.abs(alvo.valor - it.valor) < 0.005 && (!parc || alvo.serie_id);
+      status = igual ? 'existe' : 'agendada';
+    } else status = ehPagamentoFatura(it.descricao) ? 'fatura' : 'novo';
+    // duplicidade com o que já está no app (de qualquer origem) e com as linhas anteriores do próprio arquivo
+    let dup = null, dupArq = null;
+    if (status === 'novo') {
+      dup = acharDuplicado(base, st.tx);
+      if (dup) status = 'parecido';
+      else {
+        dupArq = acharDuplicado(base, anteriores);
+        // no mesmo arquivo, duas compras iguais no mesmo dia podem ser reais (dois cafés); a mesma parcela duas vezes não
+        if (dupArq && parc) status = 'repetido';
+      }
+    }
+    anteriores.push(base);
+    const desc = parc && !store.semSerie ? (alvo?.descricao || descBase(it.descricao)) : it.descricao; // sem as colunas de série, a parcela fica escrita na descrição
+    imp.rows.push({ ...base, tipo, desc, alvo, serie, fut,
+      cat: alvo?.categoria || categorizar(it.descricao, tipo, st.prefs.regras), status, dup, dupArq,
+      marcado: (status === 'novo' || status === 'agendada') && !(parc && imp.semParceladas) });
+  }
+  // próximas parcelas: as que já estão no app (outra série parecida, lançamento à mão) não são criadas de novo.
+  // Banco que repete a data da compra em todas as parcelas (bem antes das outras linhas da fatura): a parcela k cai k-1 meses depois.
+  const ini = imp.rows.filter(r => !r.parc).map(r => r.data).sort()[0];
+  for (const r of imp.rows) {
+    const dataCompra = ini && Date.parse(ini) - Date.parse(r.data) > 20 * 86400000;
+    const dk = r.alvo?.serie_id ? r.alvo.data : r.parc && dataCompra ? somarMesesData(r.data, r.parc.parcela - 1) : r.data; // série que já existe: segue as datas dela
+    for (const f of r.fut || []) {
+      const t = { id: f.id, data: somarMesesData(dk, f.j - r.parc.parcela), descricao: r.desc, valor: r.valor, parcela: f.j, parcelas: r.parc.parcelas, serie_id: r.serie };
+      f.data = t.data;
+      f.ja = porId.has(f.id) || st.tx.some(x => x.serie_id === r.serie && x.parcela === f.j) || !!acharDuplicado(t, st.tx);
+    }
+  }
 }
 
-const IMP_TAG = { existe: 'já importado', fatura: 'pagamento de fatura', parecido: 'parecido com um lançamento' };
+/** Parcelas futuras que a importação vai agendar, com a categoria escolhida na linha. */
+function futurasImp() {
+  if (!imp.lancarFuturas || imp.semParceladas || store.semSerie) return [];
+  const conta = imp.conta.trim();
+  const vale = r => r.marcado || r.status === 'existe';
+  const ja = new Set(imp.rows.filter(vale).map(r => r.id));
+  const tem = new Set(imp.rows.filter(r => vale(r) && r.parc).map(r => `${r.serie}|${r.parc.parcela}`));
+  const out = [];
+  for (const r of imp.rows) {
+    if (!r.parc || !vale(r)) continue;
+    for (const f of r.fut) {
+      if (f.ja || ja.has(f.id) || tem.has(`${r.serie}|${f.j}`)) continue;
+      ja.add(f.id); tem.add(`${r.serie}|${f.j}`);
+      out.push({ id: f.id, data: f.data, descricao: r.desc, valor: r.valor, categoria: r.cat, conta: r.alvo?.conta || conta,
+        pagamento: imp.pagamento || null, origem: 'importado', captura_id: null,
+        serie_id: r.serie, parcela: f.j, parcelas: r.parc.parcelas, recorrencia: 'parcelada' });
+    }
+  }
+  return out;
+}
+
+const IMP_TAG = { existe: 'já importado', agendada: 'parcela já lançada', fatura: 'pagamento de fatura', parecido: 'possível duplicidade', repetido: 'repetido no arquivo' };
+const IMP_TAG_PL = { existe: 'já importados', agendada: 'parcelas já lançadas', fatura: 'pagamentos de fatura', parecido: 'possíveis duplicidades', repetido: 'repetidos no arquivo' };
+const descDup = d => `${esc(d.t.descricao || d.t.categoria || 'sem descrição')} · ${dataCurta(d.t.data)} · ${moedaSinal(d.t.valor)}`;
 
 function renderImp() {
   const f = $('#formImp');
@@ -1977,6 +2136,13 @@ function renderImp() {
   const nParc = parcs.length, somaParc = arred(-parcs.reduce((s, r) => s + r.valor, 0));
   const somaE = arred(marc.filter(r => r.valor > 0).reduce((s, r) => s + r.valor, 0));
   const somaS = arred(-marc.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
+  const futs = futurasImp();
+  const futPor = new Map();
+  for (const t of futs) futPor.set(t.serie_id, [...(futPor.get(t.serie_id) || []), t]);
+  const nNovos = marc.filter(r => r.status !== 'agendada').length, nAtual = marc.length - nNovos;
+  const podeFut = rows.some(r => r.fut?.length) && !store.semSerie;
+  const botao = [nNovos && `${numero(nNovos)} ${nNovos === 1 ? 'lançamento' : 'lançamentos'}`, futs.length && `${numero(futs.length)} ${futs.length === 1 ? 'parcela futura' : 'parcelas futuras'}`,
+    nAtual && `${numero(nAtual)} ${nAtual === 1 ? 'parcela atualizada' : 'parcelas atualizadas'}`].filter(Boolean);
   f.innerHTML = `
     <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
     <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
@@ -1985,6 +2151,7 @@ function renderImp() {
       <label class="campo"><span>Descrição</span><select data-imp="descricao">${colOpts(m.descricao, 'nenhuma')}</select></label>
       ${separadas ? `<label class="campo"><span>Entradas</span><select data-imp="entrada">${colOpts(m.entrada, 'nenhuma')}</select></label>
       <label class="campo"><span>Saídas</span><select data-imp="saida">${colOpts(m.saida, 'nenhuma')}</select></label>` : `<label class="campo"><span>Valor</span><select data-imp="valor">${colOpts(m.valor, 'escolha')}</select></label>`}
+      <label class="campo"><span>Parcela (opcional)</span><select data-imp="parcela">${colOpts(m.parcela ?? -1, 'nenhuma')}</select></label>
       <label class="imp-chk"><input type="checkbox" data-imp="separadas" ${separadas ? 'checked' : ''}> Entradas e saídas em colunas separadas</label>
       <label class="imp-chk"><input type="checkbox" data-imp="inverter" ${m.inverter ? 'checked' : ''}> Valores positivos são gastos (fatura de cartão)</label>
     </fieldset>` : ''}
@@ -1995,50 +2162,72 @@ function renderImp() {
         <option value="dinheiro" ${imp.pagamento === 'dinheiro' ? 'selected' : ''}>Dinheiro, débito ou Pix</option>
         <option value="" ${!imp.pagamento ? 'selected' : ''}>Não informar</option></select></label>
     </div>
-    ${nParc ? `<label class="imp-chk imp-parc-op"><input type="checkbox" data-imp="semParceladas" ${imp.semParceladas ? 'checked' : ''}>
-      <span>Não importar compras parceladas <small>${numero(nParc)} ${nParc === 1 ? 'parcela encontrada' : 'parcelas encontradas'}, ${moeda(somaParc)}</small></span></label>` : ''}
+    <label class="imp-chk imp-parc-op"><input type="checkbox" data-imp="semParceladas" ${imp.semParceladas ? 'checked' : ''}>
+      <span>Não importar compras parceladas <small>${nParc ? `${numero(nParc)} ${nParc === 1 ? 'parcela encontrada' : 'parcelas encontradas'}, ${moeda(somaParc)}` : `nenhuma parcela encontrada neste arquivo${imp.tipo === 'csv' ? '; se o banco põe a parcela numa coluna, escolha-a em "Parcela" acima' : ''}`}</small></span></label>
+    ${podeFut ? `<label class="imp-chk imp-fut-op"><input type="checkbox" data-imp="lancarFuturas" ${imp.lancarFuturas && !imp.semParceladas ? 'checked' : ''} ${imp.semParceladas ? 'disabled' : ''}>
+      <span>Lançar as próximas parcelas (agendadas) <small>${imp.semParceladas ? 'as parceladas estão fora desta importação' : futs.length ? `${numero(futs.length)} ${futs.length === 1 ? 'parcela futura' : 'parcelas futuras'}, ${moeda(-futs.reduce((s, t) => s + t.valor, 0))}. Quando a próxima fatura trouxer a parcela, ela é reconhecida e não entra de novo` : 'as próximas parcelas destas compras já estão no app'}</small></span></label>` : ''}
     ${rows.length ? `<div class="imp-resumo">
       <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b></span>
-      <span class="imp-tags">${['existe', 'fatura', 'parecido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k}">${numero(n(k))} ${IMP_TAG[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}</span>
+      <span class="imp-tags">${['existe', 'agendada', 'fatura', 'parecido', 'repetido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k === 'repetido' ? 'parecido' : k === 'agendada' ? 'existe' : k}">${numero(n(k))} ${n(k) === 1 ? IMP_TAG[k] : IMP_TAG_PL[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}</span>
       <span><button type="button" class="link" data-acao="imp-todos" data-v="1">Marcar todos</button> · <button type="button" class="link" data-acao="imp-todos" data-v="0">Nenhum</button></span>
     </div>
     <div class="imp-lista">${rows.map((r, i) => `<div class="imp-l ${r.marcado ? '' : 'imp-off'}">
       <input type="checkbox" data-imp-i="${i}" ${r.marcado ? 'checked' : ''} ${r.status === 'existe' || (r.parc && imp.semParceladas) ? 'disabled' : ''} aria-label="Importar ${esc(r.descricao)} ${moeda(r.valor)}">
       <span class="imp-d">${dataCurta(r.data)}</span>
-      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.parc ? `<span class="etq imp-etq-parc" title="Compra parcelada">parcela ${r.parc.parcela}/${r.parc.parcelas}</span>` : ''}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status}">${IMP_TAG[r.status]}</span>` : ''}</span>
+      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.parc ? `<span class="etq imp-etq-parc" title="Compra parcelada">parcela ${r.parc.parcela}/${r.parc.parcelas}</span>` : ''}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status === 'repetido' ? 'parecido' : r.status === 'agendada' ? 'existe' : r.status}">${r.status === 'existe' && r.parc ? IMP_TAG.agendada : IMP_TAG[r.status]}</span>` : r.dupArq ? '<span class="etq imp-etq-aviso">igual a outra linha</span>' : ''}${r.status === 'agendada' ? `<small class="imp-fut">Lançada em ${dataCurta(r.alvo.data)} de ${r.alvo.data.slice(0, 4)}, ${moedaSinal(r.alvo.valor)}: ${Math.abs(r.alvo.valor - r.valor) < 0.005 ? 'liga à série desta compra' : 'acerta o valor pela fatura'}, sem lançar de novo</small>` : ''}${futPor.get(r.serie) && futPor.get(r.serie)[0].parcela === r.parc.parcela + 1 ? `<small class="imp-fut">Agenda ${futPor.get(r.serie).length === 1 ? `a parcela ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} em ${dataCurta(futPor.get(r.serie)[0].data)}` : `as parcelas ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} a ${futPor.get(r.serie).at(-1).parcela}/${r.parc.parcelas}, de ${dataCurta(futPor.get(r.serie)[0].data)} a ${dataCurta(futPor.get(r.serie).at(-1).data)} de ${futPor.get(r.serie).at(-1).data.slice(0, 4)}`}</small>` : ''}${r.dup ? `<small class="imp-dup">Já existe: ${descDup(r.dup)} (${esc(r.dup.motivo)})</small>` : r.dupArq ? `<small class="imp-dup">Outra linha do arquivo: ${descDup(r.dupArq)}${r.status === 'repetido' ? '' : '. Se forem duas compras, deixe marcada.'}</small>` : ''}</span>
       <select data-imp-cat="${i}" aria-label="Categoria" ${r.status === 'existe' ? 'disabled' : ''}>${categoriasDoTipo(st.prefs, r.tipo).concat(categoriasDoTipo(st.prefs, r.tipo).includes(r.cat) ? [] : [r.cat]).map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <span class="imp-v ${clsValor(r.valor)}">${moedaSinal(r.valor)}</span>
     </div>`).join('')}</div>` : `<div class="alerta alerta-lim"><span>${imp.tipo === 'csv' ? 'Nenhuma linha virou lançamento com essas colunas. Escolha a coluna da data e a do valor acima.' : 'Nenhum lançamento no arquivo.'}</span></div>`}
     ${imp.ignoradas ? `<p class="nota">${numero(imp.ignoradas)} ${imp.ignoradas === 1 ? 'linha ficou de fora' : 'linhas ficaram de fora'} por não ter data ou valor (saldos, totais, linhas vazias).</p>` : ''}
-    <p class="nota">Pagamentos de fatura e lançamentos parecidos com os que você já tem vêm desmarcados, para não contar duas vezes. A parcela é lida da descrição do extrato (como "Parcela 2/6"). Importar de novo o mesmo extrato não duplica nada.</p>
+    <p class="nota">Pagamentos de fatura e possíveis duplicidades (mesmo valor e lugar em datas próximas, ou a mesma parcela) vêm desmarcados, para não contar duas vezes. A parcela é lida da descrição do extrato (como "Parcela 2/6"). Cada parcela tem identidade própria (conta, loja, valor e número): importar de novo o mesmo extrato, ou a fatura seguinte, não duplica nada. Mudar a categoria de uma parcela muda a da compra inteira.</p>
     <div class="sheet-acoes imp-pe">
       <button type="button" class="btn" data-acao="imp-fechar">Cancelar</button>
-      <button type="button" class="btn btn-prim" data-acao="imp-salvar" ${marc.length ? '' : 'disabled'}>Importar ${numero(marc.length)} ${marc.length === 1 ? 'lançamento' : 'lançamentos'}</button>
+      <button type="button" class="btn btn-prim" data-acao="imp-salvar" ${botao.length ? '' : 'disabled'}>Importar ${botao.length ? botao.join(' + ') : 'nada'}</button>
     </div>`;
 }
 
 async function salvarImp(btn) {
   const marc = imp.rows.filter(r => r.marcado && r.status !== 'existe');
-  if (!marc.length) return;
+  const futs = futurasImp();
+  if (!marc.length && !futs.length) return;
   const conta = imp.conta.trim();
-  const lista = marc.map(r => ({
-    id: r.id, data: r.data, descricao: r.descricao, valor: r.valor, categoria: r.cat, conta,
-    pagamento: r.valor < 0 ? (imp.pagamento || null) : null, origem: 'importado', captura_id: null,
+  const serie = r => r.parc && !store.semSerie ? { serie_id: r.serie, parcela: r.parc.parcela, parcelas: r.parc.parcelas, recorrencia: r.alvo?.recorrencia || 'parcelada' } : {};
+  const novos = marc.filter(r => r.status !== 'agendada').map(r => ({
+    id: r.id, data: r.data, descricao: r.desc, valor: r.valor, categoria: r.cat, conta,
+    pagamento: r.valor < 0 ? (imp.pagamento || null) : null, origem: 'importado', captura_id: null, ...serie(r),
   }));
+  // parcela que já estava lançada: a fatura confirma o valor e liga à série; id, data e descrição ficam
+  const atualizadas = marc.filter(r => r.status === 'agendada').map(r => ({ ...r.alvo, valor: r.valor, categoria: r.cat, ...serie(r) }));
+  // a categoria escolhida vale para a compra inteira: as parcelas que já estão no app seguem a mesma
+  const lista = [...novos, ...atualizadas, ...futs];
+  const noLote = new Set(lista.map(t => t.id));
+  for (const r of marc.filter(r => r.parc)) {
+    for (const t of st.tx) if (t.serie_id === r.serie && !noLote.has(t.id) && t.categoria !== r.cat) { lista.push({ ...t, categoria: r.cat }); noLote.add(t.id); }
+  }
   btn.disabled = true; btn.textContent = 'Importando…';
   try {
     await store.salvarTransacoes(lista);
-    st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
+    // o que a pessoa importou mesmo parecendo repetido já foi decidido: não volta como duplicidade
+    const decididos = [];
+    for (const r of marc) {
+      if (r.dup) decididos.push(chavePar(r.id, r.dup.t.id));
+      if (r.dupArq && marc.some(x => x.id === r.dupArq.t.id)) decididos.push(chavePar(r.id, r.dupArq.t.id));
+    }
+    if (decididos.length) st.prefs.naoDuplicados = [...new Set([...(st.prefs.naoDuplicados || []), ...decididos])].slice(-2000);
+    st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, lancarFuturas: imp.lancarFuturas !== false, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
     await salvarPrefs();
     $('#dlgImp').close();
-    const ultimo = lista.map(t => t.data).sort().at(-1);
+    const ultimo = [...novos, ...atualizadas].map(t => t.data).sort().at(-1) || futs[0].data;
     st.mes = ultimo.slice(0, 7) > mesISO() ? mesISO() : ultimo.slice(0, 7);
     st.filtro = 'importados'; st.filtroCat = ''; st.busca = '';
     await carregar({ silencioso: true });
     irPara('lancamentos');
-    toast(`${numero(lista.length)} ${lista.length === 1 ? 'lançamento importado' : 'lançamentos importados'}`);
+    const nN = novos.length;
+    toast([`${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
+      futs.length && `${numero(futs.length)} ${futs.length === 1 ? 'parcela agendada' : 'parcelas agendadas'}`,
+      atualizadas.length && `${numero(atualizadas.length)} ${atualizadas.length === 1 ? 'parcela já lançada foi atualizada' : 'parcelas já lançadas foram atualizadas'}`].filter(Boolean).join(', '));
   } catch (e) {
-    btn.disabled = false; btn.textContent = `Importar ${numero(marc.length)}`;
+    btn.disabled = false; btn.textContent = 'Importar';
     toast(e.message, true);
   }
 }
@@ -2049,10 +2238,20 @@ function ligarImp() {
   f.addEventListener('change', async e => {
     const el = e.target;
     if (el.dataset.impI !== undefined) { imp.rows[el.dataset.impI].marcado = el.checked; renderImp(); return; }
-    if (el.dataset.impCat !== undefined) { imp.rows[el.dataset.impCat].cat = el.value; return; }
+    if (el.dataset.impCat !== undefined) {
+      // parcelas da mesma compra no arquivo seguem a mesma categoria
+      const r = imp.rows[el.dataset.impCat];
+      r.cat = el.value;
+      if (r.parc && imp.rows.some(x => x !== r && x.serie === r.serie && x.status !== 'existe')) {
+        for (const x of imp.rows) if (x.serie === r.serie && x.status !== 'existe') x.cat = el.value;
+        renderImp();
+      }
+      return;
+    }
     const k = el.dataset.imp;
     if (!k) return;
     if (k === 'pagamento') { imp.pagamento = el.value; return; }
+    if (k === 'lancarFuturas') { imp.lancarFuturas = el.checked; renderImp(); return; }
     if (k === 'semParceladas') {
       imp.semParceladas = el.checked;
       for (const r of imp.rows) if (r.parc && r.status !== 'existe') r.marcado = !el.checked && r.status === 'novo';
