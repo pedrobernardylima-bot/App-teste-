@@ -1,6 +1,6 @@
 // Service worker: o app abre sem internet. Arquivos do app vêm da rede quando possível (pega atualizações)
 // e do cache quando offline. Chamadas ao Supabase nunca passam pelo cache.
-const CACHE = 'financas-v2.12.0';
+const CACHE = 'financas-v2.14.0';
 // muda só quando os arquivos de vendor/tesseract mudarem
 const CACHE_OCR = 'financas-ocr-tesseract-7.0.0';
 const ARQUIVOS = [

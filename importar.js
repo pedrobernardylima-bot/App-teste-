@@ -277,3 +277,18 @@ export function parcelaDaCelula(c) {
   if (m) { const a = Number(m[1]), b = Number(m[2]); return a >= 1 && b >= 2 && a <= b ? { parcela: a, parcelas: b } : null; }
   return detectarParcela(c);
 }
+
+/** Mês em que a maior parte das linhas cai (empate: o mais recente). Sugestão para "em qual mês estas despesas entram". */
+export function mesSugerido(datas) {
+  const n = new Map();
+  for (const d of datas) n.set(d.slice(0, 7), (n.get(d.slice(0, 7)) || 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0]?.[0] || null;
+}
+
+/** Leva a data para o mês escolhido mantendo o dia (31 vira o último dia em meses menores). */
+export function fixarNoMes(iso, mes) {
+  if (!mes || iso.slice(0, 7) === mes) return iso;
+  const [a, m] = mes.split('-').map(Number);
+  const ult = new Date(a, m, 0).getDate();
+  return `${mes}-${String(Math.min(Number(iso.slice(8, 10)), ult)).padStart(2, '0')}`;
+}

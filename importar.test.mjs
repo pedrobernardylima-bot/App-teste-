@@ -162,3 +162,14 @@ test('descrição sem a marca de parcela e identidade da parcela', () => {
   assert.notEqual(d[0].serie, d[1].serie);
   assert.equal(d[2], null);
 });
+
+test('mês das despesas: sugestão e datas fixadas', async () => {
+  const { mesSugerido, fixarNoMes } = await import('./importar.js');
+  assert.equal(mesSugerido(['2026-11-28', '2026-12-02', '2026-12-15', '2027-01-05']), '2026-12');
+  assert.equal(mesSugerido(['2026-11-28', '2026-12-02']), '2026-12', 'empate: o mais recente');
+  assert.equal(mesSugerido([]), null);
+  assert.equal(fixarNoMes('2026-11-28', '2026-12'), '2026-12-28');
+  assert.equal(fixarNoMes('2026-12-15', '2026-12'), '2026-12-15');
+  assert.equal(fixarNoMes('2027-01-31', '2027-02'), '2027-02-28');
+  assert.equal(fixarNoMes('2026-10-05', '2026-12'), '2026-12-05');
+});

@@ -8,7 +8,7 @@ import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
 import { acharDuplicado, gruposDuplicados, chavePar, semelhanca } from './duplicados.js';
-import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas } from './importar.js';
+import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.12.0';
+const VERSAO = '2.14.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2042,6 +2042,8 @@ async function montarImp() {
   const ks = chaves(itens, { conta: imp.conta });
   const ids = await Promise.all(ks.map(uuidDe));
   const kp = chavesParcelas(itens, { conta: imp.conta });
+  // mês em que as despesas ficam: a pessoa escolhe; começa no mês da maior parte das linhas
+  if (!imp.mes) imp.mes = mesSugerido(itens.map(it => it.data)) || mesISO();
   const porId = new Map(st.tx.map(t => [t.id, t]));
   const usados = new Set();
   const anteriores = [];
@@ -2059,18 +2061,19 @@ async function montarImp() {
       fut = [];
       for (let j = parc.parcela + 1; j <= parc.parcelas; j++) fut.push({ j, id: await uuidDe(kp[i].parcela(j)) });
     } else if (porId.has(id)) alvo = porId.get(id);
-    const base = { ...it, id, parc };
+    // a data vai para o mês escolhido, mantendo o dia; a do arquivo fica guardada para mostrar e comparar
+    const base = { ...it, data: fixarNoMes(it.data, imp.mes), dataArq: it.data, ordem: i, id, parc };
     let status;
     if (alvo) {
-      // já está no app: mesmo valor → nada a fazer; parcela agendada com outro valor (ou importada antes sem série) → a fatura acerta.
-      // A data agendada fica: há bancos que repetem a data da compra em todas as parcelas.
+      // já está no app: mesmo valor → nada a fazer; parcela com outro valor (ou importada antes sem série) → a fatura acerta.
+      // A data dela fica onde está: importar o mesmo arquivo de novo, por engano, em outro mês não espalha a série.
       const igual = Math.abs(alvo.valor - it.valor) < 0.005 && (!parc || alvo.serie_id);
       status = igual ? 'existe' : 'agendada';
     } else status = ehPagamentoFatura(it.descricao) ? 'fatura' : 'novo';
     // duplicidade com o que já está no app (de qualquer origem) e com as linhas anteriores do próprio arquivo
     let dup = null, dupArq = null;
     if (status === 'novo') {
-      dup = acharDuplicado(base, st.tx);
+      dup = acharDuplicado(base, st.tx) || (base.data !== it.data ? acharDuplicado({ ...base, data: it.data }, st.tx) : null);
       if (dup) status = 'parecido';
       else {
         dupArq = acharDuplicado(base, anteriores);
@@ -2078,20 +2081,19 @@ async function montarImp() {
         if (dupArq && parc) status = 'repetido';
       }
     }
-    anteriores.push(base);
+    anteriores.push({ ...base, data: it.data });
     const desc = parc && !store.semSerie ? (alvo?.descricao || descBase(it.descricao)) : it.descricao; // sem as colunas de série, a parcela fica escrita na descrição
     imp.rows.push({ ...base, tipo, desc, alvo, serie, fut,
       cat: alvo?.categoria || categorizar(it.descricao, tipo, st.prefs.regras), status, dup, dupArq,
       marcado: (status === 'novo' || status === 'agendada') && !(parc && imp.semParceladas) });
   }
-  // próximas parcelas: as que já estão no app (outra série parecida, lançamento à mão) não são criadas de novo.
-  // Banco que repete a data da compra em todas as parcelas (bem antes das outras linhas da fatura): a parcela k cai k-1 meses depois.
-  const ini = imp.rows.filter(r => !r.parc).map(r => r.data).sort()[0];
+  // em ordem cronológica, já com as datas no mês escolhido
+  imp.rows.sort((a, b) => a.data.localeCompare(b.data) || a.dataArq.localeCompare(b.dataArq) || a.ordem - b.ordem);
+  // próximas parcelas: a parcela do arquivo fica no mês escolhido e as seguintes vão uma por mês depois dele.
+  // As que já estão no app (outra série parecida, lançamento à mão) não são criadas de novo.
   for (const r of imp.rows) {
-    const dataCompra = ini && Date.parse(ini) - Date.parse(r.data) > 20 * 86400000;
-    const dk = r.alvo?.serie_id ? r.alvo.data : r.parc && dataCompra ? somarMesesData(r.data, r.parc.parcela - 1) : r.data; // série que já existe: segue as datas dela
     for (const f of r.fut || []) {
-      const t = { id: f.id, data: somarMesesData(dk, f.j - r.parc.parcela), descricao: r.desc, valor: r.valor, parcela: f.j, parcelas: r.parc.parcelas, serie_id: r.serie };
+      const t = { id: f.id, data: somarMesesData(r.alvo?.serie_id ? r.alvo.data : r.data, f.j - r.parc.parcela), descricao: r.desc, valor: r.valor, parcela: f.j, parcelas: r.parc.parcelas, serie_id: r.serie }; // série que já existe: segue as datas dela
       f.data = t.data;
       f.ja = porId.has(f.id) || st.tx.some(x => x.serie_id === r.serie && x.parcela === f.j) || !!acharDuplicado(t, st.tx);
     }
@@ -2123,6 +2125,14 @@ const IMP_TAG = { existe: 'já importado', agendada: 'parcela já lançada', fat
 const IMP_TAG_PL = { existe: 'já importados', agendada: 'parcelas já lançadas', fatura: 'pagamentos de fatura', parecido: 'possíveis duplicidades', repetido: 'repetidos no arquivo' };
 const descDup = d => `${esc(d.t.descricao || d.t.categoria || 'sem descrição')} · ${dataCurta(d.t.data)} · ${moedaSinal(d.t.valor)}`;
 
+/** Opções do mês: do mais antigo do arquivo (ou 12 meses antes) até 3 meses depois do mais recente. */
+function mesesImp() {
+  const ms = imp.rows.map(r => r.dataArq.slice(0, 7)).concat(imp.mes, mesISO()).sort();
+  const out = [];
+  for (let m = somarMes(ms[0] < somarMes(imp.mes, -12) ? ms[0] : somarMes(imp.mes, -12), 0), fim = somarMes(ms.at(-1), 3); m <= fim; m = somarMes(m, 1)) out.push(m);
+  return out.reverse();
+}
+
 function renderImp() {
   const f = $('#formImp');
   const rows = imp.rows;
@@ -2136,6 +2146,7 @@ function renderImp() {
   const nParc = parcs.length, somaParc = arred(-parcs.reduce((s, r) => s + r.valor, 0));
   const somaE = arred(marc.filter(r => r.valor > 0).reduce((s, r) => s + r.valor, 0));
   const somaS = arred(-marc.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
+  const nFora = rows.filter(r => r.dataArq && r.dataArq !== r.data).length;
   const futs = futurasImp();
   const futPor = new Map();
   for (const t of futs) futPor.set(t.serie_id, [...(futPor.get(t.serie_id) || []), t]);
@@ -2146,6 +2157,10 @@ function renderImp() {
   f.innerHTML = `
     <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
     <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
+    <div class="imp-mes">
+      <label class="campo"><span>Em qual mês estas despesas entram?</span><select data-imp="mes">${mesesImp().map(m => `<option value="${m}" ${m === imp.mes ? 'selected' : ''}>${esc(nomeMes(m))}</option>`).join('')}</select></label>
+      <small>${nFora ? `${numero(nFora)} ${nFora === 1 ? 'linha tem data de outro mês e passa' : 'linhas têm data de outro mês e passam'} para ${esc(nomeMes(imp.mes))}, no mesmo dia. ` : 'Todas as linhas já são deste mês. '}Compras parceladas: a parcela do arquivo fica neste mês e as seguintes vão para os meses depois.</small>
+    </div>
     ${imp.tipo === 'csv' ? `<fieldset class="imp-mapa"><legend>Colunas do arquivo</legend>
       <label class="campo"><span>Data</span><select data-imp="data">${colOpts(m.data, 'escolha')}</select></label>
       <label class="campo"><span>Descrição</span><select data-imp="descricao">${colOpts(m.descricao, 'nenhuma')}</select></label>
@@ -2173,7 +2188,7 @@ function renderImp() {
     </div>
     <div class="imp-lista">${rows.map((r, i) => `<div class="imp-l ${r.marcado ? '' : 'imp-off'}">
       <input type="checkbox" data-imp-i="${i}" ${r.marcado ? 'checked' : ''} ${r.status === 'existe' || (r.parc && imp.semParceladas) ? 'disabled' : ''} aria-label="Importar ${esc(r.descricao)} ${moeda(r.valor)}">
-      <span class="imp-d">${dataCurta(r.data)}</span>
+      <span class="imp-d">${dataCurta(r.data)}${r.dataArq && r.dataArq !== r.data ? `<small class="imp-d-arq" title="Data no arquivo">era ${dataCurta(r.dataArq)}</small>` : ''}</span>
       <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.parc ? `<span class="etq imp-etq-parc" title="Compra parcelada">parcela ${r.parc.parcela}/${r.parc.parcelas}</span>` : ''}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status === 'repetido' ? 'parecido' : r.status === 'agendada' ? 'existe' : r.status}">${r.status === 'existe' && r.parc ? IMP_TAG.agendada : IMP_TAG[r.status]}</span>` : r.dupArq ? '<span class="etq imp-etq-aviso">igual a outra linha</span>' : ''}${r.status === 'agendada' ? `<small class="imp-fut">Lançada em ${dataCurta(r.alvo.data)} de ${r.alvo.data.slice(0, 4)}, ${moedaSinal(r.alvo.valor)}: ${Math.abs(r.alvo.valor - r.valor) < 0.005 ? 'liga à série desta compra' : 'acerta o valor pela fatura'}, sem lançar de novo</small>` : ''}${futPor.get(r.serie) && futPor.get(r.serie)[0].parcela === r.parc.parcela + 1 ? `<small class="imp-fut">Agenda ${futPor.get(r.serie).length === 1 ? `a parcela ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} em ${dataCurta(futPor.get(r.serie)[0].data)}` : `as parcelas ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} a ${futPor.get(r.serie).at(-1).parcela}/${r.parc.parcelas}, de ${dataCurta(futPor.get(r.serie)[0].data)} a ${dataCurta(futPor.get(r.serie).at(-1).data)} de ${futPor.get(r.serie).at(-1).data.slice(0, 4)}`}</small>` : ''}${r.dup ? `<small class="imp-dup">Já existe: ${descDup(r.dup)} (${esc(r.dup.motivo)})</small>` : r.dupArq ? `<small class="imp-dup">Outra linha do arquivo: ${descDup(r.dupArq)}${r.status === 'repetido' ? '' : '. Se forem duas compras, deixe marcada.'}</small>` : ''}</span>
       <select data-imp-cat="${i}" aria-label="Categoria" ${r.status === 'existe' ? 'disabled' : ''}>${categoriasDoTipo(st.prefs, r.tipo).concat(categoriasDoTipo(st.prefs, r.tipo).includes(r.cat) ? [] : [r.cat]).map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <span class="imp-v ${clsValor(r.valor)}">${moedaSinal(r.valor)}</span>
@@ -2217,8 +2232,7 @@ async function salvarImp(btn) {
     st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, lancarFuturas: imp.lancarFuturas !== false, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
     await salvarPrefs();
     $('#dlgImp').close();
-    const ultimo = [...novos, ...atualizadas].map(t => t.data).sort().at(-1) || futs[0].data;
-    st.mes = ultimo.slice(0, 7) > mesISO() ? mesISO() : ultimo.slice(0, 7);
+    st.mes = imp.mes;
     st.filtro = 'importados'; st.filtroCat = ''; st.busca = '';
     await carregar({ silencioso: true });
     irPara('lancamentos');
@@ -2251,6 +2265,7 @@ function ligarImp() {
     const k = el.dataset.imp;
     if (!k) return;
     if (k === 'pagamento') { imp.pagamento = el.value; return; }
+    if (k === 'mes') { imp.mes = el.value; await montarImp(); renderImp(); return; }
     if (k === 'lancarFuturas') { imp.lancarFuturas = el.checked; renderImp(); return; }
     if (k === 'semParceladas') {
       imp.semParceladas = el.checked;
