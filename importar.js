@@ -212,3 +212,20 @@ export async function uuidDe(chave) {
 export function pareceRepetido(item, existentes) {
   return existentes.some(t => t.data === item.data && Math.abs(t.valor - item.valor) < 0.005);
 }
+
+/**
+ * Parcela escrita na descrição: "Parcela 2/6", "PARC 03/10", "parc. 2 de 6", "Loja 02/12" (no fim).
+ * @returns {{parcela:number, parcelas:number}|null}
+ */
+export function detectarParcela(descricao) {
+  const d = N(descricao);
+  const ok = (a, b) => (a >= 1 && b >= 2 && b <= 72 && a <= b ? { parcela: a, parcelas: b } : null);
+  let m = d.match(/\bparc(?:ela|elas|el)?\.?\s*(\d{1,2})\s*(?:\/|de|-)\s*(\d{1,2})\b/);
+  if (m) return ok(Number(m[1]), Number(m[2]));
+  m = d.match(/\b(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\s*(?:parcelas?|parc\.?)\b/);
+  if (m) return ok(Number(m[1]), Number(m[2]));
+  // sem a palavra: só no fim e só "nn/nn" (evita confundir com datas como 05/12/2026)
+  m = d.match(/(?:^|\s|-)(\d{1,2})\/(\d{1,2})$/);
+  if (m) return ok(Number(m[1]), Number(m[2]));
+  return null;
+}

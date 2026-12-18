@@ -108,3 +108,16 @@ test('chaves estáveis e UUID determinístico', async () => {
   assert.equal(await uuidDe(k[0]), u);
   assert.ok(pareceRepetido({ data: '2026-12-01', valor: -10 }, [{ data: '2026-12-01', valor: -10 }]));
 });
+
+test('detecta parcelas na descrição', async () => {
+  const { detectarParcela } = await import('./importar.js');
+  assert.deepEqual(detectarParcela('Magazine Luiza - Parcela 2/6'), { parcela: 2, parcelas: 6 });
+  assert.deepEqual(detectarParcela('AMAZON PARC 03/10'), { parcela: 3, parcelas: 10 });
+  assert.deepEqual(detectarParcela('Loja X parc. 1 de 12'), { parcela: 1, parcelas: 12 });
+  assert.deepEqual(detectarParcela('SAMSUNG 04/12'), { parcela: 4, parcelas: 12 });
+  assert.deepEqual(detectarParcela('Notebook 2 de 10 parcelas'), { parcela: 2, parcelas: 10 });
+  assert.equal(detectarParcela('COMPRA 05/12/2026 PADARIA'), null);
+  assert.equal(detectarParcela('IFOOD RESTAURANTE'), null);
+  assert.equal(detectarParcela('Loja 13/12'), null);
+  assert.equal(detectarParcela('Mercado 1/1'), null);
+});
