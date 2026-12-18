@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodificar, ehOFX, lerOFX, lerCSV, separador, linhaCabecalho, adivinharMapa, numeroLivre, dataLivre, converterLinhas, ehPagamentoFatura, chaves, uuidDe, pareceRepetido } from './importar.js';
+import { decodificar, ehOFX, lerOFX, lerCSV, separador, linhaCabecalho, adivinharMapa, numeroLivre, dataLivre, converterLinhas, ehPagamentoFatura, chaves, uuidDe, pareceRepetido, descBase, chavesParcelas } from './importar.js';
 
 const OFX_SGML = `OFXHEADER:100
 DATA:OFXSGML
@@ -120,4 +120,45 @@ test('detecta parcelas na descrição', async () => {
   assert.equal(detectarParcela('IFOOD RESTAURANTE'), null);
   assert.equal(detectarParcela('Loja 13/12'), null);
   assert.equal(detectarParcela('Mercado 1/1'), null);
+});
+
+test('parcela em coluna própria ou em outra coluna', async () => {
+  const { parcelaDaCelula } = await import('./importar.js');
+  assert.deepEqual(parcelaDaCelula('2/6'), { parcela: 2, parcelas: 6 });
+  assert.deepEqual(parcelaDaCelula('02 de 06'), { parcela: 2, parcelas: 6 });
+  assert.deepEqual(parcelaDaCelula('Parcela 3/10'), { parcela: 3, parcelas: 10 });
+  assert.equal(parcelaDaCelula('Única'), null);
+  assert.equal(parcelaDaCelula('-'), null);
+  assert.equal(parcelaDaCelula(''), null);
+  const t = 'Data;Estabelecimento;Portador;Valor;Parcela\n01/12/2026;MAGALU;PEDRO;350,00;2/6\n02/12/2026;PADARIA;PEDRO;12,00;Única\n';
+  const l = lerCSV(t); const m = adivinharMapa(l[0]);
+  assert.equal(m.parcela, 4);
+  const { itens } = converterLinhas(l.slice(1), { ...m, inverter: true });
+  assert.deepEqual(itens[0].parc, { parcela: 2, parcelas: 6 });
+  assert.equal(itens[1].parc, null);
+  // sem coluna de parcela, mas com a palavra numa coluna de tipo
+  const t2 = 'Data;Descrição;Tipo;Valor\n01/12/2026;LOJA X;Compra parcelada - parcela 1 de 4;-100,00\n';
+  const l2 = lerCSV(t2); const m2 = adivinharMapa(l2[0]);
+  assert.deepEqual(converterLinhas(l2.slice(1), m2).itens[0].parc, { parcela: 1, parcelas: 4 });
+});
+
+test('descrição sem a marca de parcela e identidade da parcela', () => {
+  assert.equal(descBase('MAGALU - Parcela 2/6'), 'MAGALU');
+  assert.equal(descBase('LOJA PARC 03/10'), 'LOJA');
+  assert.equal(descBase('Loja 2 de 6 parcelas'), 'Loja');
+  assert.equal(descBase('Loja 02/12'), 'Loja');
+  assert.equal(descBase('Padaria'), 'Padaria');
+  const p = (d, v, a, b) => ({ descricao: d, valor: v, parc: { parcela: a, parcelas: b } });
+  // a parcela 3/6 agendada a partir da 2/6 tem a mesma chave da 3/6 que chega na fatura seguinte, mesmo escrita de outro jeito
+  const [a] = chavesParcelas([p('Magalu - Parcela 2/6', -100, 2, 6)], { conta: 'Nubank' });
+  const [b] = chavesParcelas([p('MAGALU PARC 03/06', -100, 3, 6)], { conta: 'nubank' });
+  assert.equal(a.parcela(3), b.parcela(3));
+  assert.equal(a.serie, b.serie);
+  // outra conta, outro valor ou outro parcelamento: outra compra
+  assert.notEqual(chavesParcelas([p('Magalu 2/6', -100, 2, 6)], { conta: 'Itaú' })[0].serie, a.serie);
+  assert.notEqual(chavesParcelas([p('Magalu 2/6', -101, 2, 6)], { conta: 'Nubank' })[0].serie, a.serie);
+  // duas compras idênticas na mesma fatura viram duas séries
+  const d = chavesParcelas([p('Magalu 2/6', -100, 2, 6), p('Magalu 2/6', -100, 2, 6), { descricao: 'Café', valor: -5 }], { conta: 'Nubank' });
+  assert.notEqual(d[0].serie, d[1].serie);
+  assert.equal(d[2], null);
 });

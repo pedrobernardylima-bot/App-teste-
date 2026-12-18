@@ -110,8 +110,11 @@ export function adivinharMapa(cab) {
   const saida = acha(/^(saida|debito|debitos)( \(r\$\))?$/);
   if (entrada >= 0 && saida >= 0 && valor >= 0 && /saldo/.test(h[valor])) valor = -1;
   const descricao = acha(/^(descricao|historico|title|estabelecimento|lancamento|detalhe|memo)$/, /descri|histor|estabelec|title|lancamento|detalhe/);
-  const inverter = h.includes('title') && h.includes('amount');
-  return { data, descricao, valor, entrada, saida, inverter };
+  // fatura de cartão: compras vêm positivas (Nubank: date,title,amount; outros: estabelecimento, portador, parcela)
+  const inverter = (h.includes('title') && h.includes('amount'))
+    || (entrada < 0 && saida < 0 && h.some(x => /estabelecimento|portador|^cartao|final do cartao|parcela/.test(x)));
+  const parcela = acha(/^(n(o|º|°|r)?\.? ?(de )?)?parcelas?$/, /parcela/, /^parc\b/, /installment/);
+  return { data, descricao, valor, entrada, saida, inverter, parcela };
 }
 
 /** Assinatura do cabeçalho, para lembrar o mapeamento do mesmo banco da próxima vez. */
@@ -172,7 +175,12 @@ export function converterLinhas(linhas, mapa) {
     }
     if (!data || !Number.isFinite(valor) || valor === 0) { ignoradas++; return; }
     if (mapa.inverter) valor = -valor;
-    itens.push({ data, valor: Math.round(valor * 100) / 100, descricao: limparDescricao(mapa.descricao >= 0 ? l[mapa.descricao] : ''), linha: i });
+    const descricao = limparDescricao(mapa.descricao >= 0 ? l[mapa.descricao] : '');
+    // parcela: coluna própria, a descrição ou qualquer outra coluna com a palavra "parcela"
+    const usadas = new Set([mapa.data, mapa.valor, mapa.entrada, mapa.saida]);
+    const parc = (mapa.parcela >= 0 ? parcelaDaCelula(l[mapa.parcela]) : null) || detectarParcela(descricao)
+      || l.map((c, j) => (usadas.has(j) || j === mapa.descricao ? null : detectarParcela(c, false))).find(Boolean) || null;
+    itens.push({ data, valor: Math.round(valor * 100) / 100, descricao, linha: i, parc });
   });
   return { itens, ignoradas };
 }
@@ -217,15 +225,55 @@ export function pareceRepetido(item, existentes) {
  * Parcela escrita na descrição: "Parcela 2/6", "PARC 03/10", "parc. 2 de 6", "Loja 02/12" (no fim).
  * @returns {{parcela:number, parcelas:number}|null}
  */
-export function detectarParcela(descricao) {
+export function detectarParcela(descricao, aceitaNoFim = true) {
   const d = N(descricao);
   const ok = (a, b) => (a >= 1 && b >= 2 && b <= 72 && a <= b ? { parcela: a, parcelas: b } : null);
   let m = d.match(/\bparc(?:ela|elas|el)?\.?\s*(\d{1,2})\s*(?:\/|de|-)\s*(\d{1,2})\b/);
   if (m) return ok(Number(m[1]), Number(m[2]));
   m = d.match(/\b(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\s*(?:parcelas?|parc\.?)\b/);
   if (m) return ok(Number(m[1]), Number(m[2]));
+  if (!aceitaNoFim) return null;
   // sem a palavra: só no fim e só "nn/nn" (evita confundir com datas como 05/12/2026)
   m = d.match(/(?:^|\s|-)(\d{1,2})\/(\d{1,2})$/);
   if (m) return ok(Number(m[1]), Number(m[2]));
   return null;
+}
+
+/**
+ * Descrição sem a marca de parcela, para guardar a compra uma vez só:
+ * "MAGALU - Parcela 2/6" → "MAGALU", "LOJA PARC 03/10" → "LOJA", "Loja 2 de 6 parcelas" → "Loja", "Loja 02/12" → "Loja".
+ */
+export function descBase(descricao) {
+  let d = String(descricao || '');
+  d = d.replace(/[\s\-–(]*\bparc(?:ela|elas|el)?\.?\s*\d{1,2}\s*(?:\/|de|-)\s*\d{1,2}\)?/i, ' ');
+  d = d.replace(/[\s\-–(]*\b\d{1,2}\s*(?:\/|de)\s*\d{1,2}\s*(?:parcelas?|parc\.?)\)?/i, ' ');
+  d = d.replace(/[\s\-–]+\d{1,2}\/\d{1,2}\s*$/, '');
+  d = d.replace(/\s+/g, ' ').replace(/[\s\-–:;,.]+$/, '').trim();
+  return d || String(descricao || '').trim();
+}
+
+/**
+ * Identidade de cada compra parcelada do arquivo, igual em qualquer fatura que traga a mesma compra:
+ * conta + loja (sem a marca de parcela) + valor da parcela + número de parcelas + ordem entre compras idênticas.
+ * Devolve, por item, null (não é parcela) ou { serie, parcela(k) } com as chaves de texto (passe por uuidDe).
+ */
+export function chavesParcelas(itens, { conta }) {
+  const vistos = new Map();
+  return itens.map(it => {
+    const p = it.parc;
+    if (!p) return null;
+    const base = `${N(conta)}|${N(descBase(it.descricao))}|${Math.round(Math.abs(it.valor) * 100)}|${p.parcelas}`;
+    const n = (vistos.get(`${base}|${p.parcela}`) || 0) + 1;
+    vistos.set(`${base}|${p.parcela}`, n);
+    return { serie: `serie|${base}|${n}`, parcela: k => `parc|${base}|${k}|${n}` };
+  });
+}
+
+/** Célula de uma coluna "Parcela": "2/6", "02 de 06", "Parcela 2/6", "2 de 6x". "Única", "-" ou vazio: não é parcelada. */
+export function parcelaDaCelula(c) {
+  const d = N(c);
+  if (!d || /^(unica|a vista|-|0|1\/1|01\/01|nao)$/.test(d)) return null;
+  const m = d.match(/^(?:parc(?:ela)?\.?\s*)?(\d{1,3})\s*(?:\/|de|-)\s*(\d{1,3})\s*x?$/);
+  if (m) { const a = Number(m[1]), b = Number(m[2]); return a >= 1 && b >= 2 && a <= b ? { parcela: a, parcelas: b } : null; }
+  return detectarParcela(c);
 }
