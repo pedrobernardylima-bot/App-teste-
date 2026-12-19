@@ -14,8 +14,10 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Mês das despesas na importação**: ao abrir um CSV ou OFX, o app pergunta em qual mês as despesas entram (sugere o
   mês da maior parte das linhas). Linhas com data de outro mês passam para o mês escolhido, no mesmo dia, e tudo fica
   em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
-- **Filtro por importação**: na aba Lançamentos, "Por importação" lista os arquivos importados (o mais novo primeiro)
-  e mostra só os lançamentos daquele arquivo, de todos os meses, em ordem cronológica, com as parcelas que ele agendou.
+- **Filtro por importação**: na aba Lançamentos, "Por importação" mostra os lançamentos do mês que vieram de arquivos
+  importados e acompanha a troca de mês. Na lista de arquivos (os do mês primeiro), escolher um mostra tudo o que ele
+  trouxe, de todos os meses, com as parcelas que agendou; um arquivo de outro mês leva ao mês dele. Ao trocar de mês,
+  a escolha volta para "Todas as importações do mês".
 - **Conferência com a fatura**: no filtro "Por importação", o app mostra o total de despesas daquela fatura no app
   (parcelas que já estavam no app + o que foi importado agora, com estornos descontados), que tem que ser igual ao
   total da fatura no app do banco. Dá para digitar o total do banco: o app diz se bate ou qual é a diferença e, quando
