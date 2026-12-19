@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.23.0';
+const VERSAO = '2.24.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -116,7 +116,15 @@ async function carregar({ silencioso = false } = {}) {
       importacoes: Array.isArray(prefs.importacoes) ? prefs.importacoes.filter(x => x && x.id && Array.isArray(x.ids)) : [],
       nome: typeof prefs.nome === 'string' ? prefs.nome : '',
     };
-    if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
+    if (store instanceof NuvemStore) {
+      // nome digitado nas boas-vindas antes de criar a conta: leva para a nuvem (só se a conta nunca teve nome)
+      const nomeIni = (lerInicio().nome || '').trim();
+      if (typeof prefs.nome !== 'string' && nomeIni) {
+        st.prefs.nome = nomeIni;
+        hist.pausa++; try { await salvarPrefs(); } finally { hist.pausa--; }
+      }
+      st.token = await store.lerToken().catch(() => '');
+    }
     if (caps.some(c => c.status === 'pendente')) {
       hist.pausa++;
       const r = await processarPendentes(store, st.prefs, st.tx).finally(() => hist.pausa--);
@@ -1556,7 +1564,7 @@ function renderAjustes() {
         <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
         <button class="btn btn-peq" data-acao="exportar-json">Baixar backup</button>
         <label class="btn btn-peq" style="display:inline-flex;align-items:center">Restaurar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
-        ${logado && local._ler().transacoes.length ? `<button class="btn btn-peq" data-acao="migrar">Enviar ${numero(local._ler().transacoes.length)} lançamentos deste aparelho para a nuvem</button>` : ''}
+        ${logado ? botaoMigrar(local._ler()) : ''}
         ${!nuvem ? '<button class="btn btn-peq btn-perigo" data-acao="apagar-local">Apagar dados deste aparelho</button>' : ''}
       </div>
       <p class="nota">Extrato: baixe no app ou site do banco em OFX (Money/Quicken) ou CSV e importe aqui; você confere tudo antes de gravar. O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
@@ -2125,6 +2133,69 @@ function baixar(nome, conteudo, tipo) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/**
+ * Junta preferências vindas de fora (backup ou dados deste aparelho a caminho da nuvem) com as atuais.
+ * Patrimônio, categorias, regras, importações e "não é duplicidade" se somam; orçamento de fora vale para as
+ * categorias que traz; o nome e as colunas de CSV lembradas só entram onde ainda não há.
+ */
+function mesclarPrefs(o) {
+  if (!o || typeof o !== 'object') return;
+  const patImp = normalizarPatrimonio(o.patrimonio);
+  if (patImp.itens.length) {
+    // itens novos entram; para os que já existem, valores de fora preenchem os meses que faltam
+    const atuais = new Map(st.prefs.patrimonio.itens.map(i => [i.id, i]));
+    for (const i of patImp.itens) {
+      const a = atuais.get(i.id);
+      atuais.set(i.id, a ? { ...a, valores: { ...i.valores, ...a.valores } } : i);
+    }
+    st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: [...atuais.values()] };
+  }
+  const imp = migrarCategorias(o);
+  st.prefs.categoriasEntrada = [...new Set([...st.prefs.categoriasEntrada, ...imp.categoriasEntrada])];
+  st.prefs.categorias = [...new Set([...st.prefs.categorias, ...imp.categorias])].filter(c => !st.prefs.categoriasEntrada.includes(c));
+  const termos = new Set(st.prefs.regras.map(r => r.termo));
+  st.prefs.regras = [...st.prefs.regras, ...(Array.isArray(o.regras) ? o.regras : []).filter(r => r?.termo && !termos.has(r.termo))];
+  if (o.orcamento && typeof o.orcamento === 'object') {
+    for (const [c, v] of Object.entries(o.orcamento)) if (Number(v) > 0) st.prefs.orcamento[c] = arred(Number(v));
+  }
+  if (o.orcamentoMes && typeof o.orcamentoMes === 'object') {
+    for (const [m, vals] of Object.entries(o.orcamentoMes)) {
+      if (!/^\d{4}-\d{2}$/.test(m) || !vals || typeof vals !== 'object') continue;
+      const limpo = {};
+      for (const [c, v] of Object.entries(vals)) if (Number(v) > 0) limpo[c] = arred(Number(v));
+      if (Object.keys(limpo).length) st.prefs.orcamentoMes = { ...st.prefs.orcamentoMes, [m]: limpo };
+    }
+  }
+  if (o.importacao && typeof o.importacao === 'object') st.prefs.importacao = { ...o.importacao, ...st.prefs.importacao };
+  if (Array.isArray(o.naoDuplicados)) st.prefs.naoDuplicados = [...new Set([...st.prefs.naoDuplicados, ...o.naoDuplicados])];
+  if (Array.isArray(o.importacoes)) {
+    const ids = new Set(st.prefs.importacoes.map(x => x.id));
+    st.prefs.importacoes = [...st.prefs.importacoes, ...o.importacoes.filter(x => x && x.id && Array.isArray(x.ids) && !ids.has(x.id))];
+  }
+  if (!st.prefs.nome && typeof o.nome === 'string' && o.nome.trim()) st.prefs.nome = o.nome.trim().slice(0, 30);
+}
+
+/** Botão de Ajustes que leva para a nuvem o que ficou neste aparelho (vazio se não há nada). */
+function botaoMigrar(d) {
+  const n = d.transacoes.length, aj = temAjustes(d.prefs);
+  if (!n && !aj) return '';
+  const rot = n ? `Enviar ${numero(n)} ${n === 1 ? 'lançamento' : 'lançamentos'}${aj ? ' e os ajustes' : ''} deste aparelho para a nuvem` : 'Enviar os ajustes deste aparelho para a nuvem';
+  return `<button class="btn btn-peq" data-acao="migrar">${rot}</button>`;
+}
+
+/**
+ * Este aparelho guarda algo além dos lançamentos que valha levar para a nuvem? Categorias iguais às de fábrica
+ * e o nome sozinho não contam (o nome vai para a nuvem no primeiro acesso).
+ */
+function temAjustes(p) {
+  if (!p || typeof p !== 'object') return false;
+  const cheio = x => !!x && typeof x === 'object' && Object.keys(x).length > 0;
+  const fab = migrarCategorias({}), cat = migrarCategorias(p);
+  const mudouCat = cat.categorias.join('|') !== fab.categorias.join('|') || cat.categoriasEntrada.join('|') !== fab.categoriasEntrada.join('|');
+  return cheio(p.orcamento) || cheio(p.orcamentoMes) || (p.patrimonio?.itens || []).length > 0 || (p.regras || []).length > 0
+    || mudouCat || (p.importacoes || []).length > 0;
+}
+
 async function importarBackup(e) {
   const arq = e.target.files?.[0];
   if (!arq) return;
@@ -2136,32 +2207,7 @@ async function importarBackup(e) {
     if (!lista.length && !j.prefs) throw new Error('O arquivo não tem lançamentos.');
     await store.salvarTransacoes(lista);
     if (j.prefs) {
-      // patrimônio: itens novos entram; para os que já existem, valores do backup preenchem os meses que faltam
-      const patImp = normalizarPatrimonio(j.prefs.patrimonio);
-      if (patImp.itens.length) {
-        const atuais = new Map(st.prefs.patrimonio.itens.map(i => [i.id, i]));
-        for (const i of patImp.itens) {
-          const a = atuais.get(i.id);
-          atuais.set(i.id, a ? { ...a, valores: { ...i.valores, ...a.valores } } : i);
-        }
-        st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: [...atuais.values()] };
-      }
-      const imp = migrarCategorias(j.prefs);
-      st.prefs.categoriasEntrada = [...new Set([...st.prefs.categoriasEntrada, ...imp.categoriasEntrada])];
-      st.prefs.categorias = [...new Set([...st.prefs.categorias, ...imp.categorias])].filter(c => !st.prefs.categoriasEntrada.includes(c));
-      const termos = new Set(st.prefs.regras.map(r => r.termo));
-      st.prefs.regras = [...st.prefs.regras, ...(j.prefs.regras || []).filter(r => r.termo && !termos.has(r.termo))];
-      if (j.prefs.orcamento && typeof j.prefs.orcamento === 'object') {
-        for (const [c, v] of Object.entries(j.prefs.orcamento)) if (Number(v) > 0) st.prefs.orcamento[c] = arred(Number(v));
-      }
-      if (j.prefs.orcamentoMes && typeof j.prefs.orcamentoMes === 'object') {
-        for (const [m, vals] of Object.entries(j.prefs.orcamentoMes)) {
-          if (!/^\d{4}-\d{2}$/.test(m) || !vals || typeof vals !== 'object') continue;
-          const limpo = {};
-          for (const [c, v] of Object.entries(vals)) if (Number(v) > 0) limpo[c] = arred(Number(v));
-          if (Object.keys(limpo).length) st.prefs.orcamentoMes = { ...st.prefs.orcamentoMes, [m]: limpo };
-        }
-      }
+      mesclarPrefs(j.prefs);
       await salvarPrefs();
     }
     toast(`${numero(lista.length)} lançamentos restaurados`);
@@ -2358,12 +2404,16 @@ const acoes = {
     'application/json'),
   migrar: async () => {
     const local = new LocalStore();
-    const lista = local._ler().transacoes;
-    if (!confirmar(`Enviar ${numero(lista.length)} lançamentos deste aparelho para a nuvem?`)) return;
+    const d = local._ler();
+    const lista = d.transacoes, ajustes = temAjustes(d.prefs);
+    if (!lista.length && !ajustes) return;
+    const oque = [lista.length ? `${numero(lista.length)} ${lista.length === 1 ? 'lançamento' : 'lançamentos'}` : '', ajustes ? 'os ajustes (orçamento, patrimônio, regras e categorias)' : ''].filter(Boolean).join(' e ');
+    if (!confirmar(`Enviar ${oque} deste aparelho para a nuvem?`)) return;
     try {
-      await store.salvarTransacoes(lista);
-      const d = local._ler(); d.transacoes = []; local._gravar(d);
-      toast('Lançamentos enviados para a nuvem'); await carregar();
+      if (lista.length) await store.salvarTransacoes(lista);
+      if (ajustes) { mesclarPrefs(d.prefs); await store.salvarPrefs(st.prefs); }
+      local._gravar({ ...local._ler(), transacoes: [], prefs: {} });
+      toast(`${lista.length ? 'Lançamentos' : 'Ajustes'}${lista.length && ajustes ? ' e ajustes' : ''} enviados para a nuvem`); await carregar();
     } catch (ex) { toast(ex.message, true); }
   },
   'apagar-local': async () => {

@@ -65,7 +65,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)
   e quantos meses de gastos a reserva de emergência cobre. Fica salvo junto das preferências: na nuvem, não precisa
   rodar nada novo no Supabase.
-- Regras de categoria que aprendem com você, exportação para planilha (CSV) e backup.
+- Regras de categoria que aprendem com você, exportação para planilha (CSV) e backup. Restaurar o backup traz de volta
+  lançamentos, orçamento, patrimônio, regras, categorias, nome, o registro das importações (para a conferência com a
+  fatura) e o que foi marcado como "não é duplicidade".
 
 É um site estático (HTML, CSS e JavaScript, sem etapa de build) que se instala na Tela de Início como um app (PWA).
 
@@ -98,7 +100,8 @@ em mais de um aparelho, siga o passo 3.
    em **Authentication → Sign In / Providers → Email → Confirm email**.
 4. **Project Settings → API** (ou **API Keys**): copie a **Project URL** e a chave **anon public** (ou **publishable**).
 5. No app: **Ajustes** → **Nuvem (Supabase)** → cole URL e chave → **Salvar conexão** → **Criar conta** → **Entrar**.
-6. Se já tinha lançamentos no modo local, use **Enviar lançamentos deste aparelho para a nuvem**.
+6. Se já usava o app no modo local, use **Enviar lançamentos e os ajustes deste aparelho para a nuvem**: vão junto o
+   orçamento, o patrimônio, as regras e as categorias. O nome digitado nas boas-vindas vai sozinho no primeiro acesso.
 
 ## Como funciona o lançamento por foto ou print
 
