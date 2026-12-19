@@ -682,3 +682,24 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
 .conf-t{min-width:0;overflow-wrap:anywhere}
 .conf-v{font-family:var(--m);text-align:right;white-space:nowrap}
 @media (max-width:520px){.conf-partes{grid-template-columns:1fr}.conf-l{grid-template-columns:44px 1fr auto}.conf-total>b{font-size:24px}}
+
+/* ---------- Voltar (desfazer) e repetir no próximo mês ---------- */
+.top-dir{display:flex;align-items:center;gap:8px;flex:none}
+.top-voltar{display:flex;align-items:center;gap:5px;border:1px solid var(--accent);background:var(--surface);color:var(--accent);
+  border-radius:999px;padding:5px 12px 5px 9px;font:600 13px var(--b);cursor:pointer;white-space:nowrap}
+.top-voltar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.top-voltar:active{background:var(--accent-s)}
+.top-voltar[hidden]{display:none}
+.btn-repetir{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;margin:4px 0 10px}
+.btn-repetir svg,.sel-acoes .btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn-repetir[hidden]{display:none}
+.so-largo{display:none}
+@media (min-width:620px){.so-largo{display:inline}}
+@media (max-width:440px){
+  .top-dir{gap:6px}
+  .top-voltar{padding:5px 10px 5px 7px;font-size:12px}
+  /* com o Voltar à vista, o chip de onde os dados estão vira só a bolinha */
+  .top-dir:has(.top-voltar:not([hidden])) .top-modo{font-size:0;gap:0;padding:0;width:30px;height:30px;justify-content:center}
+  .sel-barra.ativa{flex-wrap:wrap;row-gap:6px}
+  .sel-barra.ativa .sel-acoes{margin-left:auto}
+}
