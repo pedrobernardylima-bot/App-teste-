@@ -3,6 +3,12 @@
 App de finanças pessoais para iPhone (e qualquer navegador) com:
 
 - **Lançamento manual** de entradas e saídas, com categoria, conta/cartão e data.
+- **Repetir no próximo mês**: na aba Lançamentos, marque um ou mais lançamentos e toque em Repetir, ou abra um
+  lançamento e toque em "Repetir no próximo mês". A cópia entra no mesmo dia do mês seguinte. O que já está lá (mesma
+  descrição, valor e conta) não é repetido, e parcelas ficam de fora porque as próximas já vêm da compra parcelada.
+- **Voltar**: o botão Voltar no topo desfaz a última ação (lançar, editar, excluir, repetir, importar, mudar orçamento,
+  regras, categorias ou patrimônio). Toque de novo para desfazer a anterior; no computador, Ctrl+Z (Cmd+Z no Mac) faz
+  o mesmo. O histórico vale enquanto o app está aberto.
 - **Importar extrato (OFX ou CSV)**: na aba Lançamentos, no formulário Lançar ou em Ajustes. Lê o OFX dos bancos
   (conta e cartão) e CSV de faturas e planilhas (escolha das colunas, lembrada para o próximo arquivo do mesmo banco).
   Mostra uma prévia com categoria sugerida; pagamentos de fatura e lançamentos parecidos vêm desmarcados, e importar

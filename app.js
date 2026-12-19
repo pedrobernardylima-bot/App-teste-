@@ -17,13 +17,59 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.19.0';
+const VERSAO = '2.20.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let conf = lerConf();
-let store = criarStore(conf);
+
+/*
+ * Voltar: cada ação da pessoa (um toque, uma escolha, um envio) abre um passo. O que essa ação grava guarda,
+ * antes, a versão anterior de cada lançamento e dos ajustes; "Voltar" regrava essas versões e apaga o que ela criou.
+ * Gravações automáticas (avisos processados ao abrir o app) não entram.
+ */
+const hist = { passos: [], aberto: null, ate: 0, pausa: 0, tx: new Map(), prefs: '{}' };
+const abrirPasso = () => { hist.aberto = null; hist.ate = Date.now() + 30000; };
+function passoAtual() {
+  if (hist.pausa || Date.now() > hist.ate) return null;
+  if (!hist.aberto) {
+    hist.aberto = { tx: new Map(), prefs: undefined };
+    hist.passos.push(hist.aberto);
+    if (hist.passos.length > 30) hist.passos.shift();
+  }
+  return hist.aberto;
+}
+/** Fotografa o que está gravado: é daqui que sai a "versão anterior" de cada passo. */
+function fotografar() { hist.tx = new Map(st.tx.map(t => [t.id, JSON.stringify(t)])); hist.prefs = JSON.stringify(st.prefs); }
+function comHistorico(s) {
+  if (s.__hist) return s;
+  s.__hist = true;
+  const o = { salvar: s.salvarTransacoes.bind(s), um: s.salvarTransacao.bind(s), excluir: s.excluirTransacoes.bind(s), excluirUm: s.excluirTransacao.bind(s), prefs: s.salvarPrefs.bind(s) };
+  let dentro = 0; // o armazenamento local salva um por um: só a chamada de fora registra
+  const antes = ids => { const p = passoAtual(); if (p) for (const id of ids) if (!p.tx.has(id)) p.tx.set(id, hist.tx.get(id) ?? null); };
+  const embrulhar = (fn, registrar, depois) => async (...a) => {
+    if (dentro) return fn(...a);
+    dentro++;
+    try { registrar(...a); const r = await fn(...a); depois(...a); return r; }
+    finally { dentro--; atualizarVoltar(); }
+  };
+  const gravou = l => { for (const t of l) hist.tx.set(t.id, JSON.stringify({ ...JSON.parse(hist.tx.get(t.id) || '{}'), ...t })); };
+  const saiu = ids => { for (const id of ids) hist.tx.delete(id); };
+  // cada método chama o original; quando um chama o outro por dentro, o de dentro passa direto
+  s.salvarTransacoes = embrulhar(o.salvar, l => antes(l.map(t => t.id)), gravou);
+  s.salvarTransacao = embrulhar(o.um, t => antes([t.id]), t => gravou([t]));
+  s.excluirTransacoes = embrulhar(o.excluir, ids => antes(ids), saiu);
+  s.excluirTransacao = embrulhar(o.excluirUm, id => antes([id]), id => saiu([id]));
+  s.salvarPrefs = embrulhar(o.prefs, p => {
+    const novo = JSON.stringify(p);
+    if (novo === hist.prefs) return;
+    const passo = passoAtual();
+    if (passo && passo.prefs === undefined) passo.prefs = hist.prefs;
+  }, p => { hist.prefs = JSON.stringify(p); });
+  return s;
+}
+let store = comHistorico(criarStore(conf));
 
 const st = {
   mes: mesISO(),
@@ -71,7 +117,8 @@ async function carregar({ silencioso = false } = {}) {
     };
     if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
     if (caps.some(c => c.status === 'pendente')) {
-      const r = await processarPendentes(store, st.prefs, st.tx);
+      hist.pausa++;
+      const r = await processarPendentes(store, st.prefs, st.tx).finally(() => hist.pausa--);
       if (r.lancadas || r.revisar || r.ignoradas) {
         [st.tx, st.caps] = await Promise.all([store.listarTransacoes(), store.listarCapturas()]);
         if (r.lancadas) toast(`${numero(r.lancadas)} ${r.lancadas === 1 ? 'lançamento capturado' : 'lançamentos capturados'} automaticamente`);
@@ -79,6 +126,7 @@ async function carregar({ silencioso = false } = {}) {
       }
     }
     st.estado = 'ok'; st.erro = '';
+    fotografar();
   } catch (e) {
     st.estado = 'erro'; st.erro = e.message || String(e);
     if (!silencioso) toast(st.erro, true);
@@ -93,12 +141,98 @@ async function salvarPrefs() {
 
 function trocarStore(novaConf) {
   conf = novaConf; salvarConf(conf);
-  store = criarStore(conf);
+  store = comHistorico(criarStore(conf));
+  hist.passos = []; hist.aberto = null; // outro lugar de dados: o histórico do anterior não vale aqui
   st.token = '';
   return carregar();
 }
 
 // ------------------------------------------------------------ interface comum
+
+/** "exclusão de 2 lançamentos e mudança no orçamento": o que o passo fez, para o botão e o aviso. */
+function descreverPasso(p) {
+  let cri = 0, exc = 0, alt = 0;
+  for (const [id, v] of p.tx) { if (v === null) { if (hist.tx.has(id)) cri++; } else if (!hist.tx.has(id)) exc++; else if (hist.tx.get(id) !== v) alt++; }
+  const n = (k, txt) => `${txt} de ${numero(k)} ${k === 1 ? 'lançamento' : 'lançamentos'}`;
+  const partes = [cri && n(cri, 'inclusão'), exc && n(exc, 'exclusão'), alt && n(alt, 'alteração')].filter(Boolean);
+  if (p.prefs !== undefined && !partes.length) {
+    const a = JSON.parse(p.prefs), b = JSON.parse(hist.prefs);
+    const mudou = k => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
+    partes.push(mudou('orcamento') || mudou('orcamentoMes') ? 'mudança no orçamento' : mudou('patrimonio') ? 'mudança no patrimônio'
+      : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : 'mudança nos ajustes');
+  }
+  return partes.join(' e ') || 'última ação';
+}
+/** Tira do fim da pilha os passos que não mudaram nada (ex.: salvar sem alterar). */
+function limparPassosVazios() {
+  while (hist.passos.length) {
+    const p = hist.passos.at(-1);
+    const algo = (p.prefs !== undefined && p.prefs !== hist.prefs) || [...p.tx].some(([id, v]) => (v === null ? hist.tx.has(id) : hist.tx.get(id) !== v));
+    if (algo) break;
+    hist.passos.pop(); if (hist.aberto === p) hist.aberto = null;
+  }
+}
+function atualizarVoltar() {
+  const b = $('#btnVoltar');
+  if (!b) return;
+  limparPassosVazios();
+  const p = hist.passos.at(-1);
+  b.hidden = !p;
+  if (p) { const d = `Voltar: desfazer ${descreverPasso(p)}`; b.title = d; b.setAttribute('aria-label', d); }
+}
+async function desfazer() {
+  limparPassosVazios();
+  const p = hist.passos.pop();
+  if (hist.aberto === p) hist.aberto = null;
+  if (!p) { toast('Nada para desfazer.'); return; }
+  const desc = descreverPasso(p);
+  hist.pausa++;
+  try {
+    const apagar = [], voltar = [];
+    for (const [id, v] of p.tx) {
+      if (v === null) { if (hist.tx.has(id)) apagar.push(id); }
+      else if (hist.tx.get(id) !== v) voltar.push(JSON.parse(v));
+    }
+    if (apagar.length) await store.excluirTransacoes(apagar);
+    if (voltar.length) {
+      // no aparelho a gravação mescla campos: apaga antes para voltar exatamente como era
+      if (store instanceof LocalStore) await store.excluirTransacoes(voltar.map(t => t.id));
+      await store.salvarTransacoes(voltar);
+    }
+    if (p.prefs !== undefined) await store.salvarPrefs(JSON.parse(p.prefs));
+    st.sel.clear();
+    await carregar({ silencioso: true });
+    toast(`Desfeito: ${desc}`);
+  } catch (e) {
+    hist.passos.push(p); // não deu: o passo continua para tentar de novo
+    toast(e.message, true);
+  } finally { hist.pausa--; atualizarVoltar(); }
+}
+
+/** Copia os lançamentos para o mês seguinte (mesmo dia), sem repetir o que já está lá e sem mexer em parcelas. */
+async function repetirProximoMes(alvo) {
+  const chave = t => `${semAcento(descBase(t.descricao || t.categoria || ''))}|${arred(t.valor)}|${t.conta || ''}`;
+  const novos = [];
+  let parc = 0, ja = 0;
+  for (const t of alvo) {
+    if (t.serie_id && t.recorrencia !== 'mensal') { parc++; continue; }
+    const data = somarMesesData(t.data, 1), m = data.slice(0, 7);
+    if (st.tx.some(x => x.data.startsWith(m) && chave(x) === chave(t))) { ja++; continue; }
+    novos.push({ id: gerarId(), data, descricao: t.descricao || '', valor: t.valor, categoria: t.categoria, conta: t.conta || '', pagamento: t.pagamento || null, origem: 'manual', captura_id: null });
+  }
+  const fora = [parc && `${numero(parc)} ${parc === 1 ? 'parcela ficou' : 'parcelas ficaram'} de fora (as próximas já vêm da compra parcelada)`,
+    ja && `${numero(ja)} já ${ja === 1 ? 'estava' : 'estavam'} no mês seguinte`].filter(Boolean).join('; ');
+  if (!novos.length) { toast(`Nada repetido: ${fora}.`, true); return false; }
+  try {
+    await store.salvarTransacoes(novos);
+    st.sel.clear();
+    await carregar({ silencioso: true });
+    const meses = [...new Set(novos.map(t => t.data.slice(0, 7)))];
+    toast(`${numero(novos.length)} ${novos.length === 1 ? 'lançamento repetido' : 'lançamentos repetidos'} ${meses.length === 1 ? `em ${nomeMes(meses[0])}` : 'no mês seguinte'}${fora ? `; ${fora}` : ''}.`, false,
+      meses.length === 1 && meses[0] !== st.mes ? { rot: 'Ver', fn: () => { st.mes = meses[0]; render(); window.scrollTo({ top: 0 }); } } : null);
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
+}
 
 function toast(msg, erro = false, acao = null) {
   const t = $('#toast');
@@ -156,6 +290,7 @@ function restaurarRascunhos() {
 
 function render() {
   atualizarChip();
+  atualizarVoltar();
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
   const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
@@ -1046,6 +1181,7 @@ function renderLista() {
       <label class="sel-todos"><input type="checkbox" data-sel-todos ${marcaTodos(l.map(t => t.id))} aria-label="Selecionar todos os ${numero(l.length)} lançamentos da lista"><span id="selInfo"></span></label>
       <span class="sel-acoes">
         <button class="btn btn-peq" data-acao="sel-limpar" id="selLimpar">Limpar</button>
+        <button class="btn btn-peq" data-acao="sel-repetir" id="selRepetir" title="Repetir no próximo mês"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>Repetir<span class="so-largo"> no próximo mês</span></button>
         <button class="btn btn-peq btn-perigo" data-acao="sel-excluir" id="selExcluir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>Excluir</button>
       </span>
     </div>
@@ -1195,6 +1331,7 @@ function atualizarSel() {
   $('#selExcluir').disabled = !sel.length;
   $('#selExcluir').lastChild.textContent = sel.length ? `Excluir ${numero(sel.length)}` : 'Excluir';
   $('#selLimpar').hidden = !sel.length;
+  $('#selRepetir').hidden = !sel.length;
 }
 
 /** Marca ou desmarca e acerta as caixas de "todos" sem redesenhar a lista. */
@@ -1224,10 +1361,7 @@ async function excluirSelecionados() {
     await carregar({ silencioso: true });
     toast(`${numero(alvo.length)} ${alvo.length === 1 ? 'lançamento excluído' : 'lançamentos excluídos'}`, false, {
       rot: 'Desfazer',
-      fn: async () => {
-        try { await store.salvarTransacoes(alvo); await carregar({ silencioso: true }); toast(alvo.length === 1 ? 'Lançamento restaurado' : `${numero(alvo.length)} lançamentos restaurados`); }
-        catch (e) { toast(e.message, true); }
-      },
+      fn: () => desfazer(),
     });
   } catch (e) { toast(e.message, true); }
 }
@@ -1637,6 +1771,7 @@ function abrirForm({ t = null, previaCap = null, captura = null, foto = null } =
   $('#listaContas').innerHTML = [...new Set(st.tx.map(x => x.conta).filter(Boolean))].slice(0, 30).map(c => `<option value="${esc(c)}">`).join('');
   $('#txTitulo').textContent = t ? 'Editar lançamento' : captura ? 'Conferir aviso' : foto !== null ? 'Conferir foto' : 'Novo lançamento';
   $('#txExcluir').hidden = !t;
+  $('#txRepetir').hidden = !t || !!(t.serie_id && t.recorrencia !== 'mensal'); // parcela: as próximas já vêm da compra
   // repetição só ao criar um lançamento manual; escopo só ao editar parte de uma série
   // lançamento antigo sem forma de pagamento fica sem nada marcado
   const textoCap = captura?.texto || foto;
@@ -2005,6 +2140,7 @@ const acoes = {
     const inp = $('#arqExtrato'); inp.value = ''; inp.click();
   },
   'sel-excluir': () => excluirSelecionados(),
+  'sel-repetir': () => repetirProximoMes(st.tx.filter(t => st.sel.has(t.id))),
   // marca todos menos um em cada grupo: fica o lançado à mão (ou o mais antigo)
   'dup-repetidos': b => {
     const g = duplicadosDoMes()[Number(b.dataset.g)];
@@ -2517,6 +2653,16 @@ function iniciar() {
   $('#fotoBtnArquivo').addEventListener('click', () => $('#fotoArquivo').click());
   for (const id of ['#fotoCamera', '#fotoArquivo']) $(id).addEventListener('change', e => { const a = e.target.files?.[0]; e.target.value = ''; if (a) lerFoto(a); });
   $('#txExcluir').addEventListener('click', excluirForm);
+  $('#txRepetir').addEventListener('click', async () => { const t = formCtx?.t; if (t && await repetirProximoMes([t])) $('#dlgTx').close(); });
+  $('#btnVoltar').addEventListener('click', () => desfazer());
+  // cada gesto da pessoa abre um passo novo do Voltar (o próprio Voltar não conta)
+  for (const ev of ['pointerdown', 'click', 'change', 'submit', 'keydown']) {
+    document.addEventListener(ev, e => { if (!e.target.closest?.('#btnVoltar, .toast')) abrirPasso(); }, true);
+  }
+  document.addEventListener('keydown', e => {
+    const campo = e.target.closest?.('input, textarea, select, [contenteditable]');
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !campo && !document.querySelector('dialog[open]')) { e.preventDefault(); desfazer(); }
+  });
   $('#formTx').addEventListener('submit', salvarForm);
   // sugere a categoria enquanto digita, até a pessoa escolher uma
   const sugerir = () => {

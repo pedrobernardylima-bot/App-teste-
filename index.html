@@ -26,7 +26,10 @@
         <h1 id="mesNome">…</h1>
         <button class="top-seta" id="mesProx" aria-label="Próximo mês">›</button>
       </div>
-      <button class="top-modo" id="modoChip" title="Onde os dados estão guardados"></button>
+      <div class="top-dir">
+        <button class="top-voltar" id="btnVoltar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Voltar</span></button>
+        <button class="top-modo" id="modoChip" title="Onde os dados estão guardados"></button>
+      </div>
     </div>
   </header>
 
@@ -109,6 +112,7 @@
       <label class="check" id="txLembrarWrap" hidden><input type="checkbox" name="lembrar"> <span id="txLembrarTxt"></span></label>
       <p class="tx-origem" id="txOrigem" hidden></p>
       <p class="erro-campo" id="txErro" role="alert" hidden></p>
+      <button type="button" class="btn btn-repetir" id="txRepetir" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>Repetir no próximo mês</button>
       <div class="sheet-acoes">
         <button type="button" class="btn btn-perigo" id="txExcluir" hidden>Excluir</button>
         <button type="submit" class="btn btn-prim" id="txSalvar">Salvar</button>
