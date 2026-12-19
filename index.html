@@ -17,6 +17,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="app.css">
+  <script>/* tema antes da primeira pintura (escolha em Ajustes → Aparência; vale para este aparelho) */
+    try { var t = localStorage.getItem('fin:tema') || 'claro'; if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro';
+      document.documentElement.dataset.tema = t; if (t === 'escuro') document.querySelector('meta[name=theme-color]').content = '#0F1513'; } catch (e) {}</script>
 </head>
 <body>
   <header class="top">

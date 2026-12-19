@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.26.0';
+const VERSAO = '2.27.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -577,6 +577,20 @@ function renderResumo() {
 // cores categóricas em ordem fixa (validadas contra fundo branco); verde e vermelho ficam para entrada/saída
 const CORES_PIZZA = ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#6A4CE2', '#0F8FA6'];
 const COR_OUTRAS = '#A3AEBD';
+// ---- aparência: claro, escuro ou igual ao aparelho (guardado neste aparelho, não na nuvem)
+const LS_TEMA = 'fin:tema';
+const lerTema = () => { try { const t = localStorage.getItem(LS_TEMA); return ['claro', 'escuro', 'auto'].includes(t) ? t : 'claro'; } catch { return 'claro'; } };
+const escuroDoAparelho = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+function aplicarTema() {
+  const t = lerTema(), r = t === 'auto' ? (escuroDoAparelho() ? 'escuro' : 'claro') : t;
+  const mudou = document.documentElement.dataset.tema !== r;
+  document.documentElement.dataset.tema = r;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', r === 'escuro' ? '#0F1513' : '#F8F9F6');
+  return mudou;
+}
+// modo escuro: os mesmos tons, ajustados para o fundo escuro (validados contra #18201D)
+const CORES_ESCURO = new Map([['#257DE0', '#3B8BEA'], ['#00B894', '#00A884'], ['#F2A600', '#C98A00'], ['#EE7FAC', '#DE6A9A'], ['#6A4CE2', '#8466F0'], ['#0F8FA6', '#1597B0']]);
+const corTema = c => (document.documentElement.dataset.tema === 'escuro' && CORES_ESCURO.get(c)) || c;
 
 /**
  * Gráfico de pizza com legenda (nome, valor, %).
@@ -589,7 +603,7 @@ function pizzaHTML(itens, total, { id = 'pizza', acao = 'filtrar-cat', cores = n
   const top = corta ? itens.slice(0, maxF) : itens;
   const resto = corta ? itens.slice(maxF) : [];
   const somaResto = arred(resto.reduce((s, [, v]) => s + v, 0));
-  const fatias = top.map(([c, v], i) => ({ c, v, cor: cores?.[i] || CORES_PIZZA[i] }));
+  const fatias = top.map(([c, v], i) => ({ c, v, cor: corTema(cores?.[i] || CORES_PIZZA[i]) }));
   if (resto.length) fatias.push({ c: `Outras (${resto.length})`, v: somaResto, cor: COR_OUTRAS, outras: true });
   const soma = fatias.reduce((s, f) => s + f.v, 0) || 1;
   const tot = total || soma;
@@ -1673,6 +1687,14 @@ function renderAjustes() {
       <h2 class="sec">Você</h2>
       <label class="campo"><span>Como podemos te chamar?</span><input id="cfNome" maxlength="30" autocomplete="given-name" placeholder="Seu nome ou apelido" value="${esc(nomeUsuario())}"></label>
       <p class="nota">Aparece nos avisos, nas confirmações e nas instruções do app.</p>
+    </section>
+
+    <section class="card meia">
+      <h2 class="sec">Aparência</h2>
+      <div class="seg seg3" role="radiogroup" aria-label="Aparência">
+        ${[['claro', 'Claro'], ['escuro', 'Escuro'], ['auto', 'Igual ao aparelho']].map(([v, r]) => `<label class="seg-op seg-modo"><input type="radio" name="tema" value="${v}" ${lerTema() === v ? 'checked' : ''}><span>${r}</span></label>`).join('')}
+      </div>
+      <p class="nota">Vale para este aparelho. "Igual ao aparelho" segue o modo claro ou escuro do celular ou do computador.</p>
     </section>
 
     <section class="card meia" id="cardNuvem">
@@ -3119,6 +3141,9 @@ function ligarImp() {
 // ------------------------------------------------------------ inicialização
 
 function iniciar() {
+  aplicarTema();
+  // "Igual ao aparelho": acompanha quando o celular troca entre claro e escuro
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (lerTema() === 'auto' && aplicarTema()) render(); }); } catch { /* navegador antigo */ }
   const h = location.hash.slice(1);
   if (ABAS.includes(h)) st.aba = h;
 
@@ -3277,6 +3302,12 @@ function iniciar() {
   });
   // regras de categoria: o quadro lembra se a pessoa abriu (adicionar ou remover redesenha a tela)
   view.addEventListener('toggle', e => { if (e.target.id === 'dobraRegras') st.regrasAbertas = e.target.open; }, true);
+  // aparência: troca na hora e redesenha (os gráficos usam tons próprios no escuro)
+  view.addEventListener('change', e => {
+    if (e.target.name !== 'tema') return;
+    try { localStorage.setItem(LS_TEMA, e.target.value); } catch { /* ignora */ }
+    aplicarTema(); render();
+  });
   view.addEventListener('change', async e => {
     if (e.target.id !== 'cfNome') return;
     if (await salvarNome(e.target.value)) { e.target.value = nomeUsuario(); toast(nomeUsuario() ? 'Nome salvo' : 'Nome apagado'); }

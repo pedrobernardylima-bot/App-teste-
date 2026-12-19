@@ -6,12 +6,37 @@
   --ouro:#D4A537; --ouro-s:#F8EFD8; /* dourado só como preenchimento (com texto marinho): como texto no branco não tem contraste */
   --pos:#3F7D20; --pos-s:#EEF6E8; --neg:#BE123C; --neg-s:#FFF1F3; /* entrada em verde-folha: o esmeralda é dos botões */
   --amb:#B45309; --amb-s:#FFFBEB; --ink:#14213D;
+  --on-accent:#FFFFFF; --marinho:#14213D; --top-bg:rgba(248,249,246,.92);
   --b:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
   --m:'JetBrains Mono',ui-monospace,'SF Mono',monospace;
   --gut:max(16px, env(safe-area-inset-left));
   --tabs-h:62px;
   color-scheme:light;
 }
+/* modo escuro (Ajustes → Aparência): os mesmos papéis de cor, com tons próprios para fundo escuro */
+:root[data-tema=escuro]{
+  --bg:#0F1513; --surface:#18201D; --fg:#E3E9E5; --titulo:#F0F4F1; --muted:#A3B0AA; --faint:#7A8881;
+  --line:#2A3530; --line2:#212A26;
+  --accent:#3DBE8E; --accent-s:#163A2D; --on-accent:#06140E;
+  --ouro-s:#3A3018;
+  --pos:#86C866; --pos-s:#1B2C14; --neg:#FB7A93; --neg-s:#3A1820;
+  --amb:#F2A33A; --amb-s:#33240F; --ink:#2B3833;
+  --top-bg:rgba(15,21,19,.9); --on-amb:#1A1206;
+  color-scheme:dark;
+}
+[data-tema=escuro] .dup-alta .dia-lista{border-color:#5A3A22}
+[data-tema=escuro] .etq.imp-etq-parc{background:#2A2450;color:#B9A8FF}
+[data-tema=escuro] .etq.imp-etq-estorno{background:#3A2614;color:#F5B27A}
+[data-tema=escuro] .btn-perigo,[data-tema=escuro] .pn-est-crit{border-color:#5A2330}
+[data-tema=escuro] .pn-dia-ent,[data-tema=escuro] .pn-leg-ent{border-color:#2E4A22}
+[data-tema=escuro] .pn-dia-sai,[data-tema=escuro] .pn-leg-sai{border-color:#5A2330}
+[data-tema=escuro] .cartao:not(.cartao-sem):not(.cartao-add){box-shadow:0 0 0 1px rgba(255,255,255,.08),0 8px 18px -12px rgba(0,0,0,.7)}
+[data-tema=escuro] .sheet::backdrop,[data-tema=escuro] .inicio::backdrop{background:rgba(0,0,0,.6)}
+[data-tema=escuro] .toast{box-shadow:0 0 0 1px rgba(255,255,255,.1)}
+[data-tema=escuro] .toast.erro{background:#9F1239}
+[data-tema=escuro] .ini-passo.feito .ini-num{color:var(--on-accent)}
+[data-tema=escuro] .seg input:checked+span{background:#2E3B36}
+[data-tema=escuro] .card,[data-tema=escuro] .sheet{box-shadow:none}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 var(--b);
@@ -24,7 +49,7 @@ code{font-family:var(--m);font-size:.88em;background:var(--bg);padding:1px 5px;b
 .cod code,code.cod{padding:8px 10px}
 
 /* ---------- topo ---------- */
-.top{position:sticky;top:0;z-index:20;background:rgba(248,249,246,.92);
+.top{position:sticky;top:0;z-index:20;background:var(--top-bg);
   -webkit-backdrop-filter:saturate(1.4) blur(12px);backdrop-filter:saturate(1.4) blur(12px);
   border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
 .top-in{max-width:860px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;
@@ -256,7 +281,7 @@ div.pz-item{cursor:default}
 .filtros{display:flex;gap:6px;overflow-x:auto;margin:-4px 0 12px;padding-bottom:2px;scrollbar-width:none}
 .chip{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;
   padding:5px 11px;font-size:12.5px;font-weight:600;white-space:nowrap}
-.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 /* filtro Crédito: um cartão por conta importada, com o total do mês */
 .cartoes-cab{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;margin:2px 4px 8px}
 .cartoes-cab>span:first-child{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--titulo)}
@@ -378,7 +403,7 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 
 .btn{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:12px;padding:10px 16px;
   font-weight:600;font-size:14px;min-height:42px}
-.btn-prim{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn-prim{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .btn-perigo{color:var(--neg);border-color:#FBCFD7;background:var(--surface)}
 .btn-peq{padding:6px 12px;min-height:34px;font-size:13px;border-radius:10px}
 .btn:disabled{opacity:.55}
@@ -424,9 +449,9 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 @media (max-width:380px){ .tab{font-size:9.5px;letter-spacing:-.025em} }
 @media (max-width:340px){ .tab{font-size:8.8px;letter-spacing:-.035em} }
 .tab-badge{position:absolute;top:7px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
-  background:var(--amb);color:#fff;font-size:10.5px;line-height:18px;text-align:center}
+  background:var(--amb);color:var(--on-amb,#fff);font-size:10.5px;line-height:18px;text-align:center}
 .fab{position:fixed;z-index:25;right:max(16px, env(safe-area-inset-right));bottom:calc(var(--tabs-h) + 14px + env(safe-area-inset-bottom));
-  border:0;border-radius:16px;background:var(--ouro);color:var(--titulo);font-weight:700;font-size:15px;padding:13px 18px;
+  border:0;border-radius:16px;background:var(--ouro);color:var(--marinho);font-weight:700;font-size:15px;padding:13px 18px;
   box-shadow:0 10px 24px -8px rgba(160,118,20,.55);display:flex;align-items:center;gap:6px}
 /* some ao rolar para baixo (não cobre o conteúdo); volta ao rolar para cima, no topo e no fim da página */
 .fab{transition:transform .25s ease,opacity .2s ease}

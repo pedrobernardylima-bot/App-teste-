@@ -36,6 +36,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   total de compras no crédito do mês e quantos lançamentos. Tocar num cartão mostra só os lançamentos dele; tocar de
   novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e, se quiser, os 4
   últimos números).
+- **Modo escuro**: em Ajustes → Aparência, escolha Claro, Escuro ou "Igual ao aparelho" (segue o modo do celular ou do
+  computador, inclusive quando ele troca sozinho à noite). A escolha vale para o aparelho e o app já abre no tema certo.
+  No escuro, os gráficos usam tons próprios, conferidos para fundo escuro.
 - **Toda compra no crédito em um cartão**: no lançamento à mão, ao escolher "Cartão de crédito" o campo Conta vira
   Cartão, com os cartões do app (importados ou cadastrados) e "＋ Adicionar cartão…"; sem cartão, a compra não é salva.
   O app sugere o último cartão usado. Compra parcelada fica no mesmo cartão em todas as parcelas: trocar o cartão de
