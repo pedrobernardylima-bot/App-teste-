@@ -4,6 +4,9 @@
 import { compacto } from './format.js';
 import { marcas } from './grafico.js';
 
+/** Cor do tema (variável do CSS), com reserva para quando a página ainda não tem estilo. */
+const corVar = (n, reserva) => (typeof getComputedStyle === 'function' && getComputedStyle(document.documentElement).getPropertyValue(n).trim()) || reserva;
+
 const NS = 'http://www.w3.org/2000/svg';
 
 function base(el, W, H, aria) {
@@ -125,8 +128,8 @@ export function desenharLinha(el, o) {
   const defs = add('defs', {});
   const gid = `g${Math.random().toString(36).slice(2, 8)}`;
   const grad = add('linearGradient', { id: gid, x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
-  add('stop', { offset: '0', 'stop-color': '#0E7490', 'stop-opacity': '.18' }, grad);
-  add('stop', { offset: '1', 'stop-color': '#0E7490', 'stop-opacity': '0' }, grad);
+  add('stop', { offset: '0', 'stop-color': corVar('--accent', '#11694F'), 'stop-opacity': '.18' }, grad);
+  add('stop', { offset: '1', 'stop-color': corVar('--accent', '#11694F'), 'stop-opacity': '0' }, grad);
   for (const t of ticks) {
     if (t !== 0) add('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'graf-grade' });
     add('text', { x: padL - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'graf-eixo', 'font-size': fonte }).textContent = o.fmtEixo(t);
@@ -155,7 +158,7 @@ export function desenharLinha(el, o) {
   const z = idx.at(-1), vz = o.valores[z];
   add('circle', { cx: x(z), cy: y(vz), r: 4.5, class: cheios !== idx ? 'pn-ponto-vazio' : 'graf-ponto' });
   const fim = add('text', { x: x(z), y: y(vz) - 11, 'text-anchor': 'end', class: 'graf-fim', 'font-size': fonte + 1 });
-  fim.setAttribute('fill', vz < 0 ? '#BE123C' : vz > 0 ? '#047857' : '#0C1A28');
+  fim.setAttribute('fill', vz < 0 ? corVar('--neg', '#BE123C') : vz > 0 ? corVar('--pos', '#3F7D20') : corVar('--fg', '#1D2430'));
   fim.textContent = o.fmtFim(vz);
   if (o.animar && linha.getTotalLength) { el.style.setProperty('--len', linha.getTotalLength()); el.classList.add('anim'); } else el.classList.remove('anim');
 
