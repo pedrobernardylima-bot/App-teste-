@@ -16,10 +16,11 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
 - **Filtro por importação**: na aba Lançamentos, "Por importação" lista os arquivos importados (o mais novo primeiro)
   e mostra só os lançamentos daquele arquivo, de todos os meses, em ordem cronológica, com as parcelas que ele agendou.
-- **Conferência arquivo × app**: no filtro "Por importação", o app mostra o total do arquivo, o total que essas linhas
-  somam no app hoje e a diferença, com cada linha que a explica: não importada (pagamento de fatura, possível duplicidade,
-  repetida ou desmarcada), já existia com outro valor, agendada, editada ou excluída depois. Vale para arquivos
-  importados a partir da versão 2.17.
+- **Conferência com a fatura**: no filtro "Por importação", o app mostra o total de despesas daquela fatura no app
+  (parcelas que já estavam no app + o que foi importado agora, com estornos descontados), que tem que ser igual ao
+  total da fatura no app do banco. Dá para digitar o total do banco: o app diz se bate ou qual é a diferença e, quando
+  uma linha sozinha explica, qual é. Pagamento de fatura, linhas não importadas, excluídas depois e parcelas futuras
+  ficam em "Fora desta conta". Vale para arquivos importados a partir da versão 2.17.
 - **Estorno de compra parcelada**: um crédito do mesmo lugar no valor das parcelas já cobradas indica compra cancelada:
   o app não agenda as próximas parcelas e exclui as que já estavam agendadas (dá para desmarcar na importação). Estorno
   do valor total mantém as parcelas, que continuam vindo na fatura. "Pagamentos Validos Normais" conta como pagamento de fatura.

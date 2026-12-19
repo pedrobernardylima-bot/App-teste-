@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.17.0';
+const VERSAO = '2.18.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1076,76 +1076,89 @@ function importacaoSel() {
   return l.find(x => x.id === st.impSel) || l[0] || null;
 }
 /**
- * Conferência "arquivo × app" de uma importação: cada linha do arquivo contribui (valor no app hoje − valor no arquivo).
- * A soma das contribuições é exatamente a diferença entre o total do app e o do arquivo.
+ * Conferência com a fatura: o que esta importação deixou contando como despesa no app hoje, separado entre
+ * o que já estava no app (parcelas agendadas antes, lançamentos existentes) e o que entrou agora.
+ * Esse total tem que ser igual ao total da fatura no app do banco; o resto do arquivo fica em "fora desta conta".
  */
 function conferencia(ui) {
   const porId = new Map(st.tx.map(t => [t.id, t]));
   const usados = new Set();
-  const itens = [];
-  let arq = 0, app = 0;
+  const ja = [], novo = [], nao = [], pagto = [], excl = [];
   for (const l of ui.linhas) {
-    arq += l.v;
     const repetida = l.id && usados.has(l.id); // duas linhas do arquivo apontando para o mesmo lançamento
     const t = l.id && !repetida ? porId.get(l.id) : null;
     if (l.id) usados.add(l.id);
-    const vApp = t ? t.valor : 0;
-    app += vApp;
-    const efeito = arred(vApp - l.v);
-    let tipo, motivo = '';
-    if (repetida) { tipo = 'nao'; motivo = 'outra linha do arquivo já corresponde ao mesmo lançamento'; }
-    else if (!l.id) {
-      tipo = 'nao';
-      motivo = l.s === 'fatura' ? 'pagamento de fatura' : l.s === 'parecido' ? 'possível duplicidade' : l.s === 'repetido' ? 'repetida no arquivo' : 'desmarcada na importação';
+    const notas = [];
+    if (repetida) { nao.push({ l, v: l.v, notas: ['outra linha do arquivo já corresponde ao mesmo lançamento'] }); continue; }
+    if (!l.id) {
+      if (l.s === 'fatura') { pagto.push({ l, v: l.v, notas }); continue; }
+      let m = l.s === 'parecido' ? 'possível duplicidade' : l.s === 'repetido' ? 'repetida no arquivo' : 'desmarcada na importação';
       const d = l.dup && porId.get(l.dup);
-      if (d) motivo += ` (no app: ${d.descricao || d.categoria}, ${dataCurta(d.data)}, ${moedaSinal(d.valor)})`;
-    } else if (!t) { tipo = 'excluida'; motivo = 'excluída depois da importação'; }
-    else if (Math.abs(efeito) >= 0.005) {
-      if (Math.abs(t.valor - l.va) < 0.005) { tipo = l.s === 'existe' ? 'existia' : 'agendada'; motivo = l.s === 'existe' ? `já estava no app com ${moedaSinal(t.valor)}` : `parcela agendada com ${moedaSinal(t.valor)}`; }
-      else { tipo = 'editada'; motivo = `editada depois: ${moedaSinal(l.va)} → ${moedaSinal(t.valor)}`; }
-    } else if (l.s === 'existe' || l.s === 'agendada') { tipo = l.s === 'existe' ? 'existia' : 'agendada'; motivo = l.s === 'existe' ? 'já estava no app' : 'era parcela agendada; a fatura confirmou'; }
-    else tipo = 'ok';
-    // mesmo valor, mas fora do mês da importação ou com data futura: o total bate, o saldo do mês não
-    const avisos = [];
-    if (t && ui.mes && !t.data.startsWith(ui.mes)) avisos.push(`está em ${nomeMes(t.data.slice(0, 7))}`);
-    if (t && t.data > hojeISO()) avisos.push('data depois de hoje: conta como agendado');
-    itens.push({ l, t, efeito, tipo, motivo, avisos });
+      if (d) m += ` (no app: ${d.descricao || d.categoria}, ${dataCurta(d.data)}, ${moedaSinal(d.valor)})`;
+      nao.push({ l, v: l.v, notas: [m] });
+      continue;
+    }
+    if (!t) { excl.push({ l, v: l.v, notas: ['excluída depois da importação'] }); continue; }
+    if (l.va !== undefined && Math.abs(t.valor - l.va) >= 0.005) notas.push(`editada depois: era ${moedaSinal(l.va)}`);
+    if (l.s === 'existe' || l.s === 'agendada') notas.push(t.parcela ? `parcela ${t.parcela}/${t.parcelas} lançada antes` : l.s === 'agendada' ? 'agendada antes' : 'já estava no app');
+    if (ui.mes && !t.data.startsWith(ui.mes)) notas.push(`está em ${nomeMes(t.data.slice(0, 7))}`);
+    (l.s === 'existe' || l.s === 'agendada' ? ja : novo).push({ l, t, v: t.valor, notas });
   }
+  const soma = l => arred(-l.reduce((s, x) => s + x.v, 0)); // despesa positiva, crédito abate
   const futs = (ui.futuras || []).map(id => porId.get(id)).filter(Boolean);
-  return { arq: arred(arq), app: arred(app), dif: arred(app - arq), itens, futs, totFut: arred(futs.reduce((s, t) => s + t.valor, 0)) };
+  return { ja, novo, nao, pagto, excl, futs, tJa: soma(ja), tNovo: soma(novo), total: soma([...ja, ...novo]),
+    tFut: soma(futs.map(t => ({ v: t.valor }))) };
 }
 
-const CONF_GRUPOS = [
-  ['nao', 'Não importadas', 'Estão no arquivo e não entraram no app.'],
-  ['excluida', 'Excluídas depois', 'Entraram e foram excluídas mais tarde.'],
-  ['editada', 'Editadas depois', 'O valor mudou no app depois da importação.'],
-  ['existia', 'Já existiam no app', 'O arquivo apontou para um lançamento que já estava lá.'],
-  ['agendada', 'Parcelas que já estavam agendadas', 'A fatura confirmou uma parcela lançada antes.'],
-];
+/** Comparação com o total que a pessoa digitou do app do banco, com um palpite quando uma linha sozinha explica. */
+function confBancoHTML(c, banco) {
+  if (!(banco > 0)) return '<p class="conf-res" id="confBancoRes">Digite o total da fatura que aparece no app do banco para conferir.</p>';
+  const dif = arred(c.total - banco);
+  if (Math.abs(dif) < 0.005) return '<p class="conf-res conf-res-ok" id="confBancoRes"><b>✓ Bate com a fatura do banco.</b></p>';
+  const linhas = [...c.nao, ...c.excl, ...c.ja, ...c.novo];
+  const palpite = linhas.find(x => Math.abs(Math.abs(x.v) - Math.abs(dif)) < 0.015);
+  const onde = palpite && (c.nao.includes(palpite) || c.excl.includes(palpite) ? 'ficou fora desta conta' : 'está contando no app');
+  return `<p class="conf-res conf-res-dif" id="confBancoRes"><b>Diferença de ${moeda(Math.abs(dif))}</b>: o app tem ${dif > 0 ? 'mais' : 'menos'} despesa que o banco.${palpite ? ` É o valor de "${esc(palpite.l.t)}" (${dataCurta(palpite.l.da || palpite.l.d)}, ${moedaSinal(palpite.v)}), que ${onde}.` : ' Veja abaixo o que ficou fora desta conta.'}</p>`;
+}
 
 function conferenciaHTML(ui) {
-  if (!ui.linhas) return `<section class="card conf"><h2 class="sec">Conferência arquivo × app</h2><p class="nota">Disponível para os arquivos importados a partir da versão 2.17. Importe este arquivo de novo para conferir: nada é duplicado.</p></section>`;
+  if (!ui.linhas) return `<section class="card conf"><h2 class="sec">Conferência com a fatura</h2><p class="nota">Disponível para os arquivos importados a partir da versão 2.17. Importe este arquivo de novo para conferir: nada é duplicado.</p></section>`;
   const c = conferencia(ui);
-  const linhaHTML = x => `<li class="conf-l"><span class="conf-d">${dataCurta(x.l.da || x.l.d)}</span><span class="conf-t">${esc(x.l.t || '(sem descrição)')}<small>${esc(x.motivo)}${x.avisos.length ? ` · ${esc(x.avisos.join(' · '))}` : ''}</small></span><span class="conf-v">${moedaSinal(x.l.v)}<small>${x.t ? `no app ${moedaSinal(x.t.valor)}` : 'fora do app'}</small></span><span class="conf-e ${clsValor(x.efeito)}">${Math.abs(x.efeito) < 0.005 ? '—' : moedaSinal(x.efeito)}</span></li>`;
-  const grupos = CONF_GRUPOS.map(([k, tit, sub]) => {
-    const l = c.itens.filter(x => x.tipo === k);
-    if (!l.length) return '';
-    const ef = arred(l.reduce((s, x) => s + x.efeito, 0));
-    return `<details class="conf-g" ${Math.abs(ef) >= 0.005 ? 'open' : ''}><summary><b>${tit}</b> · ${numero(l.length)} ${l.length === 1 ? 'linha' : 'linhas'}<span class="conf-ef ${clsValor(ef)}">${Math.abs(ef) < 0.005 ? 'sem efeito' : moedaSinal(ef)}</span></summary><p class="nota">${sub}</p><ul>${l.map(linhaHTML).join('')}</ul></details>`;
-  }).join('');
-  const fora = c.itens.filter(x => x.tipo === 'ok' && x.avisos.length);
-  const nOk = c.itens.filter(x => x.tipo === 'ok').length;
-  const fecha = Math.abs(c.dif) < 0.005;
+  const valor = v => (v < 0 ? '−' : '') + moeda(Math.abs(v));
+  const lista = l => `<ul>${l.map(x => `<li class="conf-l"><span class="conf-d">${dataCurta(x.t?.data || x.l.da || x.l.d)}</span><span class="conf-t">${esc(x.l.t || '(sem descrição)')}${x.notas.length ? `<small>${esc(x.notas.join(' · '))}</small>` : ''}</span><span class="conf-v ${clsValor(x.v)}">${moedaSinal(x.v)}</span></li>`).join('')}</ul>`;
+  const qtd = (n, um, varios) => `${numero(n)} ${n === 1 ? um : varios}`;
+  const credito = l => arred(l.filter(x => x.v > 0).reduce((s, x) => s + x.v, 0));
+  const parte = (tit, l, sub) => `<details class="conf-p"><summary><span class="conf-p-n"><span class="conf-tit">${tit}</span><small>${sub}</small></span><b>${valor(-l.reduce((s, x) => s + x.v, 0))}</b></summary>${l.length ? lista(l) : '<p class="nota">Nenhuma linha.</p>'}</details>`;
+  const nParc = c.ja.filter(x => x.t.parcela).length; // parcelas lançadas por importações anteriores
+  const cNovo = credito(c.novo);
+  const fora = [
+    c.pagto.length && ['Pagamento de fatura', c.pagto, 'é o pagamento da fatura anterior, não é despesa'],
+    c.nao.length && ['Não importados', c.nao, 'estão no arquivo e não entraram no app'],
+    c.excl.length && ['Excluídos depois', c.excl, 'entraram e foram excluídos mais tarde'],
+  ].filter(Boolean);
+  const nFora = fora.reduce((s, f) => s + f[1].length, 0) + c.futs.length;
+  const banco = Number(ui.banco);
+  const abrirFora = banco > 0 && Math.abs(c.total - banco) >= 0.005;
   return `<section class="card conf">
-    <h2 class="sec">Conferência arquivo × app</h2>
-    <div class="conf-kpis">
-      <div><span>No arquivo</span><b class="${clsValor(c.arq)}">${moedaSinal(c.arq)}</b><small>${numero(c.itens.length)} linhas</small></div>
-      <div><span>No app hoje</span><b class="${clsValor(c.app)}">${moedaSinal(c.app)}</b><small>dessas linhas</small></div>
-      <div class="${fecha ? 'conf-ok' : 'conf-dif'}"><span>Diferença</span><b>${fecha ? 'R$ 0,00' : moedaSinal(c.dif)}</b><small>${fecha ? 'arquivo e app batem' : 'app − arquivo, explicada abaixo'}</small></div>
+    <h2 class="sec">Conferência com a fatura</h2>
+    <div class="conf-total">
+      <span>Total de despesas desta fatura no app</span>
+      <b>${valor(c.total)}</b>
+      <small><b>Tem que ser igual ao total da fatura no app do banco.</b></small>
     </div>
-    ${grupos}
-    ${fora.length ? `<details class="conf-g"><summary><b>Mesmo valor, mas noutro mês ou agendadas</b> · ${numero(fora.length)}<span class="conf-ef">não muda o total</span></summary><p class="nota">O total bate, mas o saldo de ${esc(nomeMes(ui.mes))} não conta estas linhas do mesmo jeito.</p><ul>${fora.map(linhaHTML).join('')}</ul></details>` : ''}
-    <p class="nota">${numero(nOk)} ${nOk === 1 ? 'linha entrou' : 'linhas entraram'} como no arquivo.${c.futs.length ? ` Fora da conta: ${numero(c.futs.length)} ${c.futs.length === 1 ? 'parcela futura agendada' : 'parcelas futuras agendadas'} por esta importação (${moedaSinal(c.totFut)}), que não estão no arquivo.` : ''} Valores com sinal: saídas negativas, entradas positivas.</p>
+    <div class="conf-partes">
+      ${parte('Parcelas que já estavam no app', c.ja, c.ja.length ? `${qtd(c.ja.length, 'linha', 'linhas')}${nParc ? `, ${qtd(nParc, 'parcela lançada antes', 'parcelas lançadas antes')}` : ''}` : 'nenhuma')}
+      ${parte('Importado agora', c.novo, `${qtd(c.novo.length, 'lançamento', 'lançamentos')}${cNovo ? `, já descontados ${moeda(cNovo)} de estornos e créditos` : ''}`)}
+    </div>
+    <div class="conf-banco">
+      <label for="confBanco">Total da fatura no banco</label>
+      <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input id="confBanco" data-conf-banco inputmode="decimal" autocomplete="off" placeholder="0,00" value="${banco > 0 ? esc(formatarValorCampo(banco)) : ''}"></span>
+      ${confBancoHTML(c, banco)}
+    </div>
+    ${nFora ? `<details class="conf-fora" ${abrirFora ? 'open' : ''}><summary>Fora desta conta · ${qtd(nFora, 'item', 'itens')}</summary>
+      ${fora.map(([tit, l, sub]) => `<details class="conf-g"><summary><span class="conf-p-n"><span class="conf-tit">${tit} · ${numero(l.length)}</span><small>${sub}</small></span><span class="conf-ef">${moedaSinal(l.reduce((s, x) => s + x.v, 0))}</span></summary>${lista(l)}</details>`).join('')}
+      ${c.futs.length ? `<div class="conf-g conf-g-fut"><span class="conf-p-n">Parcelas futuras · ${numero(c.futs.length)}<small>agendadas por esta importação para os próximos meses; não estão nesta fatura</small></span><span class="conf-ef">${moedaSinal(-c.tFut)}</span></div>` : ''}
+    </details>` : ''}
   </section>`;
 }
 
@@ -2594,9 +2607,19 @@ function iniciar() {
     else if (c.dataset.selDia !== undefined) marcarSel([...c.closest('.dia').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
     else if (c.dataset.selTodos !== undefined) marcarSel([...$('#lista').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
     else if (c.dataset.impSel !== undefined) { st.impSel = c.value; st.sel.clear(); renderLancamentos(); }
+    else if (c.dataset.confBanco !== undefined) {
+      const ui = importacaoSel(); if (!ui) return;
+      const v = parseValorBR(c.value);
+      if (Number.isFinite(v) && v > 0) ui.banco = arred(Math.abs(v)); else delete ui.banco;
+      salvarPrefs();
+    }
   });
   view.addEventListener('input', e => {
     if (e.target.id === 'busca') { st.busca = e.target.value; renderLista(); }
+    if (e.target.dataset.confBanco !== undefined) {
+      const ui = importacaoSel(), r = $('#confBancoRes');
+      if (ui?.linhas && r) { const v = parseValorBR(e.target.value); r.outerHTML = confBancoHTML(conferencia(ui), Number.isFinite(v) ? Math.abs(v) : 0); }
+    }
     if (CAMPOS_RASCUNHO.includes(e.target.id)) guardarRascunho(e.target.id, e.target.value);
     if (e.target.dataset.orcCat !== undefined) { gravarRascunhoOrc({ mes: st.mes, valores: rascunhoOrcAtual() }); atualizarSomaOrc(); }
     if (e.target.dataset.patId !== undefined) gravarRascunhoPat({ mes: st.mes, valores: rascunhoPatAtual() });
