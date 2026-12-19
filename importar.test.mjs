@@ -173,3 +173,9 @@ test('mês das despesas: sugestão e datas fixadas', async () => {
   assert.equal(fixarNoMes('2027-01-31', '2027-02'), '2027-02-28');
   assert.equal(fixarNoMes('2026-10-05', '2026-12'), '2026-12-05');
 });
+
+test('pagamento de fatura em outros formatos', async () => {
+  const { ehPagamentoFatura } = await import('./importar.js');
+  for (const d of ['Pagamentos Validos Normais', 'Pagamento recebido', 'PAGTO RECEBIDO', 'Pagamento de fatura']) assert.ok(ehPagamentoFatura(d), d);
+  for (const d of ['Pagto Loja', 'RENTCARS*MOVIDA', 'Estorno de "Renner"']) assert.ok(!ehPagamentoFatura(d), d);
+});

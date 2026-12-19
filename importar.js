@@ -190,7 +190,7 @@ export function converterLinhas(linhas, mapa) {
 /** Pagamento da própria fatura: no extrato da conta ou na fatura do cartão. Vem desmarcado para não contar duas vezes. */
 export function ehPagamentoFatura(descricao) {
   const d = N(descricao);
-  return /pagamento (recebido|efetuado|de fatura|fatura)|pagto\.? (de )?fatura|pag(amento)? fat\b|fatura (do )?cart|^pagamento$|pagamento cartao|deb(ito)? aut(omatico)?.*(cartao|fatura)/.test(d);
+  return /pagamentos? (recebido|efetuado|de fatura|fatura)|pagamentos? validos?|pagto\.? recebido|pagto\.? (de )?fatura|pag(amento)? fat\b|fatura (do )?cart|^pagamento$|pagamento cartao|deb(ito)? aut(omatico)?.*(cartao|fatura)/.test(d);
 }
 
 /**
