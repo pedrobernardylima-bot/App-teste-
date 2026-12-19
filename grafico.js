@@ -2,6 +2,9 @@
 
 import { compacto, moedaSinal, dataCurta, numero } from './format.js';
 
+/** Cor do tema (variável do CSS), com reserva para quando a página ainda não tem estilo. */
+const corVar = (n, reserva) => (typeof getComputedStyle === 'function' && getComputedStyle(document.documentElement).getPropertyValue(n).trim()) || reserva;
+
 export function marcas(min, max, n = 4) {
   const span = max - min || Math.max(Math.abs(max), 1);
   const passoBruto = span / (n - 1);
@@ -53,8 +56,8 @@ export function desenharSaldo(el, pontos, opt = {}) {
 
   const defs = add('defs', {});
   const grad = add('linearGradient', { id: 'gArea', x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
-  add('stop', { offset: '0', 'stop-color': '#0E7490', 'stop-opacity': '.18' }, grad);
-  add('stop', { offset: '1', 'stop-color': '#0E7490', 'stop-opacity': '0' }, grad);
+  add('stop', { offset: '0', 'stop-color': corVar('--accent', '#11694F'), 'stop-opacity': '.18' }, grad);
+  add('stop', { offset: '1', 'stop-color': corVar('--accent', '#11694F'), 'stop-opacity': '0' }, grad);
 
   for (const t of ticks) {
     if (t !== 0) add('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'graf-grade' });
@@ -80,7 +83,7 @@ export function desenharSaldo(el, pontos, opt = {}) {
   const ex = x(total - 1), ey = y(ult.saldo);
   add('circle', { cx: ex, cy: ey, r: 4.5, class: 'graf-ponto' });
   const fim = add('text', { x: ex, y: ey - 11, 'text-anchor': 'end', class: `graf-fim ${ult.saldo < 0 ? 'neg' : ult.saldo > 0 ? 'pos' : ''}`, 'font-size': fonte + 1 });
-  fim.setAttribute('fill', ult.saldo < 0 ? '#BE123C' : ult.saldo > 0 ? '#047857' : '#0C1A28');
+  fim.setAttribute('fill', ult.saldo < 0 ? corVar('--neg', '#BE123C') : ult.saldo > 0 ? corVar('--pos', '#3F7D20') : corVar('--fg', '#1D2430'));
   fim.textContent = moedaSinal(ult.saldo);
 
   const cursor = add('line', { x1: 0, x2: 0, y1: padT - 6, y2: H - padB, class: 'graf-cursor', visibility: 'hidden' });

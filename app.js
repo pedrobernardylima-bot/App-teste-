@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.22.0';
+const VERSAO = '2.23.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -565,12 +565,12 @@ function renderResumo() {
 }
 
 // cores categóricas em ordem fixa (validadas contra fundo branco); verde e vermelho ficam para entrada/saída
-const CORES_PIZZA = ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#6A4CE2'];
+const CORES_PIZZA = ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#6A4CE2', '#0F8FA6'];
 const COR_OUTRAS = '#A3AEBD';
 
 /**
  * Gráfico de pizza com legenda (nome, valor, %).
- * itens: [[nome, valor], ...] do maior para o menor. Até maxF fatias; o resto vira "Outras", que abre a lista.
+ * itens: [[nome, valor], ...] do maior para o menor. Até maxF fatias (ou maxF+1, sem sobra de uma só); o resto vira "Outras", que abre a lista.
  * acao: 'filtrar-cat' deixa tocar na categoria para ver os lançamentos; sem acao, só mostra.
  * cores: lista fixa por entidade (opcional); sem ela, a ordem categórica.
  */
