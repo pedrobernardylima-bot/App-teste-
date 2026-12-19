@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.18.0';
+const VERSAO = '2.19.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -37,7 +37,8 @@ const st = {
   busca: '',
   filtro: 'todos',
   sel: new Set(),
-  impSel: '', // importação escolhida no filtro "Por importação"
+  impSel: '', // importação escolhida no filtro "Por importação" ('' = todas as do mês)
+  impSelMes: '', // mês em que ela foi escolhida: ao trocar de mês, a escolha some
   filtroCat: '',
   estado: 'ok',      // ok | sync | erro
   erro: '',
@@ -959,10 +960,12 @@ function duplicadosDoMes() {
 function filtrados() {
   const q = semAcento(st.busca.trim());
   if (st.filtro === 'importacao') {
-    // lançamentos de uma importação, de todos os meses (com as parcelas agendadas por ela), em ordem cronológica
+    // com um arquivo escolhido: os lançamentos dele, de todos os meses (com as parcelas que agendou);
+    // sem escolha: os lançamentos do mês que vieram de alguma importação. Sempre em ordem cronológica.
     const ui = importacaoSel();
-    const ids = new Set(ui?.ids || []);
-    return st.tx.filter(t => ids.has(t.id) && (!q || semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q)))
+    const ids = new Set(ui ? ui.ids : importacoesVivas().flatMap(x => x.ids));
+    const base = ui ? st.tx : txDoMes();
+    return base.filter(t => (ids.has(t.id) || (!ui && t.origem === 'importado')) && (!q || semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q)))
       .sort((a, b) => a.data.localeCompare(b.data) || String(a.descricao).localeCompare(String(b.descricao)));
   }
   if (st.filtro === 'duplicados') {
@@ -998,10 +1001,14 @@ function renderLancamentos() {
       ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
       ${st.filtroCat ? `<button class="chip on" data-acao="limpar-cat" aria-label="Remover filtro de categoria">${esc(st.filtroCat)} ×</button>` : ''}
     </div>
-    ${ui ? `<div class="imp-filtro">
-      <label class="campo"><span>Importação</span><select data-imp-sel aria-label="Escolher a importação">${imps.map(x => `<option value="${esc(x.id)}" ${x.id === ui.id ? 'selected' : ''}>${esc(rotuloImportacao(x))}</option>`).join('')}</select></label>
-      <p class="nota">Todos os lançamentos deste arquivo, de qualquer mês, em ordem cronológica, com as parcelas que ele agendou.${ui.conta ? ` Conta: ${esc(ui.conta)}.` : ''}</p>
-    </div>${conferenciaHTML(ui)}` : ''}
+    ${st.filtro === 'importacao' ? `<div class="imp-filtro">
+      <label class="campo"><span>Importação</span><select data-imp-sel aria-label="Escolher a importação">
+        <option value="" ${ui ? '' : 'selected'}>Todas as importações do mês</option>
+        ${[[`Despesas de ${nomeMes(st.mes)}`, imps.filter(x => mesDaImportacao(x) === st.mes)], ['Outros meses', imps.filter(x => mesDaImportacao(x) !== st.mes)]]
+          .filter(([, l]) => l.length).map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(x => `<option value="${esc(x.id)}" ${x.id === ui?.id ? 'selected' : ''}>${esc(rotuloImportacao(x))}</option>`).join('')}</optgroup>`).join('')}
+      </select></label>
+      <p class="nota">${ui ? `Todos os lançamentos deste arquivo, de qualquer mês, em ordem cronológica, com as parcelas que ele agendou.${ui.conta ? ` Conta: ${esc(ui.conta)}.` : ''}` : `Lançamentos de ${esc(nomeMes(st.mes))} que vieram de arquivos importados. Escolha um arquivo para ver tudo o que ele trouxe e conferir com a fatura.`}</p>
+    </div>${ui ? conferenciaHTML(ui) : ''}` : ''}
     <div id="lista"></div>`;
   renderLista();
 }
@@ -1012,7 +1019,10 @@ function renderLista() {
   if (!el) return;
   if (!l.length) {
     const temNoMes = st.filtro === 'importacao' || txDoMes().length;
-    el.innerHTML = `<div class="card"><p class="vazio"><strong>${temNoMes ? 'Nada com esse filtro' : 'Nenhum lançamento neste mês'}</strong>${temNoMes ? 'Mude a busca ou o filtro para ver os outros lançamentos.' : 'Toque em Lançar para registrar um gasto ou uma entrada. Os avisos capturados do banco aparecem aqui sozinhos.'}</p></div>`;
+    const semImp = st.filtro === 'importacao' && !importacaoSel() && !st.busca.trim();
+    el.innerHTML = semImp
+      ? `<div class="card"><p class="vazio"><strong>Nenhum lançamento importado em ${esc(nomeMes(st.mes))}</strong>Troque de mês ou escolha um arquivo acima para ver os lançamentos dele.</p></div>`
+      : `<div class="card"><p class="vazio"><strong>${temNoMes ? 'Nada com esse filtro' : 'Nenhum lançamento neste mês'}</strong>${temNoMes ? 'Mude a busca ou o filtro para ver os outros lançamentos.' : 'Toque em Lançar para registrar um gasto ou uma entrada. Os avisos capturados do banco aparecem aqui sozinhos.'}</p></div>`;
     return;
   }
   const ent = l.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0);
@@ -1073,8 +1083,11 @@ function importacoesVivas() {
 }
 function importacaoSel() {
   const l = importacoesVivas();
-  return l.find(x => x.id === st.impSel) || l[0] || null;
+  if (st.impSel && st.impSelMes !== st.mes) st.impSel = ''; // trocou de mês: volta para "todas deste mês"
+  return (st.impSel && l.find(x => x.id === st.impSel)) || null;
 }
+/** Mês das despesas de uma importação (as antigas não guardavam: usa o dia da importação). */
+const mesDaImportacao = x => x.mes || (x.em || '').slice(0, 7);
 /**
  * Conferência com a fatura: o que esta importação deixou contando como despesa no app hoje, separado entre
  * o que já estava no app (parcelas agendadas antes, lançamentos existentes) e o que entrou agora.
@@ -2425,7 +2438,7 @@ async function salvarImp(btn) {
     await salvarPrefs();
     $('#dlgImp').close();
     st.mes = imp.mes;
-    st.filtro = 'importacao'; st.impSel = registro.id; st.filtroCat = ''; st.busca = ''; st.sel.clear();
+    st.filtro = 'importacao'; st.impSel = registro.id; st.impSelMes = st.mes; st.filtroCat = ''; st.busca = ''; st.sel.clear();
     await carregar({ silencioso: true });
     irPara('lancamentos');
     const nN = novos.length;
@@ -2606,7 +2619,13 @@ function iniciar() {
     if (c.dataset.sel !== undefined) marcarSel([c.dataset.sel], c.checked);
     else if (c.dataset.selDia !== undefined) marcarSel([...c.closest('.dia').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
     else if (c.dataset.selTodos !== undefined) marcarSel([...$('#lista').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
-    else if (c.dataset.impSel !== undefined) { st.impSel = c.value; st.sel.clear(); renderLancamentos(); }
+    else if (c.dataset.impSel !== undefined) {
+      // escolher um arquivo de outro mês leva para o mês das despesas dele, para o cabeçalho bater com a lista
+      const x = importacoesVivas().find(i => i.id === c.value);
+      st.impSel = x ? x.id : ''; st.sel.clear();
+      if (x && mesDaImportacao(x) && mesDaImportacao(x) !== st.mes) { st.mes = mesDaImportacao(x); st.impSelMes = st.mes; render(); return; }
+      st.impSelMes = st.mes; renderLancamentos();
+    }
     else if (c.dataset.confBanco !== undefined) {
       const ui = importacaoSel(); if (!ui) return;
       const v = parseValorBR(c.value);
