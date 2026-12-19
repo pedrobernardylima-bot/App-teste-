@@ -16,6 +16,13 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
 - **Filtro por importação**: na aba Lançamentos, "Por importação" lista os arquivos importados (o mais novo primeiro)
   e mostra só os lançamentos daquele arquivo, de todos os meses, em ordem cronológica, com as parcelas que ele agendou.
+- **Conferência arquivo × app**: no filtro "Por importação", o app mostra o total do arquivo, o total que essas linhas
+  somam no app hoje e a diferença, com cada linha que a explica: não importada (pagamento de fatura, possível duplicidade,
+  repetida ou desmarcada), já existia com outro valor, agendada, editada ou excluída depois. Vale para arquivos
+  importados a partir da versão 2.17.
+- **Estorno de compra parcelada**: um crédito do mesmo lugar no valor das parcelas já cobradas indica compra cancelada:
+  o app não agenda as próximas parcelas e exclui as que já estavam agendadas (dá para desmarcar na importação). Estorno
+  do valor total mantém as parcelas, que continuam vindo na fatura. "Pagamentos Validos Normais" conta como pagamento de fatura.
 - **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
   o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
   Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".
