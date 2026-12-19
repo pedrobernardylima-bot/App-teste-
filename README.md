@@ -2,10 +2,17 @@
 
 App de finanças pessoais para iPhone (e qualquer navegador) com:
 
+- **Primeiros passos**: no primeiro uso (app vazio, neste aparelho), uma tela de boas-vindas mostra três passos com
+  botão para cada um: guardar na nuvem (leva ao cadastro em Ajustes), lançar a primeira despesa e importar a primeira
+  fatura. Depois, o Painel mostra um cartão com o progresso até os três estarem feitos ou você dispensar; dá para rever
+  em Ajustes. Quem já tem dados não vê a tela.
+- **Seu nome no app**: na tela de boas-vindas (ou em Ajustes, no quadro "Você"), diga como quer ser chamado. O nome
+  aparece nas instruções, nos avisos, nas confirmações e no Painel ("Ana, sua vida financeira em…").
 - **Lançamento manual** de entradas e saídas, com categoria, conta/cartão e data.
 - **Repetir no próximo mês**: na aba Lançamentos, marque um ou mais lançamentos e toque em Repetir, ou abra um
   lançamento e toque em "Repetir no próximo mês". A cópia entra no mesmo dia do mês seguinte. O que já está lá (mesma
   descrição, valor e conta) não é repetido, e parcelas ficam de fora porque as próximas já vêm da compra parcelada.
+- **Ajustes**: o quadro "Regras de categoria" começa fechado, com o número de regras no título; toque para abrir.
 - **Voltar**: o botão Voltar no topo desfaz a última ação (lançar, editar, excluir, repetir, importar, mudar orçamento,
   regras, categorias ou patrimônio). Toque de novo para desfazer a anterior; no computador, Ctrl+Z (Cmd+Z no Mac) faz
   o mesmo. O histórico vale enquanto o app está aberto.
