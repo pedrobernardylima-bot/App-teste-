@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.20.0';
+const VERSAO = '2.22.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -114,6 +114,7 @@ async function carregar({ silencioso = false } = {}) {
       importacao: prefs.importacao && typeof prefs.importacao === 'object' ? prefs.importacao : {},
       naoDuplicados: Array.isArray(prefs.naoDuplicados) ? prefs.naoDuplicados : [],
       importacoes: Array.isArray(prefs.importacoes) ? prefs.importacoes.filter(x => x && x.id && Array.isArray(x.ids)) : [],
+      nome: typeof prefs.nome === 'string' ? prefs.nome : '',
     };
     if (store instanceof NuvemStore) st.token = await store.lerToken().catch(() => '');
     if (caps.some(c => c.status === 'pendente')) {
@@ -133,6 +134,7 @@ async function carregar({ silencioso = false } = {}) {
   }
   st.carregou = true;
   render();
+  if (st.estado === 'ok') talvezInicio();
 }
 
 async function salvarPrefs() {
@@ -234,9 +236,32 @@ async function repetirProximoMes(alvo) {
   } catch (e) { toast(e.message, true); return false; }
 }
 
+/** Nome ou apelido que a pessoa escolheu (boas-vindas ou Ajustes); vai nos avisos e instruções. */
+const nomeUsuario = () => (st.nomeRascunho ?? (st.prefs.nome || lerInicio().nome || '')).trim();
+// palavras que continuam com maiúscula depois do "Nome, "
+const MANTEM_MAIUSCULA = /^(Supabase|Safari|Apple|Atalhos?|OFX|CSV|PDF|Nubank|Google|Excel|Money|Quicken|URL|Pix|PIX|Open Finance|R\$)\b/;
+/** "Lançamento salvo" → "Ana, lançamento salvo". Sem nome, a mensagem fica como está. */
+function comNome(msg) {
+  const n = nomeUsuario();
+  if (!n || !msg || msg.startsWith(n)) return msg;
+  const m = MANTEM_MAIUSCULA.test(msg) || /^[A-ZÀ-Ý]{2}/.test(msg) ? msg : msg.charAt(0).toLowerCase() + msg.slice(1);
+  return `${n}, ${m}`;
+}
+const confirmar = msg => confirm(comNome(msg));
+async function salvarNome(v) {
+  const nome = String(v || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  gravarInicio({ nome });
+  delete st.nomeRascunho;
+  if ((st.prefs.nome || '') === nome) return false;
+  st.prefs.nome = nome;
+  hist.pausa++; // trocar o nome não é uma ação para o Voltar
+  try { await salvarPrefs(); } finally { hist.pausa--; }
+  return true;
+}
+
 function toast(msg, erro = false, acao = null) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.textContent = comNome(msg);
   if (acao) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'toast-acao'; b.textContent = acao.rot;
@@ -303,11 +328,99 @@ function render() {
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
   ({ resumo: renderResumo, painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
+  if (st.aba === 'painel') view.insertAdjacentHTML('afterbegin', cartaoInicioHTML());
   restaurarRascunhos();
+  if ($('#dobraRegras') && $('#rgTermo')?.value) $('#dobraRegras').open = true; // regra começada fica à vista
   if (animarAba) {
     st.abaAnimada.add(st.aba);
     view.classList.add('cascata');
     setTimeout(() => view.classList.remove('cascata'), 900);
+  }
+}
+
+// ------------------------------------------------------------ primeiros passos
+
+/*
+ * Tela de boas-vindas: aparece uma vez, no primeiro uso (app vazio, neste aparelho). Mostra os três passos para
+ * começar: guardar na nuvem, lançar a primeira despesa e importar a primeira fatura. Depois, o Painel mostra um
+ * cartão com o progresso até os três estarem feitos ou a pessoa dispensar.
+ */
+const LS_INICIO = 'fin:inicio';
+const lerInicio = () => { try { return JSON.parse(localStorage.getItem(LS_INICIO) || '{}'); } catch { return {}; } };
+const gravarInicio = patch => localStorage.setItem(LS_INICIO, JSON.stringify({ ...lerInicio(), ...patch }));
+function passosInicio() {
+  const nuvem = store instanceof NuvemStore && store.pronto();
+  return [
+    { k: 'nuvem', feito: nuvem, tit: 'Guardar na nuvem',
+      txt: comNome('Crie sua conta para ter cópia dos dados e usar o app no celular e no computador. Sem conta, tudo fica só neste aparelho.'),
+      bt: 'Criar conta na nuvem', ok: nuvem ? `Conectado como ${store.email}` : '' },
+    { k: 'despesa', feito: st.tx.some(t => t.origem !== 'importado' && t.valor < 0), tit: 'Lançar a primeira despesa',
+      txt: comNome('Lance um gasto em segundos: valor, descrição e pronto, o app sugere a categoria. Dá para parcelar, repetir todo mês ou lançar por foto do cupom.'),
+      bt: 'Lançar despesa', ok: 'Primeira despesa lançada' },
+    { k: 'fatura', feito: (st.prefs.importacoes || []).length > 0 || st.tx.some(t => t.origem === 'importado'), tit: 'Importar a primeira fatura',
+      txt: comNome('Baixe a fatura do cartão em OFX ou CSV no app ou site do banco. Você confere tudo antes de gravar, e as parcelas futuras já entram agendadas.'),
+      bt: 'Importar fatura', ok: 'Primeira fatura importada' },
+  ];
+}
+function iconePasso(k) {
+  const d = { nuvem: 'M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.75 4.75 0 0 1-.5 9.5H7Z',
+    despesa: 'M12 5v14M5 12h14', fatura: 'M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2' }[k];
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+function passoHTML(x, i, compacto) {
+  return `<li class="ini-passo ${x.feito ? 'feito' : ''}">
+    <span class="ini-num" aria-hidden="true">${x.feito ? '✓' : i + 1}</span>
+    <div class="ini-txt"><b>${x.tit}</b>${x.feito ? `<small class="ini-ok">${esc(x.ok)}</small>` : compacto ? '' : `<small>${esc(x.txt)}</small>`}</div>
+    ${x.feito ? '' : `<button class="btn ${compacto ? 'btn-peq' : ''} ${i === passosInicio().findIndex(p => !p.feito) ? 'btn-prim' : ''}" data-inicio="${x.k}">${iconePasso(x.k)}${x.bt}</button>`}
+  </li>`;
+}
+/** Título, progresso e passos da boas-vindas com o nome atual (redesenha enquanto a pessoa digita o nome). */
+function textosInicio() {
+  const ps = passosInicio(), n = ps.filter(x => x.feito).length, nome = nomeUsuario();
+  $('#iniTitulo').textContent = nome ? `Boas-vindas, ${nome}!` : 'Boas-vindas ao Finanças';
+  $('#iniProg').textContent = comNome(n ? `${numero(n)} de 3 passos feitos` : 'Três passos para começar');
+  $('#iniPassos').innerHTML = ps.map((x, i) => passoHTML(x, i, false)).join('');
+}
+function abrirInicio() {
+  $('#iniNome').value = nomeUsuario();
+  textosInicio();
+  const d = $('#dlgInicio');
+  if (!d.open) d.showModal();
+  gravarInicio({ visto: true });
+}
+/** Primeiro uso: app vazio, sem nuvem configurada. Quem já tem dados não vê a tela nem o cartão. */
+function talvezInicio() {
+  const ini = lerInicio();
+  if (ini.visto) return;
+  const vazio = !st.tx.length && !(st.prefs.importacoes || []).length && conf.modo !== 'nuvem';
+  if (!vazio) { gravarInicio({ visto: true, dispensado: true }); return; }
+  if (document.querySelector('dialog[open]')) return;
+  abrirInicio();
+}
+function cartaoInicioHTML() {
+  const ini = lerInicio();
+  if (!ini.visto || ini.dispensado) return '';
+  const ps = passosInicio(), n = ps.filter(x => x.feito).length;
+  if (n === 3) return '';
+  return `<section class="card ini-cartao">
+    <div class="ini-cab"><h2 class="sec">${esc(nomeUsuario() ? `${nomeUsuario()}, seus primeiros passos` : 'Primeiros passos')} · ${numero(n)} de 3</h2><button class="btn-icone" data-inicio="dispensar" aria-label="Dispensar os primeiros passos" title="Dispensar">×</button></div>
+    <div class="ini-barra" aria-hidden="true"><span style="width:${(n / 3) * 100}%"></span></div>
+    <ol class="ini-lista">${ps.map((x, i) => passoHTML(x, i, true)).join('')}</ol>
+  </section>`;
+}
+function acaoInicio(k) {
+  const d = $('#dlgInicio');
+  if (d.open) salvarNome($('#iniNome').value);
+  if (k === 'fechar') { d.close(); return; }
+  if (k === 'dispensar') { gravarInicio({ visto: true, dispensado: true }); d.close(); render(); toast('Primeiros passos dispensados. Dá para ver de novo em Ajustes.'); return; }
+  if (k === 'rever') { gravarInicio({ dispensado: false }); abrirInicio(); return; }
+  if (d.open) d.close();
+  if (k === 'despesa') abrirForm();
+  else if (k === 'fatura') acoes['importar-extrato']();
+  else if (k === 'nuvem') {
+    irPara('ajustes');
+    const c = $('#cardNuvem');
+    if (c) { c.scrollIntoView({ block: 'center', behavior: movimento() ? 'smooth' : 'auto' }); c.classList.add('destaque'); setTimeout(() => c.classList.remove('destaque'), 2600); }
   }
 }
 
@@ -733,7 +846,7 @@ function renderPainel() {
   $('#view').innerHTML = `
     ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
     <section class="card">
-      <p class="kpi-rot">Sua vida financeira em ${esc(nomeMes(m))}${futuro ? ' <span class="etq etq-agend">agendado</span>' : corrente ? ' até hoje' : ''}</p>
+      <p class="kpi-rot">${esc(comNome(`Sua vida financeira em ${nomeMes(m)}`))}${futuro ? ' <span class="etq etq-agend">agendado</span>' : corrente ? ' até hoje' : ''}</p>
       <div class="alerta alerta-${alerta[0]}" style="margin-top:8px"><span>${alerta[1]}</span></div>
       <h3 class="sub-sec pn-grupo">O mês</h3>
       <div class="pn-kpis">${grupoMes.map(kpiPainel).join('')}</div>
@@ -1157,7 +1270,7 @@ function renderLista() {
     const semImp = st.filtro === 'importacao' && !importacaoSel() && !st.busca.trim();
     el.innerHTML = semImp
       ? `<div class="card"><p class="vazio"><strong>Nenhum lançamento importado em ${esc(nomeMes(st.mes))}</strong>Troque de mês ou escolha um arquivo acima para ver os lançamentos dele.</p></div>`
-      : `<div class="card"><p class="vazio"><strong>${temNoMes ? 'Nada com esse filtro' : 'Nenhum lançamento neste mês'}</strong>${temNoMes ? 'Mude a busca ou o filtro para ver os outros lançamentos.' : 'Toque em Lançar para registrar um gasto ou uma entrada. Os avisos capturados do banco aparecem aqui sozinhos.'}</p></div>`;
+      : `<div class="card"><p class="vazio"><strong>${temNoMes ? 'Nada com esse filtro' : 'Nenhum lançamento neste mês'}</strong>${temNoMes ? 'Mude a busca ou o filtro para ver os outros lançamentos.' : esc(comNome('Toque em Lançar para registrar um gasto ou uma entrada. Os avisos capturados do banco aparecem aqui sozinhos.'))}</p></div>`;
     return;
   }
   const ent = l.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0);
@@ -1354,7 +1467,7 @@ async function excluirSelecionados() {
   const pergunta = alvo.length === 1
     ? `Excluir "${alvo[0].descricao || alvo[0].categoria}" (${moedaSinal(alvo[0].valor)})?`
     : `Excluir ${numero(alvo.length)} lançamentos selecionados (total ${moedaSinal(tot)})?`;
-  if (!confirm(pergunta + (parc ? ` ${parc === 1 ? 'Um deles faz' : `${numero(parc)} deles fazem`} parte de parcelas ou repetições; as outras parcelas da série continuam.` : ''))) return;
+  if (!confirmar(pergunta + (parc ? ` ${parc === 1 ? 'Um deles faz' : `${numero(parc)} deles fazem`} parte de parcelas ou repetições; as outras parcelas da série continuam.` : ''))) return;
   try {
     await store.excluirTransacoes(alvo.map(t => t.id));
     st.sel.clear();
@@ -1375,6 +1488,12 @@ function renderAjustes() {
 
   $('#view').innerHTML = `
     <section class="card meia">
+      <h2 class="sec">Você</h2>
+      <label class="campo"><span>Como podemos te chamar?</span><input id="cfNome" maxlength="30" autocomplete="given-name" placeholder="Seu nome ou apelido" value="${esc(nomeUsuario())}"></label>
+      <p class="nota">Aparece nos avisos, nas confirmações e nas instruções do app.</p>
+    </section>
+
+    <section class="card meia" id="cardNuvem">
       <h2 class="sec">Onde guardar os dados</h2>
       <div class="seg" role="radiogroup" aria-label="Modo">
         <label class="seg-op seg-modo"><input type="radio" name="modo" value="local" ${!nuvem ? 'checked' : ''}><span>Neste aparelho</span></label>
@@ -1401,8 +1520,9 @@ function renderAjustes() {
       <div class="btns"><button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave do Atalho</button></div>
     </section>` : ''}
 
-    <section class="card meia">
-      <h2 class="sec">Regras de categoria</h2>
+    <section class="card meia card-dobra">
+      <details id="dobraRegras" ${st.regrasAbertas ? 'open' : ''}>
+      <summary class="dobra-cab"><h2 class="sec">Regras de categoria</h2><span class="dobra-info">${st.prefs.regras.length ? `${numero(st.prefs.regras.length)} ${st.prefs.regras.length === 1 ? 'regra sua' : 'regras suas'}` : 'nenhuma regra sua'}</span><span class="dobra-seta" aria-hidden="true">›</span></summary>
       <p class="texto">Se a descrição contém o termo, o lançamento vai para a categoria. Suas regras valem antes das regras prontas (iFood → Alimentação, Uber → Transporte…).</p>
       <div>${st.prefs.regras.length ? st.prefs.regras.map((r, i) => `
         <div class="regra"><span><code>${esc(r.termo)}</code> → ${esc(r.categoria)}</span><button class="btn-icone" style="width:30px;height:30px;font-size:18px" data-acao="rem-regra" data-i="${i}" aria-label="Remover regra ${esc(r.termo)}">×</button></div>`).join('')
@@ -1412,6 +1532,7 @@ function renderAjustes() {
         <label class="campo"><span>Categoria</span><select id="rgCat"><optgroup label="Saídas">${st.prefs.categorias.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup><optgroup label="Entradas">${st.prefs.categoriasEntrada.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup></select></label>
         <button class="btn" data-acao="add-regra">Adicionar</button>
       </div>
+      </details>
     </section>
 
     <section class="card meia">
@@ -1443,6 +1564,7 @@ function renderAjustes() {
 
     <section class="card meia card-plano">
       <h2 class="sec">O que este app não faz</h2>
+      <div class="btns" style="margin-bottom:10px"><button class="btn btn-peq" data-inicio="rever">Ver os primeiros passos</button></div>
       <p class="texto">Não lê notificações push no iPhone (a Apple não permite), não se conecta sozinho ao banco (Open Finance; use a importação de extrato) e não faz previsão do mês: mostra só o que foi lançado. Versão ${VERSAO}.</p>
     </section>`;
 
@@ -1724,7 +1846,7 @@ async function salvarPat(e) {
 async function excluirPat() {
   const item = patCtx?.item;
   if (!item) return;
-  if (!confirm(`Excluir "${item.nome}" e todo o histórico de valores? Se você vendeu ou quitou, prefira informar valor 0 neste mês: o histórico dos meses anteriores fica preservado.`)) return;
+  if (!confirmar(`Excluir "${item.nome}" e todo o histórico de valores? Se você vendeu ou quitou, prefira informar valor 0 neste mês: o histórico dos meses anteriores fica preservado.`)) return;
   $('#dlgPat').close();
   await salvarPatrimonio(st.prefs.patrimonio.itens.filter(i => i.id !== item.id), 'Item excluído');
 }
@@ -1931,7 +2053,7 @@ async function salvarForm(e) {
       const msg = novos.length > 1
         ? `${achados.length === 1 ? 'Uma das parcelas parece' : `${numero(achados.length)} das parcelas parecem`} já estar no app (por exemplo, ${quem}: ${a.d.motivo}). Salvar mesmo assim?`
         : `Parece que este lançamento já está no app: ${quem} (${a.d.motivo}). Salvar mesmo assim?`;
-      if (!confirm(msg)) return;
+      if (!confirmar(msg)) return;
     }
   }
   const btn = $('#txSalvar');
@@ -1979,7 +2101,7 @@ async function excluirForm() {
     : alvo.length > 1
     ? `Excluir "${t.descricao || t.categoria}" ${rotuloParcela(t)} e as ${alvo.length - 1} seguintes (${numero(alvo.length)} lançamentos)?`
     : `Excluir "${t.descricao || t.categoria}"${rotuloParcela(t) ? ` ${rotuloParcela(t)}` : ''} (${moedaSinal(t.valor)})?`;
-  if (!confirm(pergunta)) return;
+  if (!confirmar(pergunta)) return;
   try {
     await store.excluirTransacoes(alvo.map(x => x.id));
     $('#dlgTx').close();
@@ -2054,7 +2176,7 @@ const acoes = {
   ir: b => irPara(b.dataset.aba),
   'orc-editar': () => { st.orcEditando = true; gravarRascunhoOrc(null); renderOrcamento(); window.scrollTo({ top: 0 }); },
   'orc-usar-padrao': async () => {
-    if (!confirm(`Apagar o orçamento próprio de ${nomeMes(st.mes)} e usar o padrão?`)) return;
+    if (!confirmar(`Apagar o orçamento próprio de ${nomeMes(st.mes)} e usar o padrão?`)) return;
     const meses = { ...(st.prefs.orcamentoMes || {}) };
     delete meses[st.mes];
     st.prefs.orcamentoMes = meses;
@@ -2191,7 +2313,7 @@ const acoes = {
   sair: () => { store.sair(); st.token = ''; carregar(); },
 
   'apagar-token': async () => {
-    if (!confirm('Apagar a chave do Atalho? Os Atalhos que ainda usam essa chave param de funcionar.')) return;
+    if (!confirmar('Apagar a chave do Atalho? Os Atalhos que ainda usam essa chave param de funcionar.')) return;
     try {
       await store.apagarToken();
       st.token = ''; toast('Chave do Atalho apagada'); render();
@@ -2219,7 +2341,7 @@ const acoes = {
     const lista = b.dataset.lista === 'entrada' ? st.prefs.categoriasEntrada : st.prefs.categorias;
     const c = lista[Number(b.dataset.i)];
     const usados = st.tx.filter(t => t.categoria === c).length;
-    if (usados && !confirm(`${numero(usados)} lançamentos usam "${c}". Eles continuam com essa categoria. Remover da lista?`)) return;
+    if (usados && !confirmar(`${numero(usados)} lançamentos usam "${c}". Eles continuam com essa categoria. Remover da lista?`)) return;
     lista.splice(Number(b.dataset.i), 1); await salvarPrefs(); render();
   },
 
@@ -2237,7 +2359,7 @@ const acoes = {
   migrar: async () => {
     const local = new LocalStore();
     const lista = local._ler().transacoes;
-    if (!confirm(`Enviar ${numero(lista.length)} lançamentos deste aparelho para a nuvem?`)) return;
+    if (!confirmar(`Enviar ${numero(lista.length)} lançamentos deste aparelho para a nuvem?`)) return;
     try {
       await store.salvarTransacoes(lista);
       const d = local._ler(); d.transacoes = []; local._gravar(d);
@@ -2245,7 +2367,7 @@ const acoes = {
     } catch (ex) { toast(ex.message, true); }
   },
   'apagar-local': async () => {
-    if (!confirm('Apagar todos os lançamentos, capturas e ajustes deste aparelho? Baixe um backup antes, se quiser guardar.')) return;
+    if (!confirmar('Apagar todos os lançamentos, capturas e ajustes deste aparelho? Baixe um backup antes, se quiser guardar.')) return;
     await new LocalStore().apagarTudo(); st.kpiAnt = {}; await carregar(); toast('Dados apagados');
   },
 };
@@ -2655,6 +2777,11 @@ function iniciar() {
   $('#txExcluir').addEventListener('click', excluirForm);
   $('#txRepetir').addEventListener('click', async () => { const t = formCtx?.t; if (t && await repetirProximoMes([t])) $('#dlgTx').close(); });
   $('#btnVoltar').addEventListener('click', () => desfazer());
+  document.addEventListener('click', e => { const b = e.target.closest('[data-inicio]'); if (b) { e.preventDefault(); acaoInicio(b.dataset.inicio); } });
+  $('#iniNome').addEventListener('input', e => { st.nomeRascunho = e.target.value.replace(/\s+/g, ' ').trim().slice(0, 30); textosInicio(); });
+  $('#iniNome').addEventListener('change', e => salvarNome(e.target.value));
+  $('#iniNome').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('#dlgInicio').addEventListener('close', () => { salvarNome($('#iniNome').value).then(() => { if (st.aba === 'painel') render(); }); }); // o cartão de primeiros passos aparece ao fechar
   // cada gesto da pessoa abre um passo novo do Voltar (o próprio Voltar não conta)
   for (const ev of ['pointerdown', 'click', 'change', 'submit', 'keydown']) {
     document.addEventListener(ev, e => { if (!e.target.closest?.('#btnVoltar, .toast')) abrirPasso(); }, true);
@@ -2778,6 +2905,12 @@ function iniciar() {
       if (Number.isFinite(v) && v > 0) ui.banco = arred(Math.abs(v)); else delete ui.banco;
       salvarPrefs();
     }
+  });
+  // regras de categoria: o quadro lembra se a pessoa abriu (adicionar ou remover redesenha a tela)
+  view.addEventListener('toggle', e => { if (e.target.id === 'dobraRegras') st.regrasAbertas = e.target.open; }, true);
+  view.addEventListener('change', async e => {
+    if (e.target.id !== 'cfNome') return;
+    if (await salvarNome(e.target.value)) { e.target.value = nomeUsuario(); toast(nomeUsuario() ? 'Nome salvo' : 'Nome apagado'); }
   });
   view.addEventListener('input', e => {
     if (e.target.id === 'busca') { st.busca = e.target.value; renderLista(); }

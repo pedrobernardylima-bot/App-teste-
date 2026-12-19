@@ -703,3 +703,52 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
   .sel-barra.ativa{flex-wrap:wrap;row-gap:6px}
   .sel-barra.ativa .sel-acoes{margin-left:auto}
 }
+
+/* ---------- primeiros passos (boas-vindas) ---------- */
+.inicio{border:0;padding:0;margin:auto;width:min(560px,100%);max-height:100dvh;border-radius:22px;background:var(--bg);color:var(--fg);box-shadow:0 30px 80px -20px rgba(6,15,26,.45)}
+.inicio::backdrop{background:rgba(6,15,26,.55);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.ini-in{padding:28px 22px calc(22px + env(safe-area-inset-bottom))}
+.ini-topo{text-align:center;margin-bottom:14px}
+.ini-topo img{border-radius:14px;display:block;margin:0 auto 12px}
+.ini-topo h2{margin:0 0 6px;font-size:24px;letter-spacing:-.03em}
+.ini-topo p{margin:0 auto;max-width:36ch;color:var(--muted);font-size:15px;line-height:1.45}
+.ini-prog{text-align:center;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:18px 0 10px}
+.ini-lista{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.ini-passo{display:grid;grid-template-columns:34px 1fr;gap:4px 12px;align-items:start;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
+.ini-num{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--accent-s);color:var(--accent)}
+.ini-txt b{display:block;font-size:16px;letter-spacing:-.01em;margin-top:4px}
+.ini-txt small{display:block;font-size:13px;color:var(--muted);line-height:1.45;margin-top:3px}
+.ini-passo .btn{grid-column:2;justify-self:start;display:inline-flex;align-items:center;gap:7px;margin-top:8px}
+.ini-passo .btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ini-passo.feito{background:var(--pos-s);border-color:transparent}
+.ini-passo.feito .ini-num{background:var(--pos);color:#fff}
+.ini-passo.feito .ini-txt b{color:var(--fg)}
+.ini-txt .ini-ok{color:var(--pos);font-weight:600}
+.ini-pe{text-align:center;margin-top:18px}
+.ini-pe .btn{width:100%}
+.ini-pe .nota{margin:10px 0 0}
+@media (max-width:620px){
+  .inicio{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;margin:0}
+  .ini-in{padding-top:calc(28px + env(safe-area-inset-top))}
+}
+.ini-cartao{border-color:var(--accent)}
+.ini-cab{display:flex;justify-content:space-between;align-items:center}
+.ini-cab .sec{margin:0}
+.ini-barra{height:6px;border-radius:3px;background:var(--line2);margin:10px 0 12px;overflow:hidden}
+.ini-barra span{display:block;height:100%;background:var(--accent);border-radius:3px}
+.ini-cartao .ini-passo{grid-template-columns:30px 1fr auto;align-items:center;padding:10px 12px;border-radius:12px}
+.ini-cartao .ini-num{width:26px;height:26px;font-size:13px}
+.ini-cartao .ini-txt b{font-size:14px;margin-top:0}
+.ini-cartao .ini-passo .btn{grid-column:3;margin-top:0;justify-self:end}
+@media (max-width:440px){ .ini-cartao .ini-passo{grid-template-columns:26px 1fr} .ini-cartao .ini-passo .btn{grid-column:2;justify-self:start} }
+#cardNuvem.destaque{box-shadow:0 0 0 3px var(--accent);transition:box-shadow .3s}
+#iniTitulo:focus{outline:none}
+.ini-nome{margin:18px 0 0}
+.ini-nome input{font-size:17px}
+.card-dobra>details>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px}
+.card-dobra>details>summary::-webkit-details-marker{display:none}
+.dobra-cab .sec{margin:0}
+.dobra-info{margin-left:auto;font-size:13px;color:var(--muted)}
+.dobra-seta{color:var(--faint);font-size:20px;line-height:1;transition:transform .15s}
+.card-dobra>details[open]>summary{margin-bottom:12px}
+.card-dobra>details[open] .dobra-seta{transform:rotate(90deg)}
