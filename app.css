@@ -640,3 +640,7 @@ i.pn-orc-ok{background:var(--pos)} i.pn-orc-lim{background:var(--amb)} i.pn-orc-
 .imp-mes .campo span{font-weight:700;color:var(--ink,inherit)}
 .imp-mes small{display:block;font-size:12px;color:var(--muted)}
 .imp-d-arq{display:block;font-size:10.5px;color:var(--muted);font-weight:400}
+.imp-filtro{margin:0 0 12px}
+.imp-filtro .campo{margin:0 0 4px}
+.imp-filtro select{width:100%}
+.imp-filtro .nota{margin:0 4px}

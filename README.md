@@ -14,6 +14,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Mês das despesas na importação**: ao abrir um CSV ou OFX, o app pergunta em qual mês as despesas entram (sugere o
   mês da maior parte das linhas). Linhas com data de outro mês passam para o mês escolhido, no mesmo dia, e tudo fica
   em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
+- **Filtro por importação**: na aba Lançamentos, "Por importação" lista os arquivos importados (o mais novo primeiro)
+  e mostra só os lançamentos daquele arquivo, de todos os meses, em ordem cronológica, com as parcelas que ele agendou.
 - **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
   o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
   Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".
