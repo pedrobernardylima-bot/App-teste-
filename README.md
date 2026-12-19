@@ -31,6 +31,18 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   importados e acompanha a troca de mês. Na lista de arquivos (os do mês primeiro), escolher um mostra tudo o que ele
   trouxe, de todos os meses, com as parcelas que agendou; um arquivo de outro mês leva ao mês dele. Ao trocar de mês,
   a escolha volta para "Todas as importações do mês".
+- **Cartões no filtro Crédito**: na aba Lançamentos, com o filtro Crédito, aparece uma fileira de cartões entre os
+  filtros e "Selecionar todos", um para cada cartão importado (pela conta do arquivo, como "Nubank •••• 3356"), com o
+  total de compras no crédito do mês e quantos lançamentos. Tocar num cartão mostra só os lançamentos dele; tocar de
+  novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e, se quiser, os 4
+  últimos números).
+- **Toda compra no crédito em um cartão**: no lançamento à mão, ao escolher "Cartão de crédito" o campo Conta vira
+  Cartão, com os cartões do app (importados ou cadastrados) e "＋ Adicionar cartão…"; sem cartão, a compra não é salva.
+  O app sugere o último cartão usado. Compra parcelada fica no mesmo cartão em todas as parcelas: trocar o cartão de
+  uma parcela muda a compra inteira. Na importação de fatura (Crédito), o app pede o cartão da fatura (ou oferece o do
+  arquivo OFX como novo) e lembra a escolha para a próxima. Compras antigas sem cartão aparecem em "Sem cartão
+  informado", com um botão para vincular todas de uma vez; tocar num cartão permite juntá-lo a outro (mover as compras)
+  e remover um cartão cadastrado que ficou sem compras. Os cartões cadastrados vão no backup e na nuvem.
 - **Conferência com a fatura**: no filtro "Por importação", o app mostra o total de despesas daquela fatura no app
   (parcelas que já estavam no app + o que foi importado agora, com estornos descontados), que tem que ser igual ao
   total da fatura no app do banco. Dá para digitar o total do banco: o app diz se bate ou qual é a diferença e, quando

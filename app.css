@@ -257,6 +257,45 @@ div.pz-item{cursor:default}
 .chip{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;
   padding:5px 11px;font-size:12.5px;font-weight:600;white-space:nowrap}
 .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+/* filtro Crédito: um cartão por conta importada, com o total do mês */
+.cartoes-cab{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;margin:2px 4px 8px}
+.cartoes-cab>span:first-child{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--titulo)}
+.cartoes-cab .nota{margin:0}
+.cartoes{position:relative;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding-inline:var(--gut);margin:-4px calc(-1 * var(--gut)) 10px;padding:8px var(--gut) 10px;scrollbar-width:none}
+.cartoes::-webkit-scrollbar{display:none}
+.cartao{flex:0 0 auto;width:184px;min-height:112px;border:0;border-radius:14px;padding:12px 14px;color:#fff;text-align:left;cursor:pointer;
+  display:flex;flex-direction:column;justify-content:space-between;gap:6px;scroll-snap-align:start;font:inherit;position:relative;overflow:hidden;
+  background:linear-gradient(135deg,var(--c1),var(--c2));box-shadow:0 8px 18px -12px rgba(6,15,26,.55);transition:opacity .15s,transform .15s}
+.cartao::after{content:"";position:absolute;right:-28px;top:-34px;width:110px;height:110px;border-radius:50%;background:rgba(255,255,255,.07);pointer-events:none}
+.cartao.tom-0{--c1:#14213D;--c2:#2A3E66}
+.cartao.tom-1{--c1:#0B4A38;--c2:#11694F}
+.cartao.tom-2{--c1:#262B33;--c2:#474E5A}
+.cartao.tom-3{--c1:#123F4A;--c2:#1E6475}
+.cartao-sem{background:var(--surface);color:var(--fg);border:1px dashed var(--faint);box-shadow:none}
+.cartao-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.cartao-nome{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cartao-chip{flex:none;width:26px;height:19px;border-radius:4px;background:linear-gradient(135deg,#E9C766,var(--ouro));box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.cartao-num{font-family:var(--m);font-size:12px;letter-spacing:.08em;opacity:.85}
+.cartao-num.cartao-txt{font-family:var(--b);letter-spacing:0}
+.cartao-pe{display:flex;flex-direction:column;gap:1px}
+.cartao-total{font-family:var(--m);font-size:17px;font-weight:700;letter-spacing:-.02em}
+.cartao-n{font-size:11.5px;opacity:.82}
+.cartao-sem .cartao-num,.cartao-sem .cartao-n{color:var(--muted);opacity:1}
+.cartao.on{outline:3px solid var(--ouro);outline-offset:2px}
+.cartoes.com-sel .cartao:not(.on){opacity:.5}
+.cartao:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.cartao.on:focus-visible{outline-color:var(--ouro)}
+@media (hover:hover){ .cartao:hover{transform:translateY(-2px)} }
+@media (prefers-reduced-motion:reduce){ .cartao{transition:none} .cartao:hover{transform:none} }
+@media (min-width:900px){ .cartoes{flex-wrap:wrap;overflow:visible;margin:0 0 12px;padding:4px 0 6px} }
+.cartao-add{background:transparent;color:var(--accent);border:1.5px dashed var(--accent);box-shadow:none;align-items:center;justify-content:center;flex-direction:column;gap:6px;font-weight:700;font-size:14px;width:136px}
+.cartao-add::after{display:none}
+.cartao-mais{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent-s);font-size:22px;line-height:1;font-weight:600}
+.cartoes.com-sel .cartao.cartao-add{opacity:1}
+.cartao-mover{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:-2px 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:13px;color:var(--fg)}
+.cartao-vincular{border-color:var(--ouro);background:var(--ouro-s)}
+.cartao-mover-acao{display:flex;gap:8px;align-items:center;flex:1 1 220px;justify-content:flex-end}
+.cartao-mover select{flex:1;min-width:0;max-width:260px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface);font:inherit;color:var(--fg)}
 .dia{margin-bottom:12px}
 .dia-cab{display:flex;justify-content:space-between;gap:10px;padding:0 4px 6px;font-size:12px;color:var(--muted);font-weight:600}
 .dia-cab .mono{font-family:var(--m);font-weight:500}

@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.24.0';
+const VERSAO = '2.26.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -86,6 +86,7 @@ const st = {
   impSel: '', // importação escolhida no filtro "Por importação" ('' = todas as do mês)
   impSelMes: '', // mês em que ela foi escolhida: ao trocar de mês, a escolha some
   filtroCat: '',
+  cartao: '', // cartão escolhido no filtro Crédito (chaveCartao); '' = todos
   estado: 'ok',      // ok | sync | erro
   erro: '',
   carregou: false,
@@ -115,6 +116,7 @@ async function carregar({ silencioso = false } = {}) {
       naoDuplicados: Array.isArray(prefs.naoDuplicados) ? prefs.naoDuplicados : [],
       importacoes: Array.isArray(prefs.importacoes) ? prefs.importacoes.filter(x => x && x.id && Array.isArray(x.ids)) : [],
       nome: typeof prefs.nome === 'string' ? prefs.nome : '',
+      cartoes: Array.isArray(prefs.cartoes) ? prefs.cartoes.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim(), final: /^\d{4}$/.test(c.final || '') ? c.final : '' })) : [],
     };
     if (store instanceof NuvemStore) {
       // nome digitado nas boas-vindas antes de criar a conta: leva para a nuvem (só se a conta nunca teve nome)
@@ -1213,6 +1215,176 @@ function duplicadosDoMes() {
   return st.dupCache.grupos;
 }
 
+// ------------------------------------------------------------ cartões de crédito (filtro Crédito)
+
+// nomes comuns que vêm no OFX ou no CSV → nome curto do cartão
+const EMISSORES = [[/^nu pagamentos|^nubank/, 'Nubank'], [/^itau|^banco itau/, 'Itaú'], [/^banco do brasil|^bb\b/, 'Banco do Brasil'],
+  [/^bradesco|^banco bradesco/, 'Bradesco'], [/^santander|^banco santander/, 'Santander'], [/^caixa|^cef\b/, 'Caixa'],
+  [/^(banco )?inter\b/, 'Inter'], [/^c6\b|^banco c6/, 'C6 Bank'], [/^btg/, 'BTG'], [/^xp\b|^banco xp/, 'XP'], [/^picpay/, 'PicPay'],
+  [/^mercado ?pago/, 'Mercado Pago'], [/^neon\b/, 'Neon'], [/^(banco )?pan\b/, 'Banco Pan'], [/^sicredi/, 'Sicredi'],
+  [/^sicoob/, 'Sicoob'], [/^porto/, 'Porto Bank'], [/^will\b/, 'Will Bank'], [/^banco original/, 'Original']];
+
+/** "NU PAGAMENTOS S.A. final 3356" → { nome: 'Nubank', final: '3356' }; conta vazia → "Sem cartão". */
+function nomeCartao(conta) {
+  const c = String(conta || '').replace(/\s+/g, ' ').trim();
+  if (!c) return { nome: 'Sem cartão informado', final: '' };
+  const m = c.match(/(?:final|fim|\*{2,}|x{3,}|•{2,})\s*(\d{4})\b/i);
+  let nome = (m ? c.replace(m[0], '') : c).replace(/\b(s\.?\s?\/?a\.?|ltda\.?|instituicao de pagamento|instituição de pagamento)(?=\s|$)/gi, '').replace(/[\s,.-]+$/, '').trim() || c;
+  // nome curto do banco só para o texto que vem do banco (em maiúsculas, como "NU PAGAMENTOS S.A.") ou o nome puro;
+  // o que a pessoa digitou ("Itaú Visa", "Inter Black") fica como está
+  const bruto = semAcento(nome).toLowerCase();
+  const emissor = EMISSORES.find(([r, n]) => r.test(bruto) && (nome === nome.toUpperCase() || bruto === semAcento(n).toLowerCase()));
+  if (emissor) nome = emissor[1];
+  else if (nome === nome.toUpperCase()) nome = nome.toLowerCase().replace(/(^|\s)\p{L}/gu, x => x.toUpperCase());
+  else nome = nome.charAt(0).toUpperCase() + nome.slice(1);
+  return { nome, final: m ? m[1] : '' };
+}
+const chaveCartao = conta => { const n = nomeCartao(conta); return `${semAcento(n.nome).toLowerCase()}|${n.final}`; };
+
+const contaDoCartao = c => `${c.nome}${c.final ? ` final ${c.final}` : ''}`;
+const rotuloCartao = c => `${c.nome}${c.final ? ` •••• ${c.final}` : ''}`;
+const LS_CARTAO = 'fin:cartao:v1';
+
+/**
+ * Cartões que existem no app: os das compras no crédito (lançadas ou importadas) e os cadastrados à mão.
+ * conta = o texto gravado nos lançamentos desse cartão (o mais usado; sem lançamento, o do cadastro).
+ */
+function cartoesAtivos() {
+  const m = new Map();
+  for (const t of st.tx) {
+    const c = String(t.conta || '').trim();
+    if (!c || t.pagamento !== 'credito') continue;
+    const k = chaveCartao(c);
+    if (!m.has(k)) m.set(k, { k, ...nomeCartao(c), contas: new Map(), n: 0, manual: false });
+    const x = m.get(k); x.n++; x.contas.set(c, (x.contas.get(c) || 0) + 1);
+  }
+  for (const p of st.prefs.cartoes || []) {
+    const conta = contaDoCartao(p), k = chaveCartao(conta);
+    if (!m.has(k)) m.set(k, { k, ...nomeCartao(conta), contas: new Map([[conta, 0]]), n: 0, manual: true });
+    else m.get(k).manual = true;
+  }
+  return [...m.values()].map(({ contas, ...x }) => ({ ...x, conta: [...contas.entries()].sort((a, b) => b[1] - a[1])[0][0] }))
+    .sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+const cartaoPorChave = k => (k ? cartoesAtivos().find(c => c.k === k) : null) || null;
+/** Cartão sugerido para a próxima compra: o último usado; com um cartão só, ele. */
+function ultimoCartao() {
+  const cs = cartoesAtivos();
+  let k = ''; try { k = localStorage.getItem(LS_CARTAO) || ''; } catch { /* ignora */ }
+  return cs.some(c => c.k === k) ? k : cs.length === 1 ? cs[0].k : '';
+}
+/** Compras de um cartão em todos os meses (as parcelas de uma compra vão juntas); "sem cartão" = crédito sem conta. */
+function txDoCartao(c) {
+  const base = c.sem ? st.tx.filter(t => t.valor < 0 && t.pagamento === 'credito' && !String(t.conta || '').trim())
+    : st.tx.filter(t => String(t.conta || '').trim() && chaveCartao(t.conta) === c.k && (t.pagamento === 'credito' || t.valor > 0));
+  const ids = new Set(base.map(t => t.id));
+  for (const t of [...base]) if (t.serie_id && t.recorrencia !== 'mensal') for (const x of serieInteira(t, st.tx)) if (!ids.has(x.id)) { ids.add(x.id); base.push(x); }
+  return base;
+}
+/** Opções de um seletor de cartão: os cartões, "escolha" e "adicionar". */
+function opcoesCartao(k, { exceto = '', vazio = 'Escolha o cartão' } = {}) {
+  const cs = cartoesAtivos().filter(c => c.k !== exceto);
+  return `<option value="" ${k ? '' : 'selected'}>${cs.length ? vazio : 'Nenhum cartão ainda'}</option>`
+    + cs.map(c => `<option value="${esc(c.k)}" ${c.k === k ? 'selected' : ''}>${esc(rotuloCartao(c))}</option>`).join('')
+    + '<option value="__novo">＋ Adicionar cartão…</option>';
+}
+
+// ---- janela "Adicionar cartão": devolve o cartão criado (ou null se cancelar)
+let pedidoCartao = null;
+function pedirCartao(sugestao = {}) {
+  const f = $('#formCartao');
+  f.reset(); $('#crErro').hidden = true;
+  f.nome.value = sugestao.nome || ''; f.final.value = sugestao.final || '';
+  pedidoCartao?.(null);
+  $('#dlgCartao').showModal(); f.nome.focus();
+  return new Promise(res => { pedidoCartao = res; });
+}
+async function salvarCartao(e) {
+  e.preventDefault();
+  const f = $('#formCartao'), err = $('#crErro');
+  const falha = (msg, el) => { err.textContent = msg; err.hidden = false; el?.focus(); };
+  const nome = f.nome.value.replace(/\s+/g, ' ').trim().slice(0, 30), final = f.final.value.trim();
+  if (!nome) return falha('Dê um nome ao cartão, como Nubank ou Itaú Visa.', f.nome);
+  if (final && !/^\d{4}$/.test(final)) return falha('O final do cartão tem 4 números. Se não souber, deixe em branco.', f.final);
+  const c = { nome, final };
+  const k = chaveCartao(contaDoCartao(c));
+  const ja = cartoesAtivos().find(x => x.k === k);
+  if (ja) return falha(`Esse cartão já existe: ${rotuloCartao(ja)}.`, f.nome);
+  st.prefs.cartoes = [...(st.prefs.cartoes || []), c];
+  await salvarPrefs();
+  const r = pedidoCartao; pedidoCartao = null;
+  $('#dlgCartao').close();
+  const novo = cartaoPorChave(k);
+  toast(`Cartão ${rotuloCartao(novo)} adicionado`);
+  r?.(novo);
+}
+function ligarCartao() {
+  $('#formCartao').addEventListener('submit', salvarCartao);
+  for (const id of ['#crFechar', '#crCancelar']) $(id).addEventListener('click', () => $('#dlgCartao').close());
+  $('#dlgCartao').addEventListener('close', () => { const r = pedidoCartao; pedidoCartao = null; r?.(null); });
+  $('#formCartao').final.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); });
+}
+
+/** Cartões com saídas no crédito no mês (sem a busca): nome, final, total e quantos lançamentos. */
+function cartoesDoMes() {
+  const g = new Map();
+  for (const t of txDoMes()) {
+    if (t.valor >= 0 || t.pagamento !== 'credito') continue;
+    const k = chaveCartao(t.conta);
+    if (!g.has(k)) g.set(k, { k, ...nomeCartao(t.conta), total: 0, n: 0, sem: !String(t.conta || '').trim() });
+    const c = g.get(k); c.total += -t.valor; c.n++;
+  }
+  // cartões cadastrados sem compra neste mês aparecem zerados, para receber lançamentos
+  for (const c of cartoesAtivos()) if (c.manual && !g.has(c.k)) g.set(c.k, { k: c.k, nome: c.nome, final: c.final, total: 0, n: 0, sem: false, manual: true });
+  // a cor segue o cartão (pelo nome, não pela posição no total) e cartões do mesmo mês não repetem cor enquanto houver cor livre
+  const hash = k => [...k].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const usados = new Set(), tons = new Map();
+  for (const k of [...g.keys()].filter(k => !g.get(k).sem).sort()) {
+    let t = hash(k) % 4;
+    for (let i = 0; i < 4 && usados.has(t); i++) t = (t + 1) % 4;
+    usados.add(t); tons.set(k, t);
+  }
+  return [...g.values()].map(c => ({ ...c, total: arred(c.total), tom: tons.get(c.k) })).sort((a, b) => a.sem - b.sem || b.total - a.total);
+}
+
+function cartoesHTML() {
+  const cs = cartoesDoMes();
+  if (st.cartao && !cs.some(c => c.k === st.cartao)) st.cartao = '';
+  const sel = cs.find(c => c.k === st.cartao);
+  const semCartao = cs.find(c => c.sem);
+  const nSemTotal = semCartao ? txDoCartao(semCartao).length : 0;
+  const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
+  let barra = '';
+  if (sel) {
+    const alvo = txDoCartao(sel);
+    const removivel = !sel.sem && !alvo.length && (st.prefs.cartoes || []).some(p => chaveCartao(contaDoCartao(p)) === sel.k);
+    if (alvo.length) {
+      barra = `<div class="cartao-mover ${sel.sem ? 'cartao-vincular' : ''}">
+        <span>${sel.sem ? `Toda compra no crédito precisa de um cartão. Vincular ${alvo.length === 1 ? 'a compra sem cartão' : `as ${numero(alvo.length)} compras sem cartão`} (de todos os meses) a:`
+          : `Juntar com outro cartão: mover ${alvo.length === 1 ? 'a compra' : `as ${numero(alvo.length)} compras`} de ${esc(rotuloCartao(sel))} (de todos os meses) para:`}</span>
+        <span class="cartao-mover-acao"><select data-cartao-destino aria-label="Cartão de destino">${opcoesCartao('', { exceto: sel.sem ? '' : sel.k })}</select>
+        <button class="btn btn-peq ${sel.sem ? 'btn-prim' : ''}" data-acao="cartao-mover">${sel.sem ? 'Vincular' : 'Mover'}</button></span>
+      </div>`;
+    } else if (removivel) {
+      barra = `<div class="cartao-mover"><span>Nenhuma compra neste cartão ainda.</span><button class="btn btn-peq btn-perigo" data-acao="cartao-remover">Remover este cartão</button></div>`;
+    }
+  }
+  return `<div class="cartoes-cab"><span>${cs.length ? `${cs.length === 1 ? 'Cartão' : `${numero(cs.length)} cartões`} em ${esc(nomeMes(st.mes))}` : 'Cartões de crédito'}</span>
+      <span class="nota">${sel ? `Só ${esc(sel.nome)}${sel.final ? ` final ${sel.final}` : ''}. Toque de novo para ver todos.`
+        : nSemTotal ? `${plural(nSemTotal, 'compra no crédito está', 'compras no crédito estão')} sem cartão: toque em "Sem cartão informado" para vincular.`
+        : cs.length ? 'Toque em um cartão para ver só os lançamentos dele.' : 'Adicione o cartão para lançar compras no crédito.'}</span></div>
+    <div class="cartoes ${sel ? 'com-sel' : ''}" role="group" aria-label="Filtrar por cartão de crédito">
+      ${cs.map(c => `<button class="cartao ${c.sem ? 'cartao-sem' : `tom-${c.tom}`} ${c.k === st.cartao ? 'on' : ''}" data-acao="cartao" data-k="${esc(c.k)}" aria-pressed="${c.k === st.cartao}"
+        aria-label="${esc(`${c.nome}${c.final ? ` final ${c.final}` : ''}: ${moeda(c.total)} em ${plural(c.n, 'lançamento', 'lançamentos')}`)}">
+        <span class="cartao-topo"><span class="cartao-nome">${esc(c.nome)}</span>${c.sem ? '' : '<span class="cartao-chip" aria-hidden="true"></span>'}</span>
+        <span class="cartao-num ${c.final ? '' : 'cartao-txt'}">${c.final ? `•••• ${c.final}` : c.sem ? 'vincule a um cartão' : '&nbsp;'}</span>
+        <span class="cartao-pe"><span class="cartao-total">${moeda(c.total)}</span><span class="cartao-n">${c.n ? plural(c.n, 'lançamento', 'lançamentos') : 'nenhum lançamento no mês'}</span></span>
+      </button>`).join('')}
+      <button class="cartao cartao-add" data-acao="cartao-novo"><span class="cartao-mais" aria-hidden="true">+</span><span>Adicionar cartão</span></button>
+    </div>
+    ${barra}`;
+}
+
 function filtrados() {
   const q = semAcento(st.busca.trim());
   if (st.filtro === 'importacao') {
@@ -1233,6 +1405,7 @@ function filtrados() {
     if (st.filtro === 'capturados' && t.origem !== 'captura') return false;
     if (st.filtro === 'importados' && t.origem !== 'importado') return false;
     if ((st.filtro === 'credito' || st.filtro === 'dinheiro') && (t.valor >= 0 || t.pagamento !== st.filtro)) return false;
+    if (st.filtro === 'credito' && st.cartao && chaveCartao(t.conta) !== st.cartao) return false;
     if (st.filtroCat && t.categoria !== st.filtroCat) return false;
     if (st.filtro === 'agendados' && t.data <= hojeISO()) return false;
     if (q && !semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q)) return false;
@@ -1265,6 +1438,7 @@ function renderLancamentos() {
       </select></label>
       <p class="nota">${ui ? `Todos os lançamentos deste arquivo, de qualquer mês, em ordem cronológica, com as parcelas que ele agendou.${ui.conta ? ` Conta: ${esc(ui.conta)}.` : ''}` : `Lançamentos de ${esc(nomeMes(st.mes))} que vieram de arquivos importados. Escolha um arquivo para ver tudo o que ele trouxe e conferir com a fatura.`}</p>
     </div>${ui ? conferenciaHTML(ui) : ''}` : ''}
+    ${st.filtro === 'credito' ? cartoesHTML() : ''}
     <div id="lista"></div>`;
   renderLista();
 }
@@ -1878,9 +2052,26 @@ const PAG_CURTO = { credito: 'Crédito', dinheiro: 'Dinheiro' };
 function ultimoPagamento() { try { return localStorage.getItem(LS_PAG) || 'dinheiro'; } catch { return 'dinheiro'; } }
 function marcarPagamento(v) {
   $('#formTx').querySelectorAll('input[name=pagamento]').forEach(x => { x.checked = x.value === v; });
+  atualizarPagamento();
 }
+/** Saída no crédito pede o cartão (no lugar do campo Conta); dinheiro e entrada ficam com a conta opcional. */
 function atualizarPagamento() {
-  $('#pagWrap').hidden = $('#formTx').tipo.value !== 'saida';
+  const f = $('#formTx');
+  const saida = f.tipo.value === 'saida', cred = saida && f.pagamento.value === 'credito';
+  $('#pagWrap').hidden = !saida;
+  $('#cartaoWrap').hidden = !cred;
+  $('#contaWrap').hidden = cred;
+}
+function preencherCartaoForm(k) {
+  const sel = $('#formTx').cartao;
+  sel.innerHTML = opcoesCartao(k);
+  sel.dataset.ant = sel.value;
+}
+/** Conta que vai no lançamento: no crédito, a do cartão escolhido. */
+function contaDoForm() {
+  const f = $('#formTx');
+  if (f.tipo.value === 'saida' && f.pagamento.value === 'credito') return cartaoPorChave(f.cartao.value)?.conta || '';
+  return f.conta.value.trim();
 }
 
 function abrirForm({ t = null, previaCap = null, captura = null, foto = null } = {}) {
@@ -1896,6 +2087,9 @@ function abrirForm({ t = null, previaCap = null, captura = null, foto = null } =
   f.descricao.value = base.descricao || '';
   f.data.value = base.data || (st.mes === mesISO() ? hojeISO() : `${st.mes}-01`);
   f.conta.value = base.conta || '';
+  // cartão: o do lançamento; novo lançamento → o do aviso/foto (se for um cartão do app) ou o último usado
+  const kBase = String(base.conta || '').trim() ? chaveCartao(base.conta) : '';
+  preencherCartaoForm(t ? kBase : (kBase && cartaoPorChave(kBase) ? kBase : ultimoCartao()));
   const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto || foto || '') : categoriaPadrao(tipo));
   preencherCategorias(f.categoria, cat, tipo);
   $('#listaContas').innerHTML = [...new Set(st.tx.map(x => x.conta).filter(Boolean))].slice(0, 30).map(c => `<option value="${esc(c)}">`).join('');
@@ -1982,7 +2176,7 @@ function serieDoFormulario() {
   if (!Number.isFinite(v) || v <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(f.data.value)) return { erro: '' };
   if (!Number.isInteger(n) || n < 2 || n > 120) return { erro: `Informe de 2 a 120 ${modo === 'parcelada' ? 'parcelas' : 'meses'}.` };
   const base = {
-    data: f.data.value, descricao: f.descricao.value.trim(), categoria: f.categoria.value, conta: f.conta.value.trim(),
+    data: f.data.value, descricao: f.descricao.value.trim(), categoria: f.categoria.value, conta: contaDoForm(),
     valor: f.tipo.value === 'saida' ? -v : v, origem: 'manual', captura_id: null,
     pagamento: f.tipo.value === 'saida' ? (f.pagamento.value || null) : null,
   };
@@ -2016,6 +2210,10 @@ async function salvarForm(e) {
   if (!Number.isFinite(v) || v <= 0) { err.textContent = 'Informe um valor maior que zero, como 45,90.'; err.hidden = false; f.valor.focus(); return; }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.data.value)) { err.textContent = 'Escolha a data.'; err.hidden = false; return; }
   const tipo = f.tipo.value;
+  // toda compra no crédito fica ligada a um cartão
+  if (tipo === 'saida' && f.pagamento.value === 'credito' && !cartaoPorChave(f.cartao.value)) {
+    err.textContent = 'Escolha o cartão desta compra. Se ele não está na lista, escolha "Adicionar cartão".'; err.hidden = false; f.cartao.focus(); return;
+  }
   const { t: antigo, captura, foto } = formCtx || {};
   const t = {
     ...(antigo || {}),
@@ -2024,7 +2222,7 @@ async function salvarForm(e) {
     descricao: f.descricao.value.trim(),
     valor: arred(tipo === 'saida' ? -Math.abs(v) : Math.abs(v)),
     categoria: f.categoria.value,
-    conta: f.conta.value.trim(),
+    conta: contaDoForm(),
     pagamento: tipo === 'saida' ? (f.pagamento.value || null) : null,
     origem: antigo?.origem || (captura ? 'captura' : 'manual'),
     captura_id: antigo?.captura_id || captura?.id || null,
@@ -2050,6 +2248,16 @@ async function salvarForm(e) {
       if (x.categoria !== t.categoria) { lote.push({ ...x, categoria: t.categoria }); estendidas++; }
     }
     lote = lote.map(x => ({ ...x, categoria: t.categoria }));
+  }
+  // compra parcelada: todas as parcelas no mesmo cartão (as que já passaram também), qualquer que seja o "Aplicar a"
+  let cartaoEstendido = 0;
+  if (antigo?.serie_id && antigo.recorrencia !== 'mensal' && t.pagamento === 'credito') {
+    const noLote = new Set(lote.map(x => x.id));
+    for (const x of serieInteira(antigo, st.tx)) {
+      if (noLote.has(x.id)) continue;
+      if (x.conta !== t.conta || x.pagamento !== 'credito') { lote.push({ ...x, conta: t.conta, pagamento: 'credito' }); cartaoEstendido++; }
+    }
+    lote = lote.map(x => ({ ...x, conta: t.conta, pagamento: 'credito' }));
   }
   // lançamento novo (ou parcelamento novo) que parece já estar no app: pergunta antes de salvar
   if (!antigo) {
@@ -2085,9 +2293,11 @@ async function salvarForm(e) {
     }
     $('#dlgTx').close();
     if (t.pagamento) try { localStorage.setItem(LS_PAG, t.pagamento); } catch { /* ignora */ }
+    if (t.pagamento === 'credito' && t.conta) try { localStorage.setItem(LS_CARTAO, chaveCartao(t.conta)); } catch { /* ignora */ }
     if (t.pagamento && store.semPagamento) toast('Salvo, mas sem a forma de pagamento: rode o schema.sql atualizado no SQL Editor do Supabase para guardá-la.', true);
     else toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
-      : estendidas ? `Categoria ${t.categoria} aplicada a ${numero(lote.length)} parcelas desta compra` : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
+      : estendidas ? `Categoria ${t.categoria} aplicada a ${numero(lote.length)} parcelas desta compra`
+      : cartaoEstendido ? `Cartão ${rotuloCartao(nomeCartao(t.conta))} aplicado às ${numero(lote.length)} parcelas desta compra` : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
     if (!antigo && !t.data.startsWith(st.mes)) st.mes = t.data.slice(0, 7);
     await carregar({ silencioso: true });
   } catch (ex) {
@@ -2173,6 +2383,15 @@ function mesclarPrefs(o) {
     st.prefs.importacoes = [...st.prefs.importacoes, ...o.importacoes.filter(x => x && x.id && Array.isArray(x.ids) && !ids.has(x.id))];
   }
   if (!st.prefs.nome && typeof o.nome === 'string' && o.nome.trim()) st.prefs.nome = o.nome.trim().slice(0, 30);
+  if (Array.isArray(o.cartoes)) {
+    const ks = new Set((st.prefs.cartoes || []).map(c => chaveCartao(contaDoCartao(c))));
+    for (const c of o.cartoes) {
+      if (!c || typeof c.nome !== 'string' || !c.nome.trim()) continue;
+      const novo = { nome: c.nome.trim().slice(0, 30), final: /^\d{4}$/.test(c.final || '') ? c.final : '' };
+      const k = chaveCartao(contaDoCartao(novo));
+      if (!ks.has(k)) { ks.add(k); st.prefs.cartoes = [...(st.prefs.cartoes || []), novo]; }
+    }
+  }
 }
 
 /** Botão de Ajustes que leva para a nuvem o que ficou neste aparelho (vazio se não há nada). */
@@ -2193,7 +2412,7 @@ function temAjustes(p) {
   const fab = migrarCategorias({}), cat = migrarCategorias(p);
   const mudouCat = cat.categorias.join('|') !== fab.categorias.join('|') || cat.categoriasEntrada.join('|') !== fab.categoriasEntrada.join('|');
   return cheio(p.orcamento) || cheio(p.orcamentoMes) || (p.patrimonio?.itens || []).length > 0 || (p.regras || []).length > 0
-    || mudouCat || (p.importacoes || []).length > 0;
+    || mudouCat || (p.importacoes || []).length > 0 || (p.cartoes || []).length > 0;
 }
 
 async function importarBackup(e) {
@@ -2331,7 +2550,57 @@ const acoes = {
   'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe' && !(r.parc && imp.semParceladas)) r.marcado = b.dataset.v === '1'; renderImp(); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
-  filtro: b => { st.filtro = b.dataset.f; renderLancamentos(); },
+  filtro: b => { st.filtro = b.dataset.f; st.cartao = ''; renderLancamentos(); },
+  'cartao-novo': async () => {
+    const c = await pedirCartao();
+    if (!c) return;
+    st.cartao = ''; renderLancamentos();
+    // o cartão novo (zerado) fica no fim da fileira: traz para a vista
+    const r = document.querySelector('.cartoes'), el = r && [...r.querySelectorAll('.cartao')].find(x => x.dataset.k === c.k);
+    if (el && el.offsetLeft + el.offsetWidth > r.scrollLeft + r.clientWidth) r.scrollLeft = el.offsetLeft - (parseFloat(getComputedStyle(r).paddingLeft) || 0);
+  },
+  'cartao-mover': async () => {
+    const origem = cartoesDoMes().find(c => c.k === st.cartao);
+    const destino = cartaoPorChave(document.querySelector('[data-cartao-destino]')?.value);
+    if (!origem) return;
+    if (!destino) { toast('Escolha o cartão de destino.', true); document.querySelector('[data-cartao-destino]')?.focus(); return; }
+    const lista = txDoCartao(origem);
+    if (!lista.length) return;
+    const qt = `${numero(lista.length)} ${lista.length === 1 ? 'compra' : 'compras'}`;
+    if (!confirmar(`${origem.sem ? 'Vincular' : 'Mover'} ${qt} ao cartão ${rotuloCartao(destino)}? As parcelas de cada compra vão juntas.`)) return;
+    try {
+      await store.salvarTransacoes(lista.map(t => ({ ...t, conta: destino.conta, ...(t.valor < 0 ? { pagamento: 'credito' } : {}) })));
+      // a próxima fatura que ia para o cartão de origem já vem no de destino
+      if (!origem.sem) {
+        const mem = Object.entries(st.prefs.importacao || {});
+        if (mem.some(([, v]) => v?.conta && chaveCartao(v.conta) === origem.k)) {
+          st.prefs.importacao = Object.fromEntries(mem.map(([k, v]) => [k, v?.conta && chaveCartao(v.conta) === origem.k ? { ...v, conta: destino.conta } : v]));
+          await salvarPrefs();
+        }
+      }
+      st.cartao = destino.k; st.sel.clear();
+      toast(`${qt} ${origem.sem ? (lista.length === 1 ? 'vinculada a' : 'vinculadas a') : (lista.length === 1 ? 'movida para' : 'movidas para')} ${rotuloCartao(destino)}`);
+      await carregar({ silencioso: true });
+    } catch (ex) { toast(ex.message, true); }
+  },
+  'cartao-remover': async () => {
+    const c = cartaoPorChave(st.cartao);
+    if (!c || txDoCartao(c).length) return;
+    if (!confirmar(`Remover o cartão ${rotuloCartao(c)}?`)) return;
+    st.prefs.cartoes = (st.prefs.cartoes || []).filter(p => chaveCartao(contaDoCartao(p)) !== c.k);
+    st.cartao = ''; await salvarPrefs(); renderLancamentos(); toast('Cartão removido');
+  },
+  cartao: b => {
+    st.cartao = st.cartao === b.dataset.k ? '' : b.dataset.k;
+    const x = document.querySelector('.cartoes')?.scrollLeft || 0;
+    renderLancamentos();
+    const r = document.querySelector('.cartoes'); if (!r) return;
+    r.scrollLeft = x;
+    // o cartão escolhido inteiro à vista: se não couber, alinha no começo da fileira (que é um ponto de encaixe)
+    const c = r.querySelector('.cartao.on');
+    if (c) { const pad = parseFloat(getComputedStyle(r).paddingLeft) || 0;
+      if (c.offsetLeft - 6 < r.scrollLeft || c.offsetLeft + c.offsetWidth + 6 > r.scrollLeft + r.clientWidth) r.scrollLeft = c.offsetLeft - pad; }
+  },
   editar: b => { const t = st.tx.find(x => x.id === b.dataset.id); if (t) abrirForm({ t }); },
 
 
@@ -2436,8 +2705,9 @@ async function abrirExtrato(arq) {
     const r = lerOFX(texto);
     if (!r.itens.length) { toast('Nenhum lançamento encontrado neste OFX.', true); return; }
     const lembr = memoria[`ofx|${r.banco}|${r.conta}`] || {};
-    imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados,
-      conta: lembr.conta ?? [r.banco, r.conta && `final ${r.conta.replace(/\D/g, '').slice(-4)}`].filter(Boolean).join(' '),
+    const contaArq = [r.banco, r.conta && `final ${r.conta.replace(/\D/g, '').slice(-4)}`].filter(Boolean).join(' ');
+    imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados, contaArq,
+      conta: lembr.conta ?? contaArq,
       pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
   } else {
     const linhas = lerCSV(texto);
@@ -2451,6 +2721,9 @@ async function abrirExtrato(arq) {
     imp = { nome: arq.name, tipo: 'csv', linhas, iCab, cab, mapa, chave, sep: mapa.valor < 0 && (mapa.entrada >= 0 || mapa.saida >= 0),
       conta: lembr.conta ?? arq.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 40),
       pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
+    // fatura de cartão em CSV na primeira vez: o nome do arquivo não diz qual é o cartão; a pessoa escolhe
+    imp.contaArq = imp.conta;
+    if (imp.pagamento === 'credito' && (lembr.conta == null || !cartaoPorChave(chaveCartao(lembr.conta)))) imp.conta = '';
   }
   await montarImp();
   renderImp();
@@ -2605,7 +2878,7 @@ function futurasImp() {
     for (const f of r.fut) {
       if (f.ja || ja.has(f.id) || tem.has(`${r.serie}|${f.j}`)) continue;
       ja.add(f.id); tem.add(`${r.serie}|${f.j}`);
-      out.push({ id: f.id, data: f.data, descricao: r.desc, valor: r.valor, categoria: r.cat, conta: r.alvo?.conta || conta,
+      out.push({ id: f.id, data: f.data, descricao: r.desc, valor: r.valor, categoria: r.cat, conta: imp.pagamento === 'credito' && conta ? conta : (r.alvo?.conta || conta),
         pagamento: imp.pagamento || null, origem: 'importado', captura_id: null,
         serie_id: r.serie, parcela: f.j, parcelas: r.parc.parcelas, recorrencia: 'parcelada' });
     }
@@ -2623,6 +2896,18 @@ function mesesImp() {
   const out = [];
   for (let m = somarMes(ms[0] < somarMes(imp.mes, -12) ? ms[0] : somarMes(imp.mes, -12), 0), fim = somarMes(ms.at(-1), 3); m <= fim; m = somarMes(m, 1)) out.push(m);
   return out.reverse();
+}
+
+/** Importação no crédito: de qual cartão é esta fatura (um cartão do app, o do arquivo como novo, ou adicionar). */
+function cartaoImpHTML() {
+  const k = imp.conta.trim() ? chaveCartao(imp.conta) : '';
+  const existe = k && cartaoPorChave(k);
+  return `<label class="campo"><span>Cartão</span><select data-imp="cartao">
+      <option value="" ${k ? '' : 'selected'}>Escolha o cartão desta fatura</option>
+      ${cartoesAtivos().map(c => `<option value="${esc(c.k)}" ${c.k === k ? 'selected' : ''}>${esc(rotuloCartao(c))}</option>`).join('')}
+      ${k && !existe ? `<option value="__arq" selected>${esc(rotuloCartao(nomeCartao(imp.conta)))} (novo, deste arquivo)</option>` : ''}
+      <option value="__novo">＋ Adicionar cartão…</option></select>
+    ${imp.erroCartao ? '<span class="erro-campo" role="alert">Escolha o cartão desta fatura. Se ele não está na lista, escolha "Adicionar cartão".</span>' : ''}</label>`;
 }
 
 function renderImp() {
@@ -2665,11 +2950,11 @@ function renderImp() {
       <label class="imp-chk"><input type="checkbox" data-imp="inverter" ${m.inverter ? 'checked' : ''}> Valores positivos são gastos (fatura de cartão)</label>
     </fieldset>` : ''}
     <div class="imp-op">
-      <label class="campo"><span>Conta ou cartão</span><input data-imp="conta" value="${esc(imp.conta)}" maxlength="60" placeholder="Ex.: Nubank"></label>
       <label class="campo"><span>Forma de pagamento das saídas</span><select data-imp="pagamento">
         <option value="credito" ${imp.pagamento === 'credito' ? 'selected' : ''}>Crédito</option>
         <option value="dinheiro" ${imp.pagamento === 'dinheiro' ? 'selected' : ''}>Dinheiro, débito ou Pix</option>
         <option value="" ${!imp.pagamento ? 'selected' : ''}>Não informar</option></select></label>
+      ${imp.pagamento === 'credito' ? cartaoImpHTML() : `<label class="campo"><span>Conta</span><input data-imp="conta" value="${esc(imp.conta)}" maxlength="60" placeholder="Ex.: Itaú conta corrente"></label>`}
     </div>
     <label class="imp-chk imp-parc-op"><input type="checkbox" data-imp="semParceladas" ${imp.semParceladas ? 'checked' : ''}>
       <span>Não importar compras parceladas <small>${nParc ? `${numero(nParc)} ${nParc === 1 ? 'parcela encontrada' : 'parcelas encontradas'}, ${moeda(somaParc)}` : `nenhuma parcela encontrada neste arquivo${imp.tipo === 'csv' ? '; se o banco põe a parcela numa coluna, escolha-a em "Parcela" acima' : ''}`}</small></span></label>
@@ -2703,18 +2988,28 @@ async function salvarImp(btn) {
   const remover = removerImp();
   if (!marc.length && !futs.length && !remover.length) return;
   const conta = imp.conta.trim();
+  if (imp.pagamento === 'credito' && !conta && marc.some(r => r.valor < 0)) {
+    imp.erroCartao = true; renderImp(); $('#formImp [data-imp=cartao]')?.focus(); return;
+  }
+  const noCartao = imp.pagamento === 'credito' && !!conta;
   const serie = r => r.parc && !store.semSerie ? { serie_id: r.serie, parcela: r.parc.parcela, parcelas: r.parc.parcelas, recorrencia: r.alvo?.recorrencia || 'parcelada' } : {};
   const novos = marc.filter(r => r.status !== 'agendada').map(r => ({
     id: r.id, data: r.data, descricao: r.desc, valor: r.valor, categoria: r.cat, conta,
     pagamento: r.valor < 0 ? (imp.pagamento || null) : null, origem: 'importado', captura_id: null, ...serie(r),
   }));
   // parcela que já estava lançada: a fatura confirma o valor e liga à série; id, data e descrição ficam
-  const atualizadas = marc.filter(r => r.status === 'agendada').map(r => ({ ...r.alvo, valor: r.valor, categoria: r.cat, ...serie(r) }));
-  // a categoria escolhida vale para a compra inteira: as parcelas que já estão no app seguem a mesma
+  const atualizadas = marc.filter(r => r.status === 'agendada').map(r => ({ ...r.alvo, valor: r.valor, categoria: r.cat, ...serie(r), ...(noCartao ? { conta, pagamento: 'credito' } : {}) }));
+  // a categoria escolhida vale para a compra inteira: as parcelas que já estão no app seguem a mesma.
+  // No crédito, a compra parcelada inteira fica no cartão desta fatura (inclusive a que já estava no app).
   const lista = [...novos, ...atualizadas, ...futs];
   const noLote = new Set(lista.map(t => t.id));
-  for (const r of marc.filter(r => r.parc)) {
-    for (const t of st.tx) if (t.serie_id === r.serie && !noLote.has(t.id) && t.categoria !== r.cat) { lista.push({ ...t, categoria: r.cat }); noLote.add(t.id); }
+  for (const r of imp.rows.filter(r => r.parc && r.serie && (r.marcado || r.status === 'existe'))) {
+    const mudaCat = r.marcado && r.status !== 'existe';
+    for (const t of st.tx) {
+      if (t.serie_id !== r.serie || noLote.has(t.id)) continue;
+      const cat = mudaCat && t.categoria !== r.cat, car = noCartao && (t.conta !== conta || t.pagamento !== 'credito');
+      if (cat || car) { lista.push({ ...t, ...(cat ? { categoria: r.cat } : {}), ...(car ? { conta, pagamento: 'credito' } : {}) }); noLote.add(t.id); }
+    }
   }
   btn.disabled = true; btn.textContent = 'Importando…';
   try {
@@ -2779,7 +3074,20 @@ function ligarImp() {
     }
     const k = el.dataset.imp;
     if (!k) return;
-    if (k === 'pagamento') { imp.pagamento = el.value; return; }
+    if (k === 'pagamento') {
+      imp.pagamento = el.value; imp.erroCartao = false;
+      if (imp.tipo === 'csv' && imp.pagamento === 'credito' && imp.conta.trim() && !cartaoPorChave(chaveCartao(imp.conta))) { imp.conta = ''; await montarImp(); }
+      renderImp(); return;
+    }
+    if (k === 'cartao') {
+      if (el.value === '__novo') {
+        const c = await pedirCartao(imp.tipo === 'ofx' && imp.contaArq ? nomeCartao(imp.contaArq) : {});
+        if (c) imp.conta = c.conta;
+      } else if (el.value === '') imp.conta = '';
+      else if (el.value !== '__arq') imp.conta = cartaoPorChave(el.value)?.conta || '';
+      imp.erroCartao = false;
+      await montarImp(); renderImp(); return;
+    }
     if (k === 'mes') { imp.mes = el.value; await montarImp(); renderImp(); return; }
     if (k === 'lancarFuturas') { imp.lancarFuturas = el.checked; renderImp(); return; }
     if (k === 'semParceladas') {
@@ -2820,6 +3128,7 @@ function iniciar() {
   $('#modoChip').addEventListener('click', () => irPara('ajustes'));
   $('#btnNovo').addEventListener('click', () => abrirForm());
   ligarImp();
+  ligarCartao();
   $('#txFechar').addEventListener('click', () => $('#dlgTx').close());
   $('#fotoBtnCamera').addEventListener('click', () => $('#fotoCamera').click());
   $('#fotoBtnArquivo').addEventListener('click', () => $('#fotoArquivo').click());
@@ -2868,7 +3177,14 @@ function iniciar() {
   $('#formTx').descricao.addEventListener('input', sugerir);
   $('#formTx').querySelectorAll('input[name=tipo]').forEach(r => r.addEventListener('change', trocarTipo));
   $('#formTx').categoria.addEventListener('change', () => { if (formCtx) formCtx.catManual = true; atualizarLembrar(); });
-  $('#formTx').querySelectorAll('input[name=pagamento]').forEach(x => x.addEventListener('change', () => { if (formCtx) formCtx.pagManual = true; }));
+  $('#formTx').querySelectorAll('input[name=pagamento]').forEach(x => x.addEventListener('change', () => { if (formCtx) formCtx.pagManual = true; atualizarPagamento(); }));
+  $('#formTx').cartao.addEventListener('change', async e => {
+    const sel = e.target;
+    if (sel.value !== '__novo') { sel.dataset.ant = sel.value; $('#txErro').hidden = true; return; }
+    const c = await pedirCartao();
+    preencherCartaoForm(c ? c.k : sel.dataset.ant || '');
+    if (c) $('#txErro').hidden = true;
+  });
   // "Todo mês" começa em 12 meses e "Parcelado" em 2, até a pessoa digitar outro número
   $('#formTx').repN.addEventListener('input', () => { if (formCtx) formCtx.repNManual = true; });
   $('#formTx').querySelectorAll('input[name=rep]').forEach(x => x.addEventListener('change', () => {
@@ -2948,6 +3264,9 @@ function iniciar() {
       st.impSel = x ? x.id : ''; st.sel.clear();
       if (x && mesDaImportacao(x) && mesDaImportacao(x) !== st.mes) { st.mes = mesDaImportacao(x); st.impSelMes = st.mes; render(); return; }
       st.impSelMes = st.mes; renderLancamentos();
+    }
+    else if (c.dataset.cartaoDestino !== undefined && c.value === '__novo') {
+      pedirCartao().then(novo => { const s2 = document.querySelector('[data-cartao-destino]'); if (s2) s2.innerHTML = opcoesCartao(novo ? novo.k : '', { exceto: st.cartao }); });
     }
     else if (c.dataset.confBanco !== undefined) {
       const ui = importacaoSel(); if (!ui) return;

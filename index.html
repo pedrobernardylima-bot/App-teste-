@@ -94,7 +94,7 @@
         <label class="campo"><span>Data</span><input name="data" type="date" required></label>
         <label class="campo"><span>Categoria</span><select name="categoria"></select></label>
       </div>
-      <label class="campo"><span>Conta ou cartão</span><input name="conta" list="listaContas" autocomplete="off" placeholder="Opcional" maxlength="60"></label>
+      <label class="campo" id="contaWrap"><span>Conta</span><input name="conta" list="listaContas" autocomplete="off" placeholder="Opcional" maxlength="60"></label>
       <datalist id="listaContas"></datalist>
       <div class="campo" id="pagWrap">
         <span>Pagamento</span>
@@ -103,6 +103,7 @@
           <label class="seg-op seg-modo"><input type="radio" name="pagamento" value="dinheiro"><span>Dinheiro</span></label>
         </div>
       </div>
+      <label class="campo" id="cartaoWrap" hidden><span>Cartão</span><select name="cartao"></select></label>
       <div class="campo" id="repWrap">
         <span>Repetir</span>
         <div class="seg seg3" role="radiogroup" aria-label="Repetir">
@@ -140,6 +141,23 @@
   <input type="file" id="arqExtrato" accept=".ofx,.qfx,.csv,.txt,text/csv,application/x-ofx" hidden>
   <dialog id="dlgImp" class="sheet sheet-larga" aria-labelledby="impTitulo">
     <form id="formImp" method="dialog" novalidate></form>
+  </dialog>
+
+  <dialog id="dlgCartao" class="sheet" aria-labelledby="crTitulo">
+    <form id="formCartao" method="dialog" novalidate>
+      <div class="sheet-cab">
+        <h2 id="crTitulo">Adicionar cartão</h2>
+        <button type="button" class="btn-icone" id="crFechar" aria-label="Fechar">×</button>
+      </div>
+      <p class="nota" style="margin:0 0 14px">Toda compra no crédito fica ligada a um cartão, lançada à mão ou importada da fatura.</p>
+      <label class="campo"><span>Nome do cartão</span><input name="nome" maxlength="30" autocomplete="off" placeholder="Ex.: Nubank, Itaú Visa"></label>
+      <label class="campo"><span>Final do cartão (4 últimos números)</span><input name="final" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Opcional, ex.: 3356"></label>
+      <p class="erro-campo" id="crErro" role="alert" hidden></p>
+      <div class="sheet-acoes">
+        <button type="button" class="btn" id="crCancelar">Cancelar</button>
+        <button type="submit" class="btn btn-prim" id="crSalvar">Adicionar cartão</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlgPat" class="sheet" aria-labelledby="patTitulo">
