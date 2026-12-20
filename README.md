@@ -36,6 +36,12 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   total de compras no crédito do mês e quantos lançamentos. Tocar num cartão mostra só os lançamentos dele; tocar de
   novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e, se quiser, os 4
   últimos números).
+- **Conferência na importação**: a janela "Importar extrato" mostra o total de despesas que a fatura vai deixar no app
+  (parcelas que já estavam lançadas + o que entra agora) e um campo para digitar o total da fatura no banco: o app diz se
+  bate ou qual linha explica a diferença. Ali mesmo aparecem as possíveis duplicidades: linhas do arquivo que parecem já
+  estar no app (vêm desmarcadas) e lançamentos repetidos no app naquele mês e cartão, com sugestão de qual excluir
+  (fica o reconhecido pela fatura ou o lançado à mão). "Excluir marcados" pede confirmação e dá para desfazer com Voltar;
+  "Não é duplicidade" tira o aviso. O total do banco digitado já vem preenchido na conferência do filtro "Por importação".
 - **Modo escuro**: em Ajustes → Aparência, escolha Claro, Escuro ou "Igual ao aparelho" (segue o modo do celular ou do
   computador, inclusive quando ele troca sozinho à noite). A escolha vale para o aparelho e o app já abre no tema certo.
   No escuro, os gráficos usam tons próprios, conferidos para fundo escuro.

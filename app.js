@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.27.2';
+const VERSAO = '2.28.1';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1550,6 +1550,8 @@ function conferencia(ui) {
     if (repetida) { nao.push({ l, v: l.v, notas: ['outra linha do arquivo já corresponde ao mesmo lançamento'] }); continue; }
     if (!l.id) {
       if (l.s === 'fatura') { pagto.push({ l, v: l.v, notas }); continue; }
+      const jaLanc = l.s === 'parecido' && l.dup && !usados.has(l.dup) ? porId.get(l.dup) : null;
+      if (jaLanc) { usados.add(jaLanc.id); ja.push({ l, t: jaLanc, v: jaLanc.valor, notas: [`já estava no app: ${jaLanc.descricao || jaLanc.categoria}, ${dataCurta(jaLanc.data)}`] }); continue; }
       let m = l.s === 'parecido' ? 'possível duplicidade' : l.s === 'repetido' ? 'repetida no arquivo' : 'desmarcada na importação';
       const d = l.dup && porId.get(l.dup);
       if (d) m += ` (no app: ${d.descricao || d.categoria}, ${dataCurta(d.data)}, ${moedaSinal(d.valor)})`;
@@ -1592,7 +1594,7 @@ function conferenciaHTML(ui) {
   const fora = [
     c.pagto.length && ['Pagamento de fatura', c.pagto, 'é o pagamento da fatura anterior, não é despesa'],
     c.nao.length && ['Não importados', c.nao, 'estão no arquivo e não entraram no app'],
-    c.excl.length && ['Excluídos depois', c.excl, 'entraram e foram excluídos mais tarde'],
+    c.excl.length && ['Excluídos depois', c.excl, 'entraram e foram excluídos mais tarde; se foi por engano, importe o arquivo de novo: eles voltam marcados e nada é duplicado'],
   ].filter(Boolean);
   const nFora = fora.reduce((s, f) => s + f[1].length, 0) + c.futs.length;
   const banco = Number(ui.banco);
@@ -1605,7 +1607,7 @@ function conferenciaHTML(ui) {
       <small><b>Tem que ser igual ao total da fatura no app do banco.</b></small>
     </div>
     <div class="conf-partes">
-      ${parte('Parcelas que já estavam no app', c.ja, c.ja.length ? `${qtd(c.ja.length, 'linha', 'linhas')}${nParc ? `, ${qtd(nParc, 'parcela lançada antes', 'parcelas lançadas antes')}` : ''}` : 'nenhuma')}
+      ${parte('Já estavam no app', c.ja, c.ja.length ? `${qtd(c.ja.length, 'linha', 'linhas')}${nParc ? `, ${qtd(nParc, 'parcela lançada antes', 'parcelas lançadas antes')}` : ''}` : 'nenhuma')}
       ${parte('Importado agora', c.novo, `${qtd(c.novo.length, 'lançamento', 'lançamentos')}${cNovo ? `, já descontados ${moeda(cNovo)} de estornos e créditos` : ''}`)}
     </div>
     <div class="conf-banco">
@@ -2569,6 +2571,27 @@ const acoes = {
     toast('Certo, esse grupo não aparece mais como duplicidade');
   },
   'sel-limpar': () => marcarSel([...st.sel], false),
+  'imp-excluir-dup': async () => {
+    const ids = duplicadosImp().flatMap(g => g.txs).filter(t => imp.excluir.has(t.id)).map(t => t.id);
+    if (!ids.length) return;
+    if (!confirmar(`Excluir ${ids.length === 1 ? 'o lançamento repetido' : `os ${numero(ids.length)} lançamentos repetidos`} do app? Fica um de cada. Dá para desfazer com Voltar.`)) return;
+    try {
+      await store.excluirTransacoes(ids);
+      for (const id of ids) imp.excluir.delete(id);
+      await carregar({ silencioso: true });
+      await montarImp(); renderImp();
+      toast(`${numero(ids.length)} ${ids.length === 1 ? 'lançamento repetido excluído' : 'lançamentos repetidos excluídos'}`);
+    } catch (ex) { toast(ex.message, true); }
+  },
+  'imp-nao-dup': async b => {
+    const g = duplicadosImp()[Number(b.dataset.g)];
+    if (!g) return;
+    const pares = [];
+    for (let i = 0; i < g.ids.length; i++) for (let j = i + 1; j < g.ids.length; j++) pares.push(chavePar(g.ids[i], g.ids[j]));
+    st.prefs.naoDuplicados = [...new Set([...(st.prefs.naoDuplicados || []), ...pares])].slice(-2000);
+    for (const t of g.txs) imp.excluir.delete(t.id);
+    await salvarPrefs(); renderImp();
+  },
   'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe' && !(r.parc && imp.semParceladas)) r.marcado = b.dataset.v === '1'; renderImp(); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
@@ -2946,8 +2969,9 @@ function renderImp() {
   const somaE = arred(marc.filter(r => r.valor > 0).reduce((s, r) => s + r.valor, 0));
   const somaS = arred(-marc.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
   // parcelas desta fatura que já estão lançadas no app (de faturas anteriores): não entram de novo, mas contam no total do mês
-  const jaParc = rows.filter(r => r.status === 'existe' && r.parc && r.alvo && !r.marcado);
-  const somaJa = arred(-jaParc.reduce((s, r) => s + r.alvo.valor, 0));
+  const jaParc = jaNoAppImp();
+  const somaJa = arred(-jaParc.reduce((s, x) => s + x.t.valor, 0));
+  const soParc = jaParc.every(x => x.r.parc);
   const totalImp = arred(somaE - somaS - somaJa);
   const nFora = rows.filter(r => r.dataArq && r.dataArq !== r.data).length;
   const futs = futurasImp();
@@ -2987,7 +3011,7 @@ function renderImp() {
     ${podeFut ? `<label class="imp-chk imp-fut-op"><input type="checkbox" data-imp="lancarFuturas" ${imp.lancarFuturas && !imp.semParceladas ? 'checked' : ''} ${imp.semParceladas ? 'disabled' : ''}>
       <span>Lançar as próximas parcelas (agendadas) <small>${imp.semParceladas ? 'as parceladas estão fora desta importação' : futs.length ? `${numero(futs.length)} ${futs.length === 1 ? 'parcela futura' : 'parcelas futuras'}, ${moeda(-futs.reduce((s, t) => s + t.valor, 0))}. Quando a próxima fatura trouxer a parcela, ela é reconhecida e não entra de novo` : 'as próximas parcelas destas compras já estão no app'}</small></span></label>` : ''}
     ${rows.length ? `<div class="imp-resumo">
-      <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b>${jaParc.length ? ` · ${jaParc.length === 1 ? 'parcela já lançada' : `${numero(jaParc.length)} parcelas já lançadas`} <b class="neg">${moeda(somaJa)}</b>` : ''} · total <b class="${totalImp < 0 ? 'neg' : totalImp > 0 ? 'pos' : ''}" title="Entradas − saídas${jaParc.length ? ' − parcelas que já estavam no app para este mês' : ''}">${moedaSinal(totalImp)}</b></span>
+      <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b>${jaParc.length ? ` · ${soParc ? (jaParc.length === 1 ? 'parcela já lançada' : `${numero(jaParc.length)} parcelas já lançadas`) : `${numero(jaParc.length)} já no app`} <b class="${somaJa < 0 ? 'pos' : 'neg'}">${moeda(Math.abs(somaJa))}</b>` : ''} · total <b class="${totalImp < 0 ? 'neg' : totalImp > 0 ? 'pos' : ''}" title="Entradas − saídas${jaParc.length ? ' − o que desta fatura já estava no app (não entra de novo)' : ''}">${moedaSinal(totalImp)}</b></span>
       <span class="imp-tags">${['existe', 'agendada', 'fatura', 'parecido', 'repetido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k === 'repetido' ? 'parecido' : k === 'agendada' ? 'existe' : k}">${numero(n(k))} ${n(k) === 1 ? IMP_TAG[k] : IMP_TAG_PL[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}</span>
       <span><button type="button" class="link" data-acao="imp-todos" data-v="1">Marcar todos</button> · <button type="button" class="link" data-acao="imp-todos" data-v="0">Nenhum</button></span>
     </div>
@@ -3000,12 +3024,109 @@ function renderImp() {
       <select data-imp-cat="${i}" aria-label="Categoria" ${r.status === 'existe' ? 'disabled' : ''}>${categoriasDoTipo(st.prefs, r.tipo).concat(categoriasDoTipo(st.prefs, r.tipo).includes(r.cat) ? [] : [r.cat]).map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <span class="imp-v ${clsValor(r.valor)}">${moedaSinal(r.valor)}</span>
     </div>`).join('')}</div>` : `<div class="alerta alerta-lim"><span>${imp.tipo === 'csv' ? 'Nenhuma linha virou lançamento com essas colunas. Escolha a coluna da data e a do valor acima.' : 'Nenhum lançamento no arquivo.'}</span></div>`}
+    ${confImpHTML()}
     ${imp.ignoradas ? `<p class="nota">${numero(imp.ignoradas)} ${imp.ignoradas === 1 ? 'linha ficou de fora' : 'linhas ficaram de fora'} por não ter data ou valor (saldos, totais, linhas vazias).</p>` : ''}
     <p class="nota">Pagamentos de fatura e possíveis duplicidades (mesmo valor e lugar em datas próximas, ou a mesma parcela) vêm desmarcados, para não contar duas vezes. A parcela é lida da descrição do extrato (como "Parcela 2/6"). Cada parcela tem identidade própria (conta, loja, valor e número): importar de novo o mesmo extrato, ou a fatura seguinte, não duplica nada. Mudar a categoria de uma parcela muda a da compra inteira.</p>
     <div class="sheet-acoes imp-pe">
       <button type="button" class="btn" data-acao="imp-fechar">Cancelar</button>
       <button type="button" class="btn btn-prim" data-acao="imp-salvar" ${botao.length || nRem ? '' : 'disabled'}>${botao.length ? `Importar ${botao.join(' + ')}${botaoRem}` : nRem ? `Excluir ${numero(nRem)} ${nRem === 1 ? 'parcela cancelada' : 'parcelas canceladas'}` : 'Importar nada'}</button>
     </div>`;
+}
+
+/**
+ * Repetidos que já estão no app no mês desta importação (no cartão da fatura, quando é crédito):
+ * para cada grupo, sugere excluir todos menos um. Fica o que a fatura reconhece (a linha aponta para ele),
+ * senão o lançado à mão, senão o mais antigo.
+ */
+function duplicadosImp() {
+  const doCartao = imp.pagamento === 'credito' && imp.conta.trim() ? chaveCartao(imp.conta) : '';
+  const base = st.tx.filter(t => t.data.startsWith(imp.mes) && (!doCartao || (t.pagamento === 'credito' && chaveCartao(t.conta) === doCartao)));
+  const reconhecidos = new Set(imp.rows.flatMap(r => [r.alvo?.id, r.dup?.t.id, r.status === 'existe' ? r.id : null]).filter(Boolean));
+  const porId = new Map(base.map(t => [t.id, t]));
+  return gruposDuplicados(base, new Set(st.prefs.naoDuplicados || [])).map(g => {
+    const txs = g.ids.map(id => porId.get(id)).sort((a, b) => a.data.localeCompare(b.data) || String(a.criado_em || '').localeCompare(String(b.criado_em || '')));
+    const fica = txs.find(t => reconhecidos.has(t.id)) || txs.find(t => t.origem === 'manual') || txs[0];
+    return { ...g, txs, fica, chave: g.ids.slice().sort().join('|') };
+  });
+}
+
+/**
+ * Linhas da fatura que já estão no app e não serão importadas de novo: a mesma linha (ou parcela) importada antes
+ * e a que parece já ter sido lançada (à mão ou por outra importação). Cada lançamento do app conta uma vez só.
+ */
+function jaNoAppImp() {
+  const usados = new Set(imp.rows.filter(r => r.marcado && r.status === 'agendada').map(r => r.alvo.id));
+  const out = [];
+  for (const r of imp.rows) {
+    if (r.marcado) continue;
+    const t = r.status === 'existe' ? r.alvo || st.tx.find(x => x.id === r.id) : r.status === 'parecido' ? r.dup?.t : null;
+    if (!t || usados.has(t.id)) continue;
+    usados.add(t.id); out.push({ r, t });
+  }
+  return out;
+}
+
+/** Total da fatura como vai ficar no app (despesa positiva; créditos abatem), separado em já no app e importado agora. */
+function totaisConfImp() {
+  const marc = imp.rows.filter(r => r.marcado);
+  const agora = arred(-marc.reduce((s, r) => s + r.valor, 0));
+  const jl = jaNoAppImp();
+  const ja = arred(-jl.reduce((s, x) => s + x.t.valor, 0));
+  return { agora, ja, total: arred(agora + ja), nJa: jl.length, nAgora: marc.length };
+}
+
+/** Resultado da comparação com o total do banco: bate, ou a diferença com um palpite de qual linha explica. */
+function confBancoImpHTML() {
+  const banco = imp.banco;
+  if (!(banco > 0)) return '<p class="conf-res" id="impBancoRes">Digite o total que aparece na fatura do banco para conferir antes de importar.</p>';
+  const { total } = totaisConfImp();
+  const dif = arred(total - banco);
+  if (Math.abs(dif) < 0.005) return '<p class="conf-res conf-res-ok" id="impBancoRes"><b>✓ Bate com a fatura do banco.</b></p>';
+  // falta despesa → alguma linha desmarcada; sobra → alguma marcada
+  const cand = imp.rows.filter(r => dif < 0 ? !r.marcado && r.status !== 'existe' && r.status !== 'fatura' : r.marcado);
+  const uma = cand.find(r => Math.abs(Math.abs(r.valor) - Math.abs(dif)) < 0.015);
+  // sobra despesa e nenhuma linha marcada explica: pode ser algo que já estava no app (lançado à mão e também na fatura?)
+  const jaUma = !uma && dif > 0 ? jaNoAppImp().find(x => Math.abs(Math.abs(x.t.valor) - dif) < 0.015) : null;
+  if (jaUma) return `<p class="conf-res conf-res-dif" id="impBancoRes"><b>Diferença de ${moeda(Math.abs(dif))}</b>: o app vai ter mais despesa que o banco. É o valor de "${esc(jaUma.r.descricao || '(sem descrição)')}", que já estava no app (${esc(jaUma.t.descricao || jaUma.t.categoria)}, ${dataCurta(jaUma.t.data)}): veja se essa compra é desta fatura.</p>`;
+  const somaDesm = arred(-cand.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
+  const dica = uma ? ` É o valor de "${esc(uma.descricao || '(sem descrição)')}" (${dataCurta(uma.data)}, ${moedaSinal(uma.valor)}), que está ${uma.marcado ? 'marcada' : 'desmarcada'}${uma.status === 'parecido' ? ' por parecer já estar no app' : uma.status === 'repetido' ? ' por estar repetida no arquivo' : ''}.`
+    : dif < 0 && cand.length > 1 && Math.abs(somaDesm + dif) < 0.015 ? ` É a soma das ${numero(cand.length)} linhas desmarcadas.` : '';
+  return `<p class="conf-res conf-res-dif" id="impBancoRes"><b>Diferença de ${moeda(Math.abs(dif))}</b>: o app vai ter ${dif > 0 ? 'mais' : 'menos'} despesa que o banco.${dica}</p>`;
+}
+
+function confImpHTML() {
+  if (!imp.rows.length) return '';
+  const c = totaisConfImp();
+  const valor = v => (v < 0 ? '−' : '') + moeda(Math.abs(v));
+  const parecidas = imp.rows.map((r, i) => ({ r, i })).filter(({ r }) => (r.status === 'parecido' && r.dup) || r.status === 'repetido' || (r.dupArq && r.status === 'novo'));
+  const grupos = duplicadosImp();
+  imp.excluir ||= new Set();
+  // sugestão: os que não ficam vêm marcados para excluir (a pessoa pode desmarcar)
+  for (const g of grupos) if (!imp.vistos?.has(g.chave)) { for (const t of g.txs) if (t.id !== g.fica.id) imp.excluir.add(t.id); (imp.vistos ||= new Set()).add(g.chave); }
+  const nExc = grupos.flatMap(g => g.txs).filter(t => imp.excluir.has(t.id)).length;
+  const dups = parecidas.length || grupos.length ? `<div class="imp-dups">
+      <h3 class="sec">Possíveis duplicidades</h3>
+      ${parecidas.length ? `<p class="nota">No arquivo: ${parecidas.length === 1 ? 'esta linha vem desmarcada' : `estas ${numero(parecidas.length)} linhas vêm desmarcadas`} para não contar duas vezes. Se for outra compra, marque na lista acima.</p>
+      <ul class="imp-dup-l">${parecidas.map(({ r }) => `<li><span class="conf-d">${dataCurta(r.data)}</span><span class="conf-t">${esc(r.descricao || '(sem descrição)')}<small>${r.status === 'parecido' ? `já no app: ${descDup(r.dup)} (${esc(r.dup.motivo)})` : 'repetida no próprio arquivo'}${r.marcado ? ' · marcada para importar' : ''}</small></span><span class="conf-v ${clsValor(r.valor)}">${moedaSinal(r.valor)}</span></li>`).join('')}</ul>` : ''}
+      ${grupos.length ? `<p class="nota">Já no app em ${esc(nomeMes(imp.mes))}${imp.pagamento === 'credito' && imp.conta.trim() ? ` no cartão ${esc(rotuloCartao(nomeCartao(imp.conta)))}` : ''}: ${grupos.length === 1 ? 'um lançamento parece repetido' : `${numero(grupos.length)} grupos de lançamentos parecem repetidos`}. Sugestão: excluir os marcados e ficar com um de cada.</p>
+      ${grupos.map((g, gi) => `<div class="imp-dup-g"><small class="imp-dup-mot">${esc(g.motivo)}</small>
+        ${g.txs.map(t => `<label class="imp-dup-t"><input type="checkbox" data-imp-excluir="${esc(t.id)}" ${imp.excluir.has(t.id) ? 'checked' : ''}>
+          <span class="conf-d">${dataCurta(t.data)}</span><span class="conf-t">${esc(t.descricao || t.categoria)}<small>${t.id === g.fica.id ? 'sugestão: manter' : 'sugestão: excluir'} · ${t.origem === 'importado' ? 'importado' : t.origem === 'captura' ? 'por foto' : 'lançado à mão'}${t.parcela ? ` · parcela ${t.parcela}/${t.parcelas}` : ''}</small></span>
+          <span class="conf-v ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span></label>`).join('')}
+        <button type="button" class="link" data-acao="imp-nao-dup" data-g="${gi}">Não é duplicidade</button></div>`).join('')}
+      <div class="btns"><button type="button" class="btn btn-peq btn-perigo" data-acao="imp-excluir-dup" ${nExc ? '' : 'disabled'}>Excluir ${nExc ? `${numero(nExc)} ${nExc === 1 ? 'marcado' : 'marcados'}` : 'marcados'}</button></div>` : ''}
+    </div>` : '';
+  return `<section class="imp-conf">
+    <h3 class="sec">Conferência com a fatura</h3>
+    <div class="imp-conf-tot"><span>Total de despesas desta fatura no app, depois de importar</span><b id="impConfTotal">${valor(c.total)}</b>
+      <small>Já estavam no app: <b>${valor(c.ja)}</b> (${numero(c.nJa)} ${c.nJa === 1 ? 'linha' : 'linhas'}) · importado agora: <b>${valor(c.agora)}</b> (${numero(c.nAgora)} ${c.nAgora === 1 ? 'linha' : 'linhas'})</small></div>
+    <div class="conf-banco">
+      <label for="impBanco">Total da fatura no banco</label>
+      <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input id="impBanco" data-imp-banco inputmode="decimal" autocomplete="off" placeholder="0,00" value="${imp.banco > 0 ? esc(formatarValorCampo(imp.banco)) : ''}"></span>
+      ${confBancoImpHTML()}
+    </div>
+    ${dups}
+  </section>`;
 }
 
 async function salvarImp(btn) {
@@ -3061,7 +3182,7 @@ async function salvarImp(btn) {
       return l;
     });
     const registro = { id: gerarId(), nome: imp.nome, em: new Date().toISOString(), mes: imp.mes, conta, ids: idsImp.slice(0, 3000), linhas,
-      futuras: futs.map(t => t.id) };
+      futuras: futs.map(t => t.id), ...(imp.banco > 0 ? { banco: imp.banco } : {}) };
     st.prefs.importacoes = [registro, ...(st.prefs.importacoes || [])].slice(0, 30);
     st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, lancarFuturas: imp.lancarFuturas !== false, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
     await salvarPrefs();
@@ -3084,10 +3205,19 @@ async function salvarImp(btn) {
 function ligarImp() {
   $('#arqExtrato').addEventListener('change', e => abrirExtrato(e.target.files[0]));
   const f = $('#formImp');
+  // total do banco: confere enquanto digita, sem redesenhar a janela (o campo não perde o foco)
+  f.addEventListener('input', e => {
+    if (e.target.dataset.impBanco === undefined) return;
+    const v = parseValorBR(e.target.value);
+    imp.banco = Number.isFinite(v) && v !== 0 ? arred(Math.abs(v)) : 0;
+    const r = $('#impBancoRes'); if (r) r.outerHTML = confBancoImpHTML();
+  });
   f.addEventListener('change', async e => {
     const el = e.target;
     if (el.dataset.impI !== undefined) { imp.rows[el.dataset.impI].marcado = el.checked; renderImp(); return; }
     if (el.dataset.impEstorno !== undefined) { imp.rows[el.dataset.impEstorno].cancelar = el.checked; renderImp(); return; }
+    if (el.dataset.impExcluir !== undefined) { imp.excluir[el.checked ? 'add' : 'delete'](el.dataset.impExcluir); renderImp(); return; }
+    if (el.dataset.impBanco !== undefined) { const v = parseValorBR(el.value); el.value = Number.isFinite(v) && v !== 0 ? formatarValorCampo(Math.abs(v)) : ''; return; }
     if (el.dataset.impCat !== undefined) {
       // parcelas da mesma compra no arquivo seguem a mesma categoria
       const r = imp.rows[el.dataset.impCat];
