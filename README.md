@@ -33,7 +33,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   a escolha volta para "Todas as importações do mês".
 - **Cartões no filtro Crédito**: na aba Lançamentos, com o filtro Crédito, aparece uma fileira de cartões entre os
   filtros e "Selecionar todos", um para cada cartão importado (pela conta do arquivo, como "Nubank •••• 3356"), com o
-  total de compras no crédito do mês e quantos lançamentos. Tocar num cartão mostra só os lançamentos dele; tocar de
+  total do mês como na fatura (compras menos estornos e créditos lançados no cartão, que também aparecem na lista) e
+  quantos lançamentos. Tocar num cartão mostra só os lançamentos dele; tocar de
   novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e, se quiser, os 4
   últimos números).
 - **Conferência na importação**: a janela "Importar extrato" mostra o total de despesas que a fatura vai deixar no app

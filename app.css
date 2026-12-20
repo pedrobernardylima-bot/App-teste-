@@ -305,6 +305,7 @@ div.pz-item{cursor:default}
 .cartao-pe{display:flex;flex-direction:column;gap:1px}
 .cartao-total{font-family:var(--m);font-size:17px;font-weight:700;letter-spacing:-.02em}
 .cartao-n{font-size:11.5px;opacity:.82}
+.cartao-est{font-size:10.5px;opacity:.78;line-height:1.25}
 .cartao-sem .cartao-num,.cartao-sem .cartao-n{color:var(--muted);opacity:1}
 .cartao.on{outline:3px solid var(--ouro);outline-offset:2px}
 .cartoes.com-sel .cartao:not(.on){opacity:.5}

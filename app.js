@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.28.1';
+const VERSAO = '2.28.2';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1339,17 +1339,25 @@ function ligarCartao() {
   $('#formCartao').final.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); });
 }
 
-/** Cartões com saídas no crédito no mês (sem a busca): nome, final, total e quantos lançamentos. */
+/** Chaves dos cartões de crédito do app (para reconhecer estornos e créditos lançados neles). */
+const chavesCartao = () => new Set(cartoesAtivos().map(c => c.k));
+/** Estorno ou crédito na fatura: entrada gravada na conta de um cartão (o pagamento da fatura não é importado). */
+const ehEstornoCartao = (t, ks = chavesCartao()) => t.valor > 0 && !!String(t.conta || '').trim() && ks.has(chaveCartao(t.conta));
+
+/** Cartões com saídas no crédito no mês (sem a busca): nome, final, total líquido (compras − estornos), compras, estornos e quantos lançamentos. */
 function cartoesDoMes() {
-  const g = new Map();
+  const g = new Map(), ks = chavesCartao();
   for (const t of txDoMes()) {
-    if (t.valor >= 0 || t.pagamento !== 'credito') continue;
+    const est = ehEstornoCartao(t, ks);
+    if (!est && (t.valor >= 0 || t.pagamento !== 'credito')) continue;
     const k = chaveCartao(t.conta);
-    if (!g.has(k)) g.set(k, { k, ...nomeCartao(t.conta), total: 0, n: 0, sem: !String(t.conta || '').trim() });
-    const c = g.get(k); c.total += -t.valor; c.n++;
+    if (!g.has(k)) g.set(k, { k, ...nomeCartao(t.conta), total: 0, compras: 0, estornos: 0, n: 0, sem: !String(t.conta || '').trim() });
+    const c = g.get(k); c.n++;
+    if (est) c.estornos += t.valor; else c.compras += -t.valor;
+    c.total = c.compras - c.estornos;
   }
   // cartões cadastrados sem compra neste mês aparecem zerados, para receber lançamentos
-  for (const c of cartoesAtivos()) if (c.manual && !g.has(c.k)) g.set(c.k, { k: c.k, nome: c.nome, final: c.final, total: 0, n: 0, sem: false, manual: true });
+  for (const c of cartoesAtivos()) if (c.manual && !g.has(c.k)) g.set(c.k, { k: c.k, nome: c.nome, final: c.final, total: 0, compras: 0, estornos: 0, n: 0, sem: false, manual: true });
   // a cor segue o cartão (pelo nome, não pela posição no total) e cartões do mesmo mês não repetem cor enquanto houver cor livre
   const hash = k => [...k].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
   const usados = new Set(), tons = new Map();
@@ -1358,7 +1366,7 @@ function cartoesDoMes() {
     for (let i = 0; i < 4 && usados.has(t); i++) t = (t + 1) % 4;
     usados.add(t); tons.set(k, t);
   }
-  return [...g.values()].map(c => ({ ...c, total: arred(c.total), tom: tons.get(c.k) })).sort((a, b) => a.sem - b.sem || b.total - a.total);
+  return [...g.values()].map(c => ({ ...c, total: arred(c.total), compras: arred(c.compras), estornos: arred(c.estornos), tom: tons.get(c.k) })).sort((a, b) => a.sem - b.sem || b.total - a.total);
 }
 
 function cartoesHTML() {
@@ -1389,10 +1397,11 @@ function cartoesHTML() {
         : cs.length ? 'Toque em um cartão para ver só os lançamentos dele.' : 'Adicione o cartão para lançar compras no crédito.'}</span></div>
     <div class="cartoes ${sel ? 'com-sel' : ''}" role="group" aria-label="Filtrar por cartão de crédito">
       ${cs.map(c => `<button class="cartao ${c.sem ? 'cartao-sem' : `tom-${c.tom}`} ${c.k === st.cartao ? 'on' : ''}" data-acao="cartao" data-k="${esc(c.k)}" aria-pressed="${c.k === st.cartao}"
-        aria-label="${esc(`${c.nome}${c.final ? ` final ${c.final}` : ''}: ${moeda(c.total)} em ${plural(c.n, 'lançamento', 'lançamentos')}`)}">
+        aria-label="${esc(`${c.nome}${c.final ? ` final ${c.final}` : ''}: ${moeda(c.total)} em ${plural(c.n, 'lançamento', 'lançamentos')}${c.estornos ? `, compras ${moeda(c.compras)} menos estornos ${moeda(c.estornos)}` : ''}`)}"
+        ${c.estornos ? `title="${esc(`Compras ${moeda(c.compras)} − estornos e créditos ${moeda(c.estornos)} = ${moeda(c.total)}, como na fatura`)}"` : ''}>
         <span class="cartao-topo"><span class="cartao-nome">${esc(c.nome)}</span>${c.sem ? '' : '<span class="cartao-chip" aria-hidden="true"></span>'}</span>
         <span class="cartao-num ${c.final ? '' : 'cartao-txt'}">${c.final ? `•••• ${c.final}` : c.sem ? 'vincule a um cartão' : '&nbsp;'}</span>
-        <span class="cartao-pe"><span class="cartao-total">${moeda(c.total)}</span><span class="cartao-n">${c.n ? plural(c.n, 'lançamento', 'lançamentos') : 'nenhum lançamento no mês'}</span></span>
+        <span class="cartao-pe"><span class="cartao-total">${moeda(c.total)}</span><span class="cartao-n">${c.n ? plural(c.n, 'lançamento', 'lançamentos') : 'nenhum lançamento no mês'}</span>${c.estornos ? `<span class="cartao-est">já descontados ${moeda(c.estornos)} de estornos</span>` : ''}</span>
       </button>`).join('')}
       <button class="cartao cartao-add" data-acao="cartao-novo"><span class="cartao-mais" aria-hidden="true">+</span><span>Adicionar cartão</span></button>
     </div>
@@ -1413,12 +1422,15 @@ function filtrados() {
   if (st.filtro === 'duplicados') {
     return duplicadosDoMes().flatMap(g => g.txs).filter(t => !q || semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q));
   }
+  const ks = st.filtro === 'credito' ? chavesCartao() : null;
   return txDoMes().filter(t => {
     if (st.filtro === 'saidas' && t.valor >= 0) return false;
     if (st.filtro === 'entradas' && t.valor <= 0) return false;
     if (st.filtro === 'capturados' && t.origem !== 'captura') return false;
     if (st.filtro === 'importados' && t.origem !== 'importado') return false;
-    if ((st.filtro === 'credito' || st.filtro === 'dinheiro') && (t.valor >= 0 || t.pagamento !== st.filtro)) return false;
+    // no crédito entram também os estornos e créditos lançados num cartão: a soma da lista bate com a fatura
+    if (st.filtro === 'credito' && (t.valor >= 0 || t.pagamento !== 'credito') && !ehEstornoCartao(t, ks)) return false;
+    if (st.filtro === 'dinheiro' && (t.valor >= 0 || t.pagamento !== 'dinheiro')) return false;
     if (st.filtro === 'credito' && st.cartao && chaveCartao(t.conta) !== st.cartao) return false;
     if (st.filtroCat && t.categoria !== st.filtroCat) return false;
     if (st.filtro === 'agendados' && t.data <= hojeISO()) return false;
