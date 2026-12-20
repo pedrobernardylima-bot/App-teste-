@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.27.0';
+const VERSAO = '2.27.2';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2945,6 +2945,10 @@ function renderImp() {
   const nParc = parcs.length, somaParc = arred(-parcs.reduce((s, r) => s + r.valor, 0));
   const somaE = arred(marc.filter(r => r.valor > 0).reduce((s, r) => s + r.valor, 0));
   const somaS = arred(-marc.filter(r => r.valor < 0).reduce((s, r) => s + r.valor, 0));
+  // parcelas desta fatura que já estão lançadas no app (de faturas anteriores): não entram de novo, mas contam no total do mês
+  const jaParc = rows.filter(r => r.status === 'existe' && r.parc && r.alvo && !r.marcado);
+  const somaJa = arred(-jaParc.reduce((s, r) => s + r.alvo.valor, 0));
+  const totalImp = arred(somaE - somaS - somaJa);
   const nFora = rows.filter(r => r.dataArq && r.dataArq !== r.data).length;
   const futs = futurasImp();
   const futPor = new Map();
@@ -2983,7 +2987,7 @@ function renderImp() {
     ${podeFut ? `<label class="imp-chk imp-fut-op"><input type="checkbox" data-imp="lancarFuturas" ${imp.lancarFuturas && !imp.semParceladas ? 'checked' : ''} ${imp.semParceladas ? 'disabled' : ''}>
       <span>Lançar as próximas parcelas (agendadas) <small>${imp.semParceladas ? 'as parceladas estão fora desta importação' : futs.length ? `${numero(futs.length)} ${futs.length === 1 ? 'parcela futura' : 'parcelas futuras'}, ${moeda(-futs.reduce((s, t) => s + t.valor, 0))}. Quando a próxima fatura trouxer a parcela, ela é reconhecida e não entra de novo` : 'as próximas parcelas destas compras já estão no app'}</small></span></label>` : ''}
     ${rows.length ? `<div class="imp-resumo">
-      <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b></span>
+      <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b>${jaParc.length ? ` · ${jaParc.length === 1 ? 'parcela já lançada' : `${numero(jaParc.length)} parcelas já lançadas`} <b class="neg">${moeda(somaJa)}</b>` : ''} · total <b class="${totalImp < 0 ? 'neg' : totalImp > 0 ? 'pos' : ''}" title="Entradas − saídas${jaParc.length ? ' − parcelas que já estavam no app para este mês' : ''}">${moedaSinal(totalImp)}</b></span>
       <span class="imp-tags">${['existe', 'agendada', 'fatura', 'parecido', 'repetido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k === 'repetido' ? 'parecido' : k === 'agendada' ? 'existe' : k}">${numero(n(k))} ${n(k) === 1 ? IMP_TAG[k] : IMP_TAG_PL[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}</span>
       <span><button type="button" class="link" data-acao="imp-todos" data-v="1">Marcar todos</button> · <button type="button" class="link" data-acao="imp-todos" data-v="0">Nenhum</button></span>
     </div>
