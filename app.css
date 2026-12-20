@@ -326,6 +326,8 @@ div.pz-item{cursor:default}
 .nota-ced.tom-1{--c1:#1A5368;--c2:#2A7189}
 .nota-ced.tom-2{--c1:#6B4A14;--c2:#8A6220}
 .nota-ced.tom-3{--c1:#46366F;--c2:#5E4C8E}
+.nota-ced.nota-ent{--c1:#17593A;--c2:#23804F}
+.nota-ced.nota-sai{--c1:#8A2424;--c2:#B23A35}
 .nota-add{width:136px}
 .cartao-add{background:transparent;color:var(--accent);border:1.5px dashed var(--accent);box-shadow:none;align-items:center;justify-content:center;flex-direction:column;gap:6px;font-weight:700;font-size:14px;width:136px}
 .cartao-add::after{display:none}

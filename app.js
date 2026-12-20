@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.29.0';
+const VERSAO = '2.32.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -88,6 +88,7 @@ const st = {
   filtroCat: '',
   cartao: '', // cartão escolhido no filtro Crédito (chaveCartao); '' = todos
   contaDin: '', // conta escolhida no filtro Dinheiro (chaveConta); '' = todas
+  tipoDin: 's', // cédula escolhida dessa conta: 'e' entradas, 's' saídas
   estado: 'ok',      // ok | sync | erro
   erro: '',
   carregou: false,
@@ -1374,6 +1375,17 @@ function cartoesDoMes() {
     .sort((a, b) => a.sem - b.sem || (ordem.get(a.k) ?? 1e9) - (ordem.get(b.k) ?? 1e9) || b.total - a.total);
 }
 
+/** Um cartão da fileira (filtro Crédito e resumo do Todos). */
+function botaoCartao(c) {
+  const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
+  return `<button class="cartao ${c.sem ? 'cartao-sem' : `tom-${c.tom}`} ${c.k === st.cartao ? 'on' : ''}" data-acao="cartao" data-k="${esc(c.k)}" aria-pressed="${c.k === st.cartao}"
+        aria-label="${esc(`${c.nome}${c.final ? ` final ${c.final}` : ''}: ${moeda(c.total)} em ${plural(c.n, 'lançamento', 'lançamentos')}${c.estornos ? `, compras ${moeda(c.compras)} menos estornos ${moeda(c.estornos)}` : ''}`)}"
+        ${c.estornos ? `title="${esc(`Compras ${moeda(c.compras)} − estornos e créditos ${moeda(c.estornos)} = ${moeda(c.total)}, como na fatura`)}"` : ''}>
+        <span class="cartao-topo"><span class="cartao-nome">${esc(c.nome)}</span>${c.sem ? '' : '<span class="cartao-chip" aria-hidden="true"></span>'}</span>
+        <span class="cartao-num ${c.final ? '' : 'cartao-txt'}">${c.final ? `•••• ${c.final}` : c.sem ? 'vincule a um cartão' : '&nbsp;'}</span>
+        <span class="cartao-pe"><span class="cartao-total">${moeda(c.total)}</span><span class="cartao-n">${c.n ? plural(c.n, 'lançamento', 'lançamentos') : 'nenhum lançamento no mês'}</span>${c.estornos ? `<span class="cartao-est">já descontados ${moeda(c.estornos)} de estornos</span>` : ''}</span>
+      </button>`;
+}
 function cartoesHTML() {
   const cs = cartoesDoMes();
   if (st.cartao && !cs.some(c => c.k === st.cartao)) st.cartao = '';
@@ -1401,21 +1413,22 @@ function cartoesHTML() {
         : nSemTotal ? `${plural(nSemTotal, 'compra no crédito está', 'compras no crédito estão')} sem cartão: toque em "Sem cartão informado" para vincular.`
         : cs.length ? 'Toque em um cartão para ver só os lançamentos dele.' : 'Adicione o cartão para lançar compras no crédito.'}</span></div>
     <div class="cartoes ${sel ? 'com-sel' : ''}" role="group" aria-label="Filtrar por cartão de crédito">
-      ${cs.map(c => `<button class="cartao ${c.sem ? 'cartao-sem' : `tom-${c.tom}`} ${c.k === st.cartao ? 'on' : ''}" data-acao="cartao" data-k="${esc(c.k)}" aria-pressed="${c.k === st.cartao}"
-        aria-label="${esc(`${c.nome}${c.final ? ` final ${c.final}` : ''}: ${moeda(c.total)} em ${plural(c.n, 'lançamento', 'lançamentos')}${c.estornos ? `, compras ${moeda(c.compras)} menos estornos ${moeda(c.estornos)}` : ''}`)}"
-        ${c.estornos ? `title="${esc(`Compras ${moeda(c.compras)} − estornos e créditos ${moeda(c.estornos)} = ${moeda(c.total)}, como na fatura`)}"` : ''}>
-        <span class="cartao-topo"><span class="cartao-nome">${esc(c.nome)}</span>${c.sem ? '' : '<span class="cartao-chip" aria-hidden="true"></span>'}</span>
-        <span class="cartao-num ${c.final ? '' : 'cartao-txt'}">${c.final ? `•••• ${c.final}` : c.sem ? 'vincule a um cartão' : '&nbsp;'}</span>
-        <span class="cartao-pe"><span class="cartao-total">${moeda(c.total)}</span><span class="cartao-n">${c.n ? plural(c.n, 'lançamento', 'lançamentos') : 'nenhum lançamento no mês'}</span>${c.estornos ? `<span class="cartao-est">já descontados ${moeda(c.estornos)} de estornos</span>` : ''}</span>
-      </button>`).join('')}
+      ${cs.map(botaoCartao).join('')}
       <button class="cartao cartao-add" data-acao="cartao-novo"><span class="cartao-mais" aria-hidden="true">+</span><span>Adicionar cartão</span></button>
     </div>
     ${barra}`;
 }
 
-// ---- filtro Dinheiro: uma cédula por conta (as saídas em dinheiro sem conta ficam na cédula "Dinheiro")
+// ---- filtro Dinheiro: duas cédulas por conta, verde para as entradas e vermelha para as saídas
+// (os lançamentos sem conta ficam nas cédulas "Dinheiro"; estornos de cartão ficam no Crédito)
 const chaveConta = conta => { const c = semAcento(String(conta || '').replace(/\s+/g, ' ').trim()).toLowerCase(); return c ? `c|${c}` : 'sem'; };
-/** Contas das saídas em dinheiro (de todos os meses) e as cadastradas à mão; a mais usada primeiro, "Dinheiro" (sem conta) no fim. */
+/** 'e' = entrada, 's' = saída em dinheiro/débito/Pix, '' = não entra no filtro Dinheiro. */
+function tipoDin(t, ks = chavesCartao()) {
+  if (t.valor > 0) return ehEstornoCartao(t, ks) ? '' : 'e';
+  if (t.valor < 0 && t.pagamento === 'dinheiro' && !ks.has(chaveCartao(t.conta))) return 's';
+  return '';
+}
+/** Contas com entradas ou saídas em dinheiro (de todos os meses) e as cadastradas à mão; a mais usada primeiro, "Dinheiro" (sem conta) no fim. */
 function contasDinheiro() {
   const m = new Map(), ks = chavesCartao();
   const pegar = (conta, manual) => {
@@ -1423,60 +1436,65 @@ function contasDinheiro() {
     if (!m.has(k)) m.set(k, { k, conta: String(conta || '').trim(), nome: k === 'sem' ? 'Dinheiro' : String(conta).trim(), n: 0, manual: false, sem: k === 'sem' });
     const x = m.get(k); if (manual) x.manual = true; else x.n++;
   };
-  for (const t of st.tx) if (t.valor < 0 && t.pagamento === 'dinheiro' && !ks.has(chaveCartao(t.conta))) pegar(t.conta, false);
+  for (const t of st.tx) if (tipoDin(t, ks)) pegar(t.conta, false);
   for (const c of st.prefs.contas || []) pegar(c.nome, true);
   return [...m.values()].sort((a, b) => a.sem - b.sem || b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
 }
-/** Saídas em dinheiro de uma conta, em todos os meses (as repetições e parcelas vão juntas, pela conta de cada uma). */
-const txDaConta = c => st.tx.filter(t => t.valor < 0 && t.pagamento === 'dinheiro' && chaveConta(t.conta) === c.k);
-/** Cédulas do mês: todas as contas, sempre na mesma ordem, com o total de saídas em dinheiro do mês. */
+/** Lançamentos de uma conta, em todos os meses: só as entradas ('e'), só as saídas ('s') ou ambos (''). */
+function txDaConta(c, tipo = '') {
+  const ks = chavesCartao();
+  return st.tx.filter(t => { const x = tipoDin(t, ks); return x && (!tipo || x === tipo) && chaveConta(t.conta) === c.k; });
+}
+const NOME_TIPO = { e: ['entrada', 'entradas'], s: ['saída', 'saídas'] };
+const qtTipo = (n, tipo) => `${numero(n)} ${NOME_TIPO[tipo][n === 1 ? 0 : 1]}`;
+/** Cédulas do mês: para cada conta, sempre na mesma ordem, uma de entradas e uma de saídas, com o total do mês. */
 function contasDoMes() {
-  const tot = new Map();
+  const tot = new Map(), ks = chavesCartao();
   for (const t of txDoMes()) {
-    if (t.valor >= 0 || t.pagamento !== 'dinheiro') continue;
-    const k = chaveConta(t.conta), x = tot.get(k) || { total: 0, n: 0 };
-    x.total += -t.valor; x.n++; tot.set(k, x);
+    const tipo = tipoDin(t, ks); if (!tipo) continue;
+    const k = `${tipo}${chaveConta(t.conta)}`, x = tot.get(k) || { total: 0, n: 0 };
+    x.total += Math.abs(t.valor); x.n++; tot.set(k, x);
   }
-  const todas = contasDinheiro();
-  const hash = k => [...k].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-  const usados = new Set(), tons = new Map();
-  for (const c of [...todas].sort((a, b) => a.k.localeCompare(b.k))) {
-    let t = c.sem ? 0 : hash(c.k) % 4;
-    for (let i = 0; i < 4 && usados.has(t); i++) t = (t + 1) % 4;
-    usados.add(t); tons.set(c.k, t);
-  }
-  return todas.map(c => ({ ...c, total: arred(tot.get(c.k)?.total || 0), nMes: tot.get(c.k)?.n || 0, tom: tons.get(c.k) }));
+  return contasDinheiro().flatMap(c => ['e', 's'].map(tipo => {
+    const x = tot.get(`${tipo}${c.k}`);
+    return { ...c, tipo, total: arred(x?.total || 0), nMes: x?.n || 0 };
+  }));
 }
 
+/** Uma cédula da fileira (filtro Dinheiro e resumo do Todos). */
+function botaoNota(c, on) {
+  return `<button class="cartao nota-ced ${c.tipo === 'e' ? 'nota-ent' : 'nota-sai'} ${on ? 'on' : ''}" data-acao="nota" data-k="${esc(c.k)}" data-t="${c.tipo}" aria-pressed="${!!on}"
+        aria-label="${esc(`${c.nome}, ${NOME_TIPO[c.tipo][1]}: ${moeda(c.total)} em ${qtTipo(c.nMes, c.tipo)}`)}">
+        <span class="nota-selo" aria-hidden="true">R$</span>
+        <span class="cartao-topo"><span class="cartao-nome">${esc(c.nome)}</span></span>
+        <span class="cartao-num cartao-txt">${c.tipo === 'e' ? 'Entradas' : 'Saídas'}${c.sem ? ' · sem conta' : ''}</span>
+        <span class="cartao-pe"><span class="cartao-total">${c.tipo === 'e' ? '+' : '−'}${moeda(c.total)}</span><span class="cartao-n">${c.nMes ? qtTipo(c.nMes, c.tipo) : `nenhuma ${NOME_TIPO[c.tipo][0]} no mês`}</span></span>
+      </button>`;
+}
 function notasHTML() {
   const cs = contasDoMes();
   if (st.contaDin && !cs.some(c => c.k === st.contaDin)) st.contaDin = '';
-  const sel = cs.find(c => c.k === st.contaDin);
-  const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
+  if (!['e', 's'].includes(st.tipoDin)) st.tipoDin = 's';
+  const sel = st.contaDin ? cs.find(c => c.k === st.contaDin && c.tipo === st.tipoDin) : null;
+  const nContas = new Set(cs.map(c => c.k)).size;
   let barra = '';
   if (sel) {
-    const alvo = txDaConta(sel);
-    const outras = cs.filter(c => c.k !== sel.k && !c.sem);
+    const alvo = txDaConta(sel, sel.tipo), [um, varios] = NOME_TIPO[sel.tipo];
+    const outras = cs.filter(c => c.k !== sel.k && !c.sem && c.tipo === 'e');
     if (alvo.length) {
       barra = `<div class="cartao-mover">
-        <span>${sel.sem ? `Passar ${alvo.length === 1 ? 'a saída sem conta' : `as ${numero(alvo.length)} saídas sem conta`} (de todos os meses) para:` : `Juntar com outra conta: mover ${alvo.length === 1 ? 'a saída' : `as ${numero(alvo.length)} saídas`} de ${esc(sel.nome)} (de todos os meses) para:`}</span>
+        <span>${sel.sem ? `Passar ${alvo.length === 1 ? `a ${um} sem conta` : `as ${numero(alvo.length)} ${varios} sem conta`} (de todos os meses) para:` : `Juntar com outra conta: mover ${alvo.length === 1 ? `a ${um}` : `as ${numero(alvo.length)} ${varios}`} de ${esc(sel.nome)} (de todos os meses) para:`}</span>
         <span class="cartao-mover-acao"><select data-conta-destino aria-label="Conta de destino"><option value="">${outras.length ? 'Escolha a conta' : 'Nenhuma outra conta'}</option>${outras.map(c => `<option value="${esc(c.k)}">${esc(c.nome)}</option>`).join('')}${sel.sem ? '' : '<option value="sem">Dinheiro (sem conta)</option>'}<option value="__nova">＋ Adicionar conta…</option></select>
         <button class="btn btn-peq" data-acao="nota-mover">${sel.sem ? 'Passar' : 'Mover'}</button></span>
       </div>`;
-    } else if (sel.manual) {
-      barra = `<div class="cartao-mover"><span>Nenhuma saída nesta conta ainda.</span><button class="btn btn-peq btn-perigo" data-acao="nota-remover">Remover esta conta</button></div>`;
+    } else if (sel.manual && !txDaConta(sel).length) {
+      barra = `<div class="cartao-mover"><span>Nenhum lançamento nesta conta ainda.</span><button class="btn btn-peq btn-perigo" data-acao="nota-remover">Remover esta conta</button></div>`;
     }
   }
-  return `<div class="cartoes-cab"><span>${cs.length > 1 ? `${numero(cs.length)} contas` : 'Dinheiro'} em ${esc(nomeMes(st.mes))}</span>
-      <span class="nota">${sel ? `Só ${esc(sel.nome)}. Toque de novo para ver todas.` : cs.length ? 'Toque em uma cédula para ver só as saídas dela.' : 'Adicione uma conta para separar as saídas em dinheiro, débito e Pix.'}</span></div>
+  return `<div class="cartoes-cab"><span>${nContas > 1 ? `${numero(nContas)} contas` : 'Dinheiro'} em ${esc(nomeMes(st.mes))}</span>
+      <span class="nota">${sel ? `Só as ${NOME_TIPO[sel.tipo][1]} de ${esc(sel.nome)}. Toque de novo para ver tudo.` : cs.length ? 'Verde: entradas. Vermelha: saídas. Toque em uma cédula para ver só os lançamentos dela.' : 'Adicione uma conta para separar entradas e saídas em dinheiro, débito e Pix.'}</span></div>
     <div class="cartoes notas ${sel ? 'com-sel' : ''}" role="group" aria-label="Filtrar por conta">
-      ${cs.map(c => `<button class="cartao nota-ced tom-${c.tom} ${c.k === st.contaDin ? 'on' : ''}" data-acao="nota" data-k="${esc(c.k)}" aria-pressed="${c.k === st.contaDin}"
-        aria-label="${esc(`${c.nome}: ${moeda(c.total)} em ${plural(c.nMes, 'saída', 'saídas')}`)}">
-        <span class="nota-selo" aria-hidden="true">R$</span>
-        <span class="cartao-topo"><span class="cartao-nome">${esc(c.nome)}</span></span>
-        <span class="cartao-num cartao-txt">${c.sem ? 'sem conta informada' : 'conta'}</span>
-        <span class="cartao-pe"><span class="cartao-total">${moeda(c.total)}</span><span class="cartao-n">${c.nMes ? plural(c.nMes, 'saída', 'saídas') : 'nenhuma saída no mês'}</span></span>
-      </button>`).join('')}
+      ${cs.map(c => botaoNota(c, sel && c.k === sel.k && c.tipo === sel.tipo)).join('')}
       <button class="cartao cartao-add nota-add" data-acao="nota-nova"><span class="cartao-mais" aria-hidden="true">+</span><span>Adicionar conta</span></button>
     </div>
     ${barra}`;
@@ -1511,6 +1529,17 @@ function ligarConta() {
   $('#dlgConta').addEventListener('close', () => { const r = pedidoConta; pedidoConta = null; r?.(null); });
 }
 
+/** Filtro Todos: os cartões e as cédulas do mês numa fileira só; tocar leva ao filtro Crédito ou Dinheiro já escolhido. */
+function resumoTodosHTML() {
+  const cs = cartoesDoMes(), ns = contasDoMes();
+  if (!cs.length && !ns.length) return '';
+  return `<div class="cartoes-cab"><span>Cartões e dinheiro em ${esc(nomeMes(st.mes))}</span>
+      <span class="nota">Toque em um cartão ou cédula para ver só os lançamentos dele.</span></div>
+    <div class="cartoes cartoes-todos" role="group" aria-label="Cartões e contas do mês">
+      ${cs.map(botaoCartao).join('')}${ns.map(c => botaoNota(c, false)).join('')}
+    </div>`;
+}
+
 function filtrados() {
   const q = semAcento(st.busca.trim());
   if (st.filtro === 'importacao') {
@@ -1526,6 +1555,7 @@ function filtrados() {
     return duplicadosDoMes().flatMap(g => g.txs).filter(t => !q || semAcento(`${t.descricao} ${t.categoria} ${t.conta} ${moeda(t.valor)}`).includes(q));
   }
   const ks = st.filtro === 'credito' ? chavesCartao() : null;
+  const ksDin = st.filtro === 'dinheiro' ? chavesCartao() : null;
   return txDoMes().filter(t => {
     if (st.filtro === 'saidas' && t.valor >= 0) return false;
     if (st.filtro === 'entradas' && t.valor <= 0) return false;
@@ -1533,7 +1563,8 @@ function filtrados() {
     if (st.filtro === 'importados' && t.origem !== 'importado') return false;
     // no crédito entram também os estornos e créditos lançados num cartão: a soma da lista bate com a fatura
     if (st.filtro === 'credito' && (t.valor >= 0 || t.pagamento !== 'credito') && !ehEstornoCartao(t, ks)) return false;
-    if (st.filtro === 'dinheiro' && (t.valor >= 0 || t.pagamento !== 'dinheiro')) return false;
+    if (st.filtro === 'dinheiro' && !tipoDin(t, ksDin)) return false;
+    if (st.filtro === 'dinheiro' && st.contaDin && tipoDin(t, ksDin) !== st.tipoDin) return false;
     if (st.filtro === 'credito' && st.cartao && chaveCartao(t.conta) !== st.cartao) return false;
     if (st.filtro === 'dinheiro' && st.contaDin && chaveConta(t.conta) !== st.contaDin) return false;
     if (st.filtroCat && t.categoria !== st.filtroCat) return false;
@@ -1568,7 +1599,7 @@ function renderLancamentos() {
       </select></label>
       <p class="nota">${ui ? `Todos os lançamentos deste arquivo, de qualquer mês, em ordem cronológica, com as parcelas que ele agendou.${ui.conta ? ` Conta: ${esc(ui.conta)}.` : ''}` : `Lançamentos de ${esc(nomeMes(st.mes))} que vieram de arquivos importados. Escolha um arquivo para ver tudo o que ele trouxe e conferir com a fatura.`}</p>
     </div>${ui ? conferenciaHTML(ui) : ''}` : ''}
-    ${st.filtro === 'credito' ? cartoesHTML() : st.filtro === 'dinheiro' ? notasHTML() : ''}
+    ${st.filtro === 'credito' ? cartoesHTML() : st.filtro === 'dinheiro' ? notasHTML() : st.filtro === 'todos' ? resumoTodosHTML() : ''}
     <div id="lista"></div>`;
   renderLista();
 }
@@ -2200,7 +2231,21 @@ function atualizarPagamento() {
   const saida = f.tipo.value === 'saida', cred = saida && f.pagamento.value === 'credito';
   $('#pagWrap').hidden = !saida;
   $('#cartaoWrap').hidden = !cred;
-  $('#contaWrap').hidden = cred;
+  $('#contaWrap').hidden = cred || !saida;
+  $('#contaEntWrap').hidden = saida;
+}
+// entrada: a conta vem das contas do filtro Dinheiro (cédula verde), com "Dinheiro (sem conta)" e "+ Adicionar conta"
+const LS_CONTA_ENT = 'fin:contaEntrada:v1';
+function ultimaContaEntrada() { try { return localStorage.getItem(LS_CONTA_ENT) || ''; } catch { return ''; } }
+/** Preenche a lista de contas da entrada e escolhe a conta (pelo texto; '' = sem conta). */
+function preencherContaEntForm(conta) {
+  const sel = $('#formTx').contaEnt, k = chaveConta(conta);
+  const cs = contasDinheiro().filter(c => !c.sem);
+  const atual = String(conta || '').trim();
+  const extra = k !== 'sem' && !cs.some(c => c.k === k) ? [{ k, conta: atual, nome: atual }] : [];
+  sel.innerHTML = [...cs, ...extra].map(c => `<option value="${esc(c.conta)}" ${c.k === k ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')
+    + `<option value="" ${k === 'sem' ? 'selected' : ''}>Dinheiro (sem conta)</option><option value="__nova">＋ Adicionar conta…</option>`;
+  sel.dataset.ant = sel.value;
 }
 function preencherCartaoForm(k) {
   const sel = $('#formTx').cartao;
@@ -2211,6 +2256,7 @@ function preencherCartaoForm(k) {
 function contaDoForm() {
   const f = $('#formTx');
   if (f.tipo.value === 'saida' && f.pagamento.value === 'credito') return cartaoPorChave(f.cartao.value)?.conta || '';
+  if (f.tipo.value === 'entrada') return f.contaEnt.value === '__nova' ? '' : f.contaEnt.value.trim();
   return f.conta.value.trim();
 }
 
@@ -2230,6 +2276,8 @@ function abrirForm({ t = null, previaCap = null, captura = null, foto = null } =
   // cartão: o do lançamento; novo lançamento → o do aviso/foto (se for um cartão do app) ou o último usado
   const kBase = String(base.conta || '').trim() ? chaveCartao(base.conta) : '';
   preencherCartaoForm(t ? kBase : (kBase && cartaoPorChave(kBase) ? kBase : ultimoCartao()));
+  // entrada: a conta do lançamento; nova → a do aviso/foto ou a última usada numa entrada (se ainda existir)
+  { const ult = ultimaContaEntrada(); preencherContaEntForm(t || String(base.conta || '').trim() ? base.conta : (contasDinheiro().some(c => !c.sem && c.conta === ult) ? ult : '')); }
   const cat = t?.categoria || (previaCap ? categorizar(previaCap.descricao, previaCap.tipo, st.prefs.regras, captura?.texto || foto || '') : categoriaPadrao(tipo));
   preencherCategorias(f.categoria, cat, tipo);
   { const ks = chavesCartao(); $('#listaContas').innerHTML = [...new Set([...contasDinheiro().filter(c => !c.sem).map(c => c.conta), ...st.tx.map(x => x.conta).filter(c => c && !ks.has(chaveCartao(c)))])].slice(0, 30).map(c => `<option value="${esc(c)}">`).join(''); }
@@ -2434,6 +2482,7 @@ async function salvarForm(e) {
     $('#dlgTx').close();
     if (t.pagamento) try { localStorage.setItem(LS_PAG, t.pagamento); } catch { /* ignora */ }
     if (t.pagamento === 'credito' && t.conta) try { localStorage.setItem(LS_CARTAO, chaveCartao(t.conta)); } catch { /* ignora */ }
+    if (t.valor > 0) try { localStorage.setItem(LS_CONTA_ENT, String(t.conta || '').trim()); } catch { /* ignora */ }
     if (t.pagamento && store.semPagamento) toast('Salvo, mas sem a forma de pagamento: rode o schema.sql atualizado no SQL Editor do Supabase para guardá-la.', true);
     else toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
       : estendidas ? `Categoria ${t.categoria} aplicada a ${numero(lote.length)} parcelas desta compra`
@@ -2771,9 +2820,9 @@ const acoes = {
     const dest = contasDinheiro().find(c => c.k === document.querySelector('[data-conta-destino]')?.value) || (document.querySelector('[data-conta-destino]')?.value === 'sem' ? { k: 'sem', conta: '', nome: 'Dinheiro (sem conta)', sem: true } : null);
     if (!origem) return;
     if (!dest) { toast('Escolha a conta de destino.', true); document.querySelector('[data-conta-destino]')?.focus(); return; }
-    const lista = txDaConta(origem);
+    const lista = txDaConta(origem, st.tipoDin);
     if (!lista.length) return;
-    const qt = `${numero(lista.length)} ${lista.length === 1 ? 'saída' : 'saídas'}`;
+    const qt = qtTipo(lista.length, st.tipoDin);
     if (!confirmar(`Passar ${qt} de ${origem.nome} para ${dest.nome}?`)) return;
     try {
       await store.salvarTransacoes(lista.map(t => ({ ...t, conta: dest.conta })));
@@ -2790,7 +2839,9 @@ const acoes = {
     st.contaDin = ''; await salvarPrefs(); renderLancamentos(); toast('Conta removida');
   },
   nota: b => {
-    st.contaDin = st.contaDin === b.dataset.k ? '' : b.dataset.k;
+    if (st.filtro === 'todos') { st.filtro = 'dinheiro'; st.cartao = ''; st.contaDin = ''; }
+    const mesma = st.contaDin === b.dataset.k && st.tipoDin === b.dataset.t;
+    st.contaDin = mesma ? '' : b.dataset.k; st.tipoDin = b.dataset.t;
     const x = document.querySelector('.notas')?.scrollLeft || 0;
     renderLancamentos();
     const r = document.querySelector('.notas'); if (!r) return;
@@ -2800,6 +2851,7 @@ const acoes = {
       if (c.offsetLeft - 6 < r.scrollLeft || c.offsetLeft + c.offsetWidth + 6 > r.scrollLeft + r.clientWidth) r.scrollLeft = c.offsetLeft - pad; }
   },
   cartao: b => {
+    if (st.filtro === 'todos') { st.filtro = 'credito'; st.contaDin = ''; st.cartao = ''; }
     st.cartao = st.cartao === b.dataset.k ? '' : b.dataset.k;
     const x = document.querySelector('.cartoes')?.scrollLeft || 0;
     renderLancamentos();
@@ -3553,6 +3605,12 @@ function iniciar() {
     const c = await pedirCartao();
     preencherCartaoForm(c ? c.k : sel.dataset.ant || '');
     if (c) $('#txErro').hidden = true;
+  });
+  $('#formTx').contaEnt.addEventListener('change', async e => {
+    const sel = e.target;
+    if (sel.value !== '__nova') { sel.dataset.ant = sel.value; return; }
+    const c = await pedirConta();
+    preencherContaEntForm(c ? c.conta : sel.dataset.ant || '');
   });
   // "Todo mês" começa em 12 meses e "Parcelado" em 2, até a pessoa digitar outro número
   $('#formTx').repN.addEventListener('input', () => { if (formCtx) formCtx.repNManual = true; });
