@@ -163,6 +163,22 @@
     </form>
   </dialog>
 
+  <dialog id="dlgConta" class="sheet" aria-labelledby="ctTitulo">
+    <form id="formConta" method="dialog" novalidate>
+      <div class="sheet-cab">
+        <h2 id="ctTitulo">Adicionar conta</h2>
+        <button type="button" class="btn-icone" id="ctFechar" aria-label="Fechar">×</button>
+      </div>
+      <p class="nota" style="margin:0 0 14px">Separe as saídas em dinheiro, débito e Pix pela conta de onde o dinheiro sai.</p>
+      <label class="campo"><span>Nome da conta</span><input name="nome" maxlength="60" autocomplete="off" placeholder="Ex.: Carteira, Itaú conta corrente"></label>
+      <p class="erro-campo" id="ctErro" role="alert" hidden></p>
+      <div class="sheet-acoes">
+        <button type="button" class="btn" id="ctCancelar">Cancelar</button>
+        <button type="submit" class="btn btn-prim" id="ctSalvar">Adicionar conta</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgPat" class="sheet" aria-labelledby="patTitulo">
     <form id="formPat" method="dialog" novalidate>
       <div class="sheet-cab">

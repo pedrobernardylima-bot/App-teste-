@@ -34,9 +34,15 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Cartões no filtro Crédito**: na aba Lançamentos, com o filtro Crédito, aparece uma fileira de cartões entre os
   filtros e "Selecionar todos", um para cada cartão importado (pela conta do arquivo, como "Nubank •••• 3356"), com o
   total do mês como na fatura (compras menos estornos e créditos lançados no cartão, que também aparecem na lista) e
-  quantos lançamentos. Tocar num cartão mostra só os lançamentos dele; tocar de
-  novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e, se quiser, os 4
-  últimos números).
+  quantos lançamentos. Todos os cartões aparecem em todos os meses, sempre na mesma ordem: ao trocar de mês só mudam os
+  valores (mês sem compras mostra R$ 0,00). Tocar num cartão mostra só os lançamentos dele (a escolha continua ao trocar
+  de mês); tocar de novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e,
+  se quiser, os 4 últimos números).
+- **Cédulas no filtro Dinheiro**: com o filtro Dinheiro, a mesma fileira aparece em forma de cédulas, uma para cada conta
+  de onde sai o dinheiro (como "Itaú conta corrente") e uma "Dinheiro" para as saídas sem conta informada, com o total
+  do mês e quantas saídas. Tocar numa cédula mostra só as saídas dela. "+ Adicionar conta" cadastra uma conta; tocar
+  numa cédula permite passar as saídas sem conta (de todos os meses) para uma conta, juntar duas contas ou remover uma
+  conta cadastrada sem saídas. As contas cadastradas aparecem no campo Conta do lançamento e vão no backup e na nuvem.
 - **Conferência na importação**: a janela "Importar extrato" mostra o total de despesas que a fatura vai deixar no app
   (parcelas que já estavam lançadas + o que entra agora) e um campo para digitar o total da fatura no banco: o app diz se
   bate ou qual linha explica a diferença. Ali mesmo aparecem as possíveis duplicidades: linhas do arquivo que parecem já
