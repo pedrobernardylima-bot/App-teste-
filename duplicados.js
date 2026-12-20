@@ -56,10 +56,10 @@ export function compararDuplicidade(a, b, { janela = 3, janelaParcela = 45 } = {
   const sem = semelhanca(a.descricao, b.descricao);
   if (pa && pb) {
     if (pa.parcela !== pb.parcela || pa.parcelas !== pb.parcelas) return null;
-    if (dif > 0.02 || d > janelaParcela) return null;
+    if (difCentavos(a.valor, b.valor) > folgaParcela(pa.parcelas) || d > janelaParcela) return null;
     // descrições diferentes ("TV" lançada à mão × "MAGALU" da fatura): só em datas bem próximas, e com menos certeza
     if (sem === 0 && d > 10) return null;
-    return { nivel: sem === null || sem >= 0.5 ? 'alta' : 'media', motivo: `mesma parcela ${pa.parcela}/${pa.parcelas} e mesmo valor` };
+    return { nivel: sem === null || sem >= 0.5 ? 'alta' : 'media', motivo: `mesma parcela ${pa.parcela}/${pa.parcelas} e ${difCentavos(a.valor, b.valor) ? `valor quase igual (${difCentavos(a.valor, b.valor)} centavos de diferença)` : 'mesmo valor'}` };
   }
   if (dif > 0.005 || d > janela) return null;
   if (pa || pb) {
@@ -83,6 +83,11 @@ export function acharDuplicado(item, lista, opts) {
   }
   return melhor;
 }
+
+/** Diferença entre dois valores em centavos inteiros (sem erro de ponto flutuante). */
+export const difCentavos = (a, b) => Math.abs(Math.round(Math.abs(a) * 100) - Math.round(Math.abs(b) * 100));
+/** Folga entre parcelas da mesma compra: a loja joga o resto da divisão numa parcela (até n−1 centavos); no mínimo 2. */
+export const folgaParcela = n => Math.max(2, (Number(n) || 0) - 1);
 
 export const chavePar = (a, b) => [a, b].sort().join('|');
 

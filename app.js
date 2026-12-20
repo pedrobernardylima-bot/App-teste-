@@ -7,7 +7,7 @@ import { interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
-import { acharDuplicado, gruposDuplicados, chavePar, semelhanca } from './duplicados.js';
+import { acharDuplicado, gruposDuplicados, chavePar, semelhanca, difCentavos, folgaParcela } from './duplicados.js';
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.28.2';
+const VERSAO = '2.28.3';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2793,7 +2793,8 @@ function parcelaNaSerie(it, parc, usados) {
   let melhor = null, dm = Infinity;
   for (const t of st.tx) {
     if (!t.serie_id || usados.has(t.id) || t.parcela !== parc.parcela || t.parcelas !== parc.parcelas) continue;
-    if (Math.sign(t.valor) !== Math.sign(it.valor) || Math.abs(Math.abs(t.valor) - Math.abs(it.valor)) > 0.02) continue;
+    // em centavos (246,68 − 246,66 em ponto flutuante passa de 0,02); a loja pode jogar o resto da divisão numa parcela
+    if (Math.sign(t.valor) !== Math.sign(it.valor) || difCentavos(t.valor, it.valor) > folgaParcela(parc.parcelas)) continue;
     const d = Math.abs(Date.parse(t.data) - Date.parse(it.data)) / 86400000;
     if (d > 45 || !((semelhanca(t.descricao, it.descricao) ?? 1) >= 0.5)) continue;
     if (d < dm) { melhor = t; dm = d; }
@@ -2901,7 +2902,7 @@ function acharEstornos() {
     for (const p of [...compras, ...doApp]) {
       if (usadas.has(p.serie) || dias(p.data, c.data) > 45 || !((semelhanca(p.desc, c.descricao) ?? 0) >= 0.5)) continue;
       const j = Math.round(c.valor / p.v);
-      if (j < 1 || j > p.n || Math.abs(c.valor - j * p.v) > 0.02 * j) continue;
+      if (j < 1 || j > p.n || difCentavos(c.valor, j * p.v) > 2 * j) continue;
       if (j !== p.n && j !== p.k) continue;
       if (!melhor || dias(p.data, c.data) < dias(melhor.p.data, c.data)) melhor = { p, j };
     }

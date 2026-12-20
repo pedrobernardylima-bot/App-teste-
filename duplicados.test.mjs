@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { palavras, semelhanca, compararDuplicidade, acharDuplicado, gruposDuplicados, chavePar } from './duplicados.js';
+import { palavras, semelhanca, compararDuplicidade, acharDuplicado, gruposDuplicados, chavePar , difCentavos, folgaParcela } from './duplicados.js';
 
 const tx = (id, data, valor, descricao, extra = {}) => ({ id, data, valor, descricao, ...extra });
 
@@ -50,4 +50,13 @@ test('acharDuplicado e grupos', () => {
   assert.deepEqual(g.map(x => x.ids.sort()), [['1', '2', '3'], ['4', '5']]);
   const g2 = gruposDuplicados(l, new Set([chavePar('4', '5')]));
   assert.equal(g2.length, 1);
+});
+
+test('parcela com centavos de diferença (resto da divisão na 1ª parcela) ainda é a mesma parcela', () => {
+  assert.equal(difCentavos(-246.68, -246.66), 2);
+  const a = { id: 'a', data: '2026-01-20', descricao: 'LOJA MODELO CENTRO 2/3', valor: -246.68 };
+  const b = { id: 'b', data: '2026-01-20', descricao: 'LOJA MODELO CENTRO 2/3', valor: -246.66 };
+  assert.ok(compararDuplicidade(a, b), '246,68 × 246,66 na parcela 2/3');
+  assert.equal(folgaParcela(3), 2); assert.equal(folgaParcela(12), 11);
+  assert.equal(compararDuplicidade(a, { ...b, valor: -186.60 }), null, '8 centavos em 3 parcelas não é resto de divisão');
 });
