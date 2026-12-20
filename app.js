@@ -17,7 +17,7 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
 
-const VERSAO = '2.28.3';
+const VERSAO = '2.28.4';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2789,14 +2789,52 @@ async function abrirExtrato(arq) {
 }
 
 /** Parcela k/n desta compra já lançada no app como parte de uma série (criada à mão, por outra fatura ou agendada). */
-function parcelaNaSerie(it, parc, usados) {
+function parcelaNaSerie(it, parc, usados, dataMes = it.data) {
   let melhor = null, dm = Infinity;
   for (const t of st.tx) {
     if (!t.serie_id || usados.has(t.id) || t.parcela !== parc.parcela || t.parcelas !== parc.parcelas) continue;
     // em centavos (246,68 − 246,66 em ponto flutuante passa de 0,02); a loja pode jogar o resto da divisão numa parcela
     if (Math.sign(t.valor) !== Math.sign(it.valor) || difCentavos(t.valor, it.valor) > folgaParcela(parc.parcelas)) continue;
-    const d = Math.abs(Date.parse(t.data) - Date.parse(it.data)) / 86400000;
+    // a fatura pode repetir a data da compra em todas as parcelas (XP: 20/07 na 3/3 de setembro): vale a mais próxima entre
+    // a data do arquivo e a mesma data já no mês da fatura
+    const d = Math.min(...[it.data, dataMes].map(x => Math.abs(Date.parse(t.data) - Date.parse(x)) / 86400000));
     if (d > 45 || !((semelhanca(t.descricao, it.descricao) ?? 1) >= 0.5)) continue;
+    if (d < dm) { melhor = t; dm = d; }
+  }
+  return melhor;
+}
+
+/** Nome do arquivo sem extensão nem " (1)" do navegador: o mesmo arquivo baixado de novo tem o mesmo nome-base. */
+const nomeBaseArq = n => String(n || '').toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/\s*\(\d+\)$/, '').trim();
+/**
+ * Lançamento que veio de OUTRA fatura (outro arquivo, guardado em outro mês) com a mesma linha.
+ * Ex.: um crédito de R$ 10,00 "PHARMADELLE 12/03" que o banco repete em cada fatura da compra parcelada.
+ * Importar o mesmo arquivo de novo (em qualquer mês) continua reconhecendo a linha, sem duplicar.
+ */
+function deOutraFatura(t) {
+  const m = t.data.slice(0, 7);
+  if (m === imp.mes) return false;
+  const rec = (st.prefs.importacoes || []).find(r => r.mes === m && r.ids.includes(t.id));
+  return !!rec && nomeBaseArq(rec.nome) !== nomeBaseArq(imp.nome);
+}
+
+/**
+ * Série que já existe para esta compra, mas sem esta parcela (ela foi excluída, ou a série veio de outra fatura):
+ * mesma compra (descrição parecida, mesmo número de parcelas, valor na folga do arredondamento) com outra parcela
+ * no mês certo (j meses antes ou depois). A parcela reimportada volta para a série, em vez de abrir outra.
+ */
+function serieDaCompra(it, parc, dataMes, conta) {
+  const mesNum = d => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+  const alvoMes = mesNum(dataMes);
+  let melhor = null, dm = Infinity;
+  for (const t of st.tx) {
+    if (!t.serie_id || t.recorrencia === 'mensal' || t.parcelas !== parc.parcelas || t.parcela === parc.parcela) continue;
+    if (conta && chaveCartao(t.conta) !== chaveCartao(conta)) continue;
+    if (Math.sign(t.valor) !== Math.sign(it.valor) || difCentavos(t.valor, it.valor) > folgaParcela(parc.parcelas)) continue;
+    if (mesNum(t.data) - alvoMes !== t.parcela - parc.parcela) continue;
+    if (!((semelhanca(t.descricao, it.descricao) ?? 1) >= 0.5)) continue;
+    if (st.tx.some(x => x.serie_id === t.serie_id && x.parcela === parc.parcela)) continue;
+    const d = Math.abs(Number(t.data.slice(8)) - Number(dataMes.slice(8)));
     if (d < dm) { melhor = t; dm = d; }
   }
   return melhor;
@@ -2825,16 +2863,21 @@ async function montarImp() {
   for (const [i, it] of itens.entries()) {
     const tipo = it.valor > 0 ? 'entrada' : 'saida';
     const parc = it.parc;
-    let id = ids[i], alvo = null, serie = null, fut = null;
+    let id = ids[i], alvo = null, serie = null, fut = null, outra = null;
     if (parc) {
       // cada parcela tem identidade fixa (conta, loja, valor, k/n): a mesma parcela em outra fatura ou num arquivo repetido cai no mesmo id
       id = await uuidDe(kp[i].parcela(parc.parcela));
-      alvo = [porId.get(id), porId.get(ids[i])].find(t => t && !usados.has(t.id)) || parcelaNaSerie(it, parc, usados);
+      alvo = [porId.get(id), porId.get(ids[i])].find(t => t && !usados.has(t.id)) || parcelaNaSerie(it, parc, usados, fixarNoMes(it.data, imp.mes));
       if (alvo) usados.add(alvo.id);
-      serie = alvo?.serie_id || await uuidDe(kp[i].serie);
+      serie = alvo?.serie_id || serieDaCompra(it, parc, fixarNoMes(it.data, imp.mes), imp.pagamento === 'credito' ? imp.conta : '')?.serie_id || await uuidDe(kp[i].serie);
       fut = [];
       for (let j = parc.parcela + 1; j <= parc.parcelas; j++) fut.push({ j, id: await uuidDe(kp[i].parcela(j)) });
-    } else if (porId.has(id)) alvo = porId.get(id);
+    } else if (porId.has(id)) {
+      const t = porId.get(id);
+      // a mesma linha numa fatura diferente é outra cobrança: ganha um id próprio deste mês
+      if (deOutraFatura(t)) { outra = t; id = await uuidDe(`${ks[i]}|${imp.mes}`); alvo = porId.get(id) || null; }
+      else alvo = t;
+    }
     // a data vai para o mês escolhido, mantendo o dia; a do arquivo fica guardada para mostrar e comparar
     const base = { ...it, data: fixarNoMes(it.data, imp.mes), dataArq: it.data, ordem: i, id, parc };
     let status;
@@ -2847,7 +2890,8 @@ async function montarImp() {
     // duplicidade com o que já está no app (de qualquer origem) e com as linhas anteriores do próprio arquivo
     let dup = null, dupArq = null;
     if (status === 'novo') {
-      dup = acharDuplicado(base, st.tx) || (base.data !== it.data ? acharDuplicado({ ...base, data: it.data }, st.tx) : null);
+      const doApp = outra ? st.tx.filter(x => x.id !== outra.id) : st.tx;
+      dup = acharDuplicado(base, doApp) || (base.data !== it.data ? acharDuplicado({ ...base, data: it.data }, doApp) : null);
       if (dup) status = 'parecido';
       else {
         dupArq = acharDuplicado(base, anteriores);
