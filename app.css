@@ -684,8 +684,8 @@ i.pn-orc-ok{background:var(--pos)} i.pn-orc-lim{background:var(--amb)} i.pn-orc-
   .top-in{max-width:1240px;padding:14px 32px}
   .top-mes h1{font-size:20px}
   .view{max-width:1240px;padding:22px 32px 48px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;align-items:start}
-  .view>*{grid-column:1/-1;min-width:0}
-  .view>.meia{grid-column:auto}
+  .view>*,.pn-parte>*{grid-column:1/-1;min-width:0}
+  .view>.meia,.pn-parte>.meia{grid-column:auto}
   .card{padding:22px 24px}
 
   /* menu lateral */
@@ -851,3 +851,35 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
 .imp-dup-g .link{font-size:12.5px;margin-top:6px}
 .imp-dup-mot{display:block;font-size:11.5px;color:var(--amb);font-weight:600;padding-top:2px}
 .imp-dup-t:last-of-type{border-bottom:0}
+
+/* Painel unificado (2.33): o Resumo do mês e o Consultor entram na mesma grade do Painel */
+.pn-parte{display:contents}
+.pn-titulo{font-size:11px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:var(--muted);margin:22px 4px 10px}
+/* Consultor financeiro (2.33) */
+.cs-kpis{margin-top:10px}
+.cs-conselhos{list-style:none;margin:14px 0 6px;padding:0;display:grid;gap:8px}
+.cs-conselhos li{position:relative;padding:9px 12px 9px 14px;border-radius:10px;background:var(--line2);color:var(--fg);font-size:13.5px;line-height:1.45;border-left:3px solid var(--faint)}
+.cs-conselhos li.cs-c-crit{border-left-color:var(--neg);background:var(--neg-s)}
+.cs-conselhos li.cs-c-lim{border-left-color:var(--amb);background:var(--amb-s)}
+.cs-conselhos li.cs-c-ok{border-left-color:var(--pos);background:var(--pos-s)}
+.cs-conselhos li b{color:var(--fg)} .cs-conselhos li b.pos{color:var(--pos)} .cs-conselhos li b.neg{color:var(--neg)}
+.cs-compos{list-style:none;margin:10px 0 4px;padding:0;font-size:13px}
+.cs-compos li{display:flex;justify-content:space-between;gap:12px;padding:6px 2px;border-bottom:1px solid var(--line2);color:var(--muted)}
+.cs-compos li b{font-family:var(--m);font-weight:600;color:var(--fg);white-space:nowrap}
+.cs-compos li.cs-compos-tot{border-bottom:0;border-top:1px solid var(--line);color:var(--fg);font-weight:700}
+.cs-tab td small{font-family:var(--b);color:var(--muted);font-size:10.5px}
+.cs-tab td:first-child{white-space:normal;max-width:150px;overflow-wrap:anywhere}
+.cs-tab .cs-conf td{font-family:var(--b);font-weight:500;color:var(--muted);font-size:11px;border-top:0}
+.cs-corte{list-style:none;margin:6px 0;padding:0}
+.cs-corte li{border-bottom:1px solid var(--line2)}
+.cs-corte label{display:flex;align-items:center;gap:10px;padding:8px 2px;cursor:pointer;color:var(--fg)}
+.cs-corte input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.cs-corte-desc{flex:1;min-width:60px;font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+.cs-corte-desc small{display:block;font-weight:400;font-size:11.5px;color:var(--muted)}
+.cs-corte b{font-family:var(--m);font-weight:600;white-space:nowrap}
+.cs-exc{margin-top:10px;padding:9px 12px;border-radius:10px;background:var(--amb-s);color:var(--amb);font-size:12.5px;line-height:1.45}
+.cs-exc b{color:var(--amb)}
+.cs-est{display:inline-block;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 7px}
+.cs-est-crit{background:var(--neg-s);color:var(--neg)} .cs-est-lim{background:var(--amb-s);color:var(--amb)} .cs-est-ok{background:var(--pos-s);color:var(--pos)}
+.pn-marca{fill:none;stroke:var(--neg);stroke-width:2}
+.pn-marca-rot{fill:var(--neg);font-family:var(--b);font-weight:700}

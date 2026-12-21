@@ -16,8 +16,9 @@ import {
 } from './patrimonio.js';
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
+import { preverMes, diaQueAperta, listaCorte, excesso, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.32.0';
+const VERSAO = '2.33.0';
 const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -327,6 +328,8 @@ function restaurarRascunhos() {
 }
 
 function render() {
+  // o Resumo mensal agora faz parte do Painel: links e atalhos antigos para #resumo abrem o Painel
+  if (st.aba === 'resumo') { st.aba = 'painel'; if (location.hash === '#resumo') history.replaceState(null, '', '#painel'); }
   atualizarChip();
   atualizarVoltar();
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
@@ -340,7 +343,7 @@ function render() {
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ resumo: renderResumo, painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
+  ({ painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
   if (st.aba === 'painel') view.insertAdjacentHTML('afterbegin', cartaoInicioHTML());
   restaurarRascunhos();
   if ($('#dobraRegras') && $('#rgTermo')?.value) $('#dobraRegras').open = true; // regra começada fica à vista
@@ -463,7 +466,8 @@ function contaAte(el, alvo, chave, fmt) {
 
 // ------------------------------------------------------------ Resumo
 
-function renderResumo() {
+/** Resumo do mês. Desde a 2.33 é desenhado dentro do Painel (alvo = #pnResumo). */
+function renderResumo(alvo = $('#view')) {
   const doMes = txDoMes();
   const hojeR = hojeISO();
   const futuroR = st.mes > mesISO();
@@ -516,8 +520,9 @@ function renderResumo() {
 
   const nCap = lista.filter(t => t.origem === 'captura').length;
 
-  $('#view').innerHTML = `
-    ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
+  alvo.innerHTML = `
+    ${st.erro && alvo.id === 'view' ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
+    <h2 class="pn-titulo" id="pnTitResumo">Resumo do mês</h2>
     <section class="card">
       <div class="kpi-cab">
         <div>
@@ -882,6 +887,10 @@ function renderPainel() {
       <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; dívidas abaixo de 30% dos bens; parcelas futuras abaixo de 30% da renda.</p>
     </section>
 
+    <div class="pn-parte" id="pnConsultor"></div>
+    <div class="pn-parte" id="pnResumo"></div>
+    <h2 class="pn-titulo">Análises do mês e do ano</h2>
+
     ${ganhosHTML}
 
     ${destino}
@@ -936,6 +945,8 @@ function renderPainel() {
   `;
 
   renderDiaPainel();
+  renderResumo($('#pnResumo'));
+  renderConsultor($('#pnConsultor'), temConta ? rAnt.grupos.conta : null);
 
   // gráficos: desenhados agora e de novo quando a largura muda
   const animar = movimento() && st.pnAnimado !== m;
@@ -982,6 +993,176 @@ function renderPainel() {
   const pc = $('#pnCats');
   if (pc && pc.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => pc.classList.add('on')));
   ligarPizzas();
+}
+
+// ------------------------------------------------------------ Consultor (previsão de caixa)
+
+const LS_CORTE = 'fin:corte:v1';
+const lerCortes = () => { try { return new Set(JSON.parse(localStorage.getItem(LS_CORTE) || '[]')); } catch { return new Set(); } };
+const gravarCortes = s => { try { localStorage.setItem(LS_CORTE, JSON.stringify([...s])); } catch { /* sem espaço */ } };
+const mesCurto = m => nomeMes(m).split(' ')[0];
+
+/**
+ * Consultor: como o mês deve fechar (por item), o dia em que o caixa aperta, o que dá para cortar, os próximos 3 meses,
+ * as parcelas em aberto e o quanto a previsão acertou nos últimos meses. Os cálculos estão em consultor.js.
+ */
+function renderConsultor(alvo, saldoInicial = null) {
+  if (!alvo) return;
+  const m = st.mes, hoje = hojeISO(), mesAtual = mesISO();
+  if (!st.tx.length) { alvo.innerHTML = ''; return; }
+  const ks = chavesCartao();
+  const porId = new Map(st.tx.map(t => [t.id, t]));
+  const faturaImportada = mm => (st.prefs.importacoes || []).some(r => r.mes === mm && (r.ids || []).some(id => porId.get(id)?.pagamento === 'credito'));
+  const op = { ehEstornoCartao: t => ehEstornoCartao(t, ks), faturaImportada };
+  const p = preverMes(st.tx, m, hoje, op);
+  const corrente = m === mesAtual, passado = m < mesAtual, futuro = m > mesAtual;
+  const nMeses = p.meses.length;
+  const semHist = !nMeses;
+  const aperto = diaQueAperta(p, { saldoInicial: corrente || futuro ? saldoInicial : null, vencimento: VENC_PADRAO });
+  const corteL = listaCorte(p);
+  const marcados = lerCortes();
+  const cortados = arred(corteL.filter(c => marcados.has(c.chave)).reduce((s, c) => s + c.valor, 0));
+  const exc = excesso(p, corteL);
+  const parcs = parcelasAbertas(st.tx, passado ? `${m}-31` : hoje);
+  const prox = corrente ? proximosMeses(st.tx, m, p, { cortados, ...op }) : [];
+  const afer = corrente && p.corte > 0 ? afericao(st.tx, m, p.corte, op) : [];
+  const est = { previsto: p.saidas.previsto, normal: p.normalTotal };
+  const varNormal = est.normal ? (est.previsto - est.normal) / est.normal : null;
+  const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
+  const nomeM = esc(mesCurto(m));
+
+  // ---- conselhos (no máximo cinco, do mais importante para o menos)
+  const conselhos = [];
+  if (semHist) conselhos.push(['neutro', 'Ainda não há mês fechado para servir de normal. A comparação aparece quando um mês terminar.']);
+  else if (passado) conselhos.push([p.resultado < 0 ? 'crit' : 'ok', `${nomeM} fechou com saídas de <b>${moeda(p.saidas.real)}</b>${varNormal !== null ? `, ${varNormal >= 0 ? `${pctTxt(varNormal)} acima` : `${pctTxt(-varNormal)} abaixo`} do seu normal (${moeda(est.normal)})` : ''}, e resultado de <b class="${clsValor(p.resultado)}">${moedaSinal(p.resultado)}</b>.`]);
+  else conselhos.push([p.resultado < 0 ? 'crit' : varNormal !== null && varNormal > 0.1 ? 'lim' : 'ok', `Pela tendência, ${nomeM} ${futuro ? 'deve ter' : 'deve fechar com'} saídas de <b>${moeda(est.previsto)}</b>${varNormal !== null ? ` (${varNormal >= 0 ? `${pctTxt(varNormal)} acima` : `${pctTxt(-varNormal)} abaixo`} do seu normal de ${moeda(est.normal)})` : ''} e resultado de <b class="${clsValor(p.resultado)}">${moedaSinal(p.resultado)}</b>.`]);
+  const pior = p.porCategoria.filter(c => c.normal > 0 && c.desvio > 0).sort((a, b) => b.desvio - a.desvio)[0];
+  const pctComp = p.entradas.previsto > 0 ? p.saidas.comprometido / p.entradas.previsto : null;
+  if (!semHist && pctComp !== null && pctComp >= 0.3) {
+    const totParc = arred(parcs.reduce((s, x) => s + x.total, 0));
+    conselhos.push(['crit', `As parcelas levam <b>${pctTxt(pctComp)}</b> das entradas do mês (${moeda(p.saidas.comprometido)}). Ainda faltam ${moeda(totParc)} em ${plural(parcs.length, 'compra parcelada', 'compras parceladas')}: é aí que está o aperto, e cortar assinaturas não resolve sozinho.`]);
+  } else if (pior && !semHist) {
+    conselhos.push(['lim', `O que mais passa do normal é <b>${esc(pior.categoria)}</b>: ${moeda(pior.previsto)} ${passado ? 'no mês' : 'previstos'} contra ${moeda(pior.normal)} de costume (<span class="neg">${moedaSinal(-pior.desvio)}</span>).`]);
+  }
+  if (corteL.length) {
+    const maior = corteL.find(c => !c.seguro) || corteL[0];
+    conselhos.push(['neutro', `Maior corte possível: <b>${esc(maior.descricao)}</b>, ${moeda(maior.valor)} por mês. Tudo o que se resolve cancelando soma ${moeda(exc.cancelavel)} por mês${exc.total > 0 && exc.vezes ? `; o gasto acima do normal (${moeda(exc.total)}) é ${numero(exc.vezes, 1)} vez${exc.vezes >= 2 ? 'es' : ''} isso` : ''}.`]);
+  }
+  if (!passado && aperto.estado !== 'folgado') {
+    const faixa = `entre os dias ${aperto.faixa[0]} e ${aperto.faixa[1]}`;
+    conselhos.push([aperto.estado === 'negativo' ? 'crit' : 'lim', aperto.temSaldo
+      ? `O caixa deve chegar ao ponto mais baixo ${faixa}: ${moedaSinal(aperto.pior.valor)}${aperto.pior.valor < 0 ? ', abaixo de zero' : ', com pouca folga'}. Segure gastos que dá para adiar até passar essa data.`
+      : `${aperto.pior.valor < 0 ? `${faixa[0].toUpperCase()}${faixa.slice(1)}, o mês chega a ter saído ${moeda(-aperto.pior.valor)} a mais do que entrou` : `O mês fica com pouca folga ${faixa}`}. Sem o saldo das contas, isto é a variação desde o dia 1, não o saldo do banco.`]);
+  }
+  if (afer.length) {
+    const medio = afer.reduce((s, x) => s + Math.abs(x.pct || 0), 0) / afer.length;
+    conselhos.push(['neutro', `Nos ${plural(afer.length, 'último mês fechado', 'últimos meses fechados')}, esta previsão errou em média ${pctTxt(medio)} (detalhe em "A previsão acerta?").`]);
+  }
+
+  // ---- blocos
+  const kpis = [
+    { id: 'cs-ent', rot: passado ? 'Entradas' : 'Entradas previstas', val: moeda(p.entradas.previsto), cls: 'pos', sub: !passado && p.corte > 0 ? `${moeda(p.entradas.real)} até o dia ${p.corte}` : '' },
+    { id: 'cs-sai', rot: passado ? 'Saídas' : 'Saídas previstas', val: moeda(-est.previsto), cls: 'neg', est: passado ? 'neutro' : varNormal !== null && varNormal > 0.1 ? 'lim' : 'neutro',
+      sub: `${!passado && p.corte > 0 ? `${moeda(p.saidas.real)} até o dia ${p.corte} · ` : ''}${semHist ? 'sem histórico' : `normal ${moeda(est.normal)}`}${passado ? '' : ' <span class="etq etq-agend">estimado</span>'}` },
+    { id: 'cs-res', rot: passado ? 'Resultado' : 'Resultado previsto', val: moedaSinal(p.resultado), cls: clsValor(p.resultado), est: p.resultado < 0 ? 'crit' : 'ok', sub: p.entradas.previsto > 0 ? `${pctTxt(p.resultado / p.entradas.previsto)} das entradas` : 'sem entradas no mês' },
+  ];
+  const compos = passado ? '' : `<ul class="cs-compos">
+      <li><span>Já aconteceu (até o dia ${p.corte})</span><b>${moeda(p.saidas.caixaReal)}</b></li>
+      <li><span>Agendado (parcelas, repetições, datas futuras)</span><b>${moeda(-arred(p.itens.filter(i => i.valor < 0 && i.tipo === 'agendado').reduce((s, i) => s + i.valor, 0)))}</b></li>
+      <li><span>Contas que se repetem e ainda não vieram${p.faltando.some(i => i.valor < 0) ? ` (${esc(p.faltando.filter(i => i.valor < 0).slice(0, 3).map(i => i.descricao).join(', '))}${p.faltando.filter(i => i.valor < 0).length > 3 ? '…' : ''})` : ''}</span><b>${moeda(-arred(p.faltando.filter(i => i.valor < 0).reduce((s, i) => s + i.valor, 0)))}</b></li>
+      <li><span>Dia a dia no ritmo atual (dinheiro, débito, Pix) <span class="etq etq-agend">estimado</span></span><b>${moeda(p.saidas.ritmo)}</b></li>
+      <li><span>Cartão: ${p.cartao.importada ? 'fatura do mês' : p.cartao.estimado ? `fatura ainda não importada, pelo normal <span class="etq etq-agend">estimado</span>` : 'compras lançadas'}</span><b>${moeda(p.cartao.previsto)}</b></li>
+      <li class="cs-compos-tot"><span>Saídas previstas</span><b>${moeda(est.previsto)}</b></li>
+    </ul>`;
+
+  const cats = p.porCategoria.slice(0, 8);
+  const catsHTML = cats.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Categorias: normal × ${passado ? 'realizado' : 'previsto'}</h2></div>
+      <table class="pn-tab cs-tab"><thead><tr><th>Categoria</th><th>Normal</th><th>${passado ? 'No mês' : 'Previsto'}</th><th>Diferença</th></tr></thead>
+        <tbody>${cats.map(c => `<tr><td>${esc(c.categoria)}</td><td>${inteiro(c.normal)}</td><td>${inteiro(c.previsto)}</td><td class="${c.desvio > 0.5 ? 'neg' : c.desvio < -0.5 ? 'pos' : ''}">${inteiro(-c.desvio, true)}</td></tr>`).join('')}</tbody></table>
+      <p class="nota">Normal: mediana dos ${plural(nMeses, 'mês fechado', 'meses fechados')} anteriores${nMeses < 6 ? ` (o ideal são 6; ${nMeses === 1 ? 'há só 1' : `há ${numero(nMeses)}`})` : ''}, sem Transferências e Investimentos. Mediana, e não média, para um mês fora da curva não distorcer. Em R$, sem centavos; diferença negativa é gasto acima do normal.</p>
+    </section>` : '';
+
+  const apertoHTML = passado ? '' : `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">O dia em que aperta</h2><span class="nota sec-tot">${aperto.estado === 'negativo' ? '<span class="cs-est cs-est-crit">aperta</span>' : aperto.estado === 'pouca' ? '<span class="cs-est cs-est-lim">pouca folga</span>' : '<span class="cs-est cs-est-ok">folgado</span>'}</span></div>
+      <div class="graf" id="csGrafCaixa"></div>
+      <p class="nota">${aperto.temSaldo ? `Parte do saldo em contas informado no Patrimônio (${moeda(saldoInicial)}).` : 'Sem o saldo das contas, a linha é a <b>variação desde o dia 1</b>, não o saldo do banco.'} Ponto mais baixo: dia ${aperto.pior.dia} (${moedaSinal(aperto.pior.valor)}), faixa dos dias ${aperto.faixa[0]} a ${aperto.faixa[1]}. Só entra o caixa: o cartão sai pela fatura no dia ${aperto.vencimento} (vencimento considerado), e o dia a dia previsto é diluído nos dias que faltam. Transferências e aplicações não entram.</p>
+    </section>`;
+
+  const corteHTML = `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">O que dá para cortar</h2>${corteL.length ? `<span class="nota sec-tot">${moeda(exc.cancelavel)}/mês</span>` : ''}</div>
+      ${corteL.length ? `<ul class="cs-corte">${corteL.map(c => `<li><label><input type="checkbox" data-corte="${esc(c.chave)}" ${marcados.has(c.chave) ? 'checked' : ''}><span class="cs-corte-desc">${esc(c.descricao)}<small>${esc(c.categoria)}${c.credito ? ' · cartão' : ''} · ${plural(c.meses, 'mês', 'meses')} seguidos${c.seguro ? ' · seguro: pense antes de cancelar' : ''}</small></span><b>${moeda(c.valor)}</b></label></li>`).join('')}</ul>
+        <p class="nota">Marcados: <b>${moeda(cortados)}</b> por mês${prox.length ? ', descontados no cenário "com corte" dos próximos meses' : ''}. Só entra o que se resolve cancelando (assinaturas, lazer, seguros) e se repetiu em pelo menos 2 dos 3 últimos meses. Quem marca é você; nada é cancelado aqui.</p>`
+      : '<p class="vazio">Nenhuma assinatura, lazer ou seguro se repetiu nos últimos meses.</p>'}
+      ${exc.total > 0 ? `<div class="cs-exc"><b>Gasto acima do normal: ${moeda(exc.total)}</b>${exc.vezes ? `, ${numero(exc.vezes, 1)} vez${exc.vezes >= 2 ? 'es' : ''} tudo o que dá para cancelar` : ''}. ${esc(exc.itens.slice(0, 3).map(x => `${x.categoria} +${inteiro(x.valor)}`).join(' · '))}</div>` : ''}
+    </section>`;
+
+  const proxHTML = prox.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Próximos 3 meses</h2></div>
+      <table class="pn-tab cs-tab"><thead><tr><th></th>${prox.map(x => `<th>${esc(mesCurto(x.m))}</th>`).join('')}</tr></thead>
+        <tbody>
+          <tr><td>Entradas</td>${prox.map(x => `<td class="pos">${inteiro(x.entrada)}</td>`).join('')}</tr>
+          <tr><td>Parcelas</td>${prox.map(x => `<td>${inteiro(-x.comprometido, true)}</td>`).join('')}</tr>
+          <tr><td>Contas fixas</td>${prox.map(x => `<td>${inteiro(-x.fixo, true)}</td>`).join('')}</tr>
+          <tr><td>Dia a dia e cartão</td>${prox.map(x => `<td>${inteiro(-x.variavel, true)}</td>`).join('')}</tr>
+        </tbody>
+        <tfoot><tr><td>Resultado</td>${prox.map(x => `<td class="${clsValor(x.resultado)}">${inteiro(x.resultado, true)}</td>`).join('')}</tr>
+          ${cortados ? `<tr><td>Com corte</td>${prox.map(x => `<td class="${clsValor(x.comCorte)}">${inteiro(x.comCorte, true)}</td>`).join('')}</tr>` : ''}
+          <tr class="cs-conf"><td>Confiança</td>${prox.map(x => `<td>${x.confianca}</td>`).join('')}</tr></tfoot></table>
+      <p class="nota">Entradas: mediana dos meses fechados (sem transferências e rendimentos). Parcelas: as que de fato restam em cada mês. Contas fixas: as agendadas e as que se repetem. Dia a dia e cartão: o ritmo deste mês e o normal do cartão fora das parcelas. <span class="etq etq-agend">estimado</span> Quanto mais longe, menos confiável.</p>
+    </section>` : '';
+
+  const parcHTML = parcs.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Parcelas em aberto</h2><span class="nota sec-tot">${moeda(arred(parcs.reduce((s, x) => s + x.total, 0)))}</span></div>
+      <table class="pn-tab cs-tab"><thead><tr><th>Compra</th><th>Parcela</th><th>Faltam</th><th>Até</th></tr></thead>
+        <tbody>${parcs.slice(0, 8).map(x => `<tr><td>${esc(x.descricao)}</td><td>${inteiro(x.valor)}</td><td>${inteiro(x.total)} <small>(${numero(x.restam)}×)</small></td><td>${esc(mesAbrev(Number(x.ate.slice(5, 7))))}/${x.ate.slice(2, 4)}</td></tr>`).join('')}</tbody></table>
+      <p class="nota">${parcs.length > 8 ? `As 8 maiores de ${numero(parcs.length)}. ` : ''}Parcelas lançadas depois de ${passado ? `${nomeMes(m)}` : 'hoje'}, por compra, em R$ sem centavos.</p>
+    </section>` : '';
+
+  const aferHTML = afer.length ? `<section class="card meia">
+      <div class="sec-linha"><h2 class="sec">A previsão acerta?</h2></div>
+      <table class="pn-tab cs-tab"><thead><tr><th>Mês</th><th>Previsto</th><th>Real</th><th>Erro</th></tr></thead>
+        <tbody>${afer.map(x => `<tr><td>${esc(mesCurto(x.m))}</td><td>${inteiro(x.previsto)}</td><td>${inteiro(x.real)}</td><td>${x.pct === null ? '—' : `${inteiro(x.erro, true)} <small>(${pctSinal(x.pct)})</small>`}</td></tr>`).join('')}</tbody></table>
+      <p class="nota">Cada mês foi previsto do jeito de hoje: escondendo o que aconteceu depois do dia ${p.corte} e comparando com o que de fato saiu. Erro positivo: a previsão ficou acima; negativo: abaixo. O cartão entra pela fatura importada, então o erro vem quase todo do dinheiro, débito e Pix. Nada aqui é ajustado para compensar.</p>
+    </section>` : '';
+
+  alvo.innerHTML = `
+    <h2 class="pn-titulo">Consultor financeiro</h2>
+    <section class="card cs-card">
+      <p class="kpi-rot">${passado ? `Como ${nomeM} fechou` : futuro ? `O que já se sabe de ${nomeM}` : `Como ${nomeM} deve fechar`} ${passado ? '' : '<span class="etq etq-agend">previsão</span>'}</p>
+      <div class="pn-kpis cs-kpis">${kpis.map(kpiPainel).join('')}</div>
+      ${conselhos.length ? `<ol class="cs-conselhos">${conselhos.slice(0, 5).map(([e, t]) => `<li class="cs-c-${e}">${t}</li>`).join('')}</ol>` : ''}
+      ${compos}
+      <p class="nota">Previsão por item, nunca por categoria: o que já aconteceu, o agendado, as contas que se repetem no dia delas (mesma descrição em 2 dos 3 últimos meses) e o dia a dia esticado pelo ritmo até hoje. O cartão entra pela fatura do mês. Transferências, aplicações e rendimentos ficam fora. É soma e regra de três: sem fórmulas escondidas.</p>
+    </section>
+    ${apertoHTML}
+    ${catsHTML}
+    ${corteHTML}
+    ${proxHTML}
+    ${parcHTML}
+    ${aferHTML}`;
+
+  // gráfico do caixa (passado cheio, previsto tracejado) e redesenho na mudança de largura
+  const desenhar = () => {
+    const g = $('#csGrafCaixa');
+    if (!g) return;
+    const pts = aperto.pontos;
+    desenharLinha(g, {
+      rotulos: pts.map(x => String(Number(x.iso.slice(8)))), valores: pts.map(x => x.saldo), incluirZero: true,
+      previstoDesde: p.corte > 0 && p.corte < p.dm ? p.corte - 1 : p.corte === 0 ? 0 : null,
+      marca: { i: aperto.pior.dia - 1, rotulo: `dia ${aperto.pior.dia}` },
+      fmtEixo: compacto, fmtFim: moedaSinal, aria: `Caixa dia a dia em ${nomeMes(m)}`,
+      tip: i => `<b>${esc(dataLonga(pts[i].iso))}</b>${pts[i].previsto ? ' · previsto' : ''}<br>${aperto.temSaldo ? 'Saldo' : 'Variação desde o dia 1'}: <span class="${clsValor(pts[i].saldo)}">${moedaSinal(pts[i].saldo)}</span>`,
+    });
+  };
+  desenhar();
+  st.csDesenhar = desenhar;
+  alvo.querySelectorAll('[data-corte]').forEach(c => c.addEventListener('change', () => {
+    const s2 = lerCortes();
+    if (c.checked) s2.add(c.dataset.corte); else s2.delete(c.dataset.corte);
+    gravarCortes(s2);
+    renderConsultor(alvo, saldoInicial);
+  }));
 }
 
 /** Valor em reais sem centavos, para tabelas estreitas: 74.700 / +3.050 / -1.200. */
@@ -3761,6 +3942,7 @@ function iniciar() {
     const g = $('#grafSaldo');
     if (g && st.grafPontos) desenharSaldo(g, st.grafPontos, { animar: false });
     if (st.aba === 'painel' && st.pnDesenhar) st.pnDesenhar(false);
+    if (st.aba === 'painel' && st.csDesenhar) st.csDesenhar();
   });
 
   // novos avisos: ao voltar para o app e a cada 30 s com o app aberto

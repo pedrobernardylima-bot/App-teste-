@@ -145,14 +145,24 @@ export function desenharLinha(el, o) {
     add('text', { x: x(i), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', class: 'graf-eixo', 'font-size': fonte }).textContent = o.rotulos[i];
   }
   // passado em linha cheia; o último ponto, se parcial, tracejado e vazado
-  const cheios = o.ultimoParcial && idx.length > 1 ? idx.slice(0, -1) : idx;
+  // previstoDesde (opcional): do índice dado em diante, a linha é previsão (tracejada, com divisor e a palavra "previsto")
+  const prevD = Number.isInteger(o.previstoDesde) && o.previstoDesde < idx.at(-1) ? o.previstoDesde : null;
+  const cheios = prevD !== null ? idx.filter(i => i <= prevD) : o.ultimoParcial && idx.length > 1 ? idx.slice(0, -1) : idx;
   const d = cheios.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(o.valores[i]).toFixed(1)}`).join('');
   const b0 = y(Math.max(min, Math.min(0, max)));
   if (cheios.length > 1) add('path', { d: `${d}L${x(cheios.at(-1))},${b0}L${x(cheios[0])},${b0}Z`, fill: `url(#${gid})`, class: 'graf-area' });
   const linha = add('path', { d, class: 'graf-linha' });
-  if (cheios !== idx) {
-    const a = cheios.at(-1), z = idx.at(-1);
-    add('path', { d: `M${x(a)},${y(o.valores[a])}L${x(z)},${y(o.valores[z])}`, class: 'graf-linha pn-tracejado' });
+  if (cheios !== idx && cheios.length) {
+    const resto = idx.filter(i => i >= cheios.at(-1));
+    add('path', { d: resto.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(o.valores[i]).toFixed(1)}`).join(''), class: 'graf-linha pn-tracejado' });
+    if (prevD !== null) {
+      add('line', { x1: x(prevD), x2: x(prevD), y1: padT - 6, y2: H - padB, class: 'pn-ref' });
+      add('text', { x: x(prevD) + 4, y: padT - 10, class: 'pn-ref-rot', 'font-size': fonte - 1 }).textContent = 'previsto';
+    }
+  }
+  if (o.marca && o.valores[o.marca.i] !== null && o.valores[o.marca.i] !== undefined) {
+    add('circle', { cx: x(o.marca.i), cy: y(o.valores[o.marca.i]), r: 6, class: 'pn-marca' });
+    add('text', { x: x(o.marca.i), y: y(o.valores[o.marca.i]) + 20, 'text-anchor': o.marca.i < n / 2 ? 'start' : 'end', class: 'pn-marca-rot', 'font-size': fonte }).textContent = o.marca.rotulo;
   }
   for (const i of cheios) add('circle', { cx: x(i), cy: y(o.valores[i]), r: 3, class: 'graf-ponto' });
   const z = idx.at(-1), vz = o.valores[z];

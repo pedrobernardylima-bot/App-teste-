@@ -81,9 +81,29 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Lançar por foto ou print**: no formulário de lançamento, tire uma foto do cupom ou comprovante, ou escolha o
   print de uma notificação do banco. O texto é lido no próprio aparelho (Tesseract, em `vendor/tesseract`) e os
   campos são preenchidos para você conferir e salvar.
-- **Painel**: indicadores do mês (taxa de poupança, orçamento usado, reserva, endividamento…), calendário com o
-  saldo de cada dia e gráficos de entradas e saídas, poupança, patrimônio e compromissos futuros.
-- **Resumo do mês**: saldo, entradas, saídas, comparação com o mês anterior, saldo dia a dia e gastos por categoria.
+- **Painel** (Painel financeiro e Resumo mensal numa aba só): indicadores do mês (taxa de poupança, orçamento usado,
+  reserva, endividamento…), o Consultor financeiro, o resumo do mês (saldo, entradas, saídas, comparação com o mês
+  anterior, saldo dia a dia e gastos por categoria) e as análises do mês e do ano (calendário com o saldo de cada dia,
+  gráficos de entradas e saídas, poupança, patrimônio e compromissos futuros). Links antigos para o Resumo abrem o Painel.
+- **Consultor financeiro** (no Painel), com as regras de previsão de caixa:
+  - *Como o mês deve fechar*: previsão por item, nunca por categoria: o que já aconteceu, o agendado (parcelas,
+    repetições), as contas que se repetem e ainda não vieram (mesma descrição em 2 dos 3 últimos meses fechados, com
+    até 4 dias de diferença; valor normal, no dia delas) e o dia a dia em dinheiro, débito e Pix esticado pelo ritmo
+    até hoje. O cartão entra pela fatura do mês (estimada pelo normal enquanto não for importada). Transferências,
+    aplicações e rendimentos ficam fora. Até cinco conselhos em três estados (vermelho, âmbar, verde).
+  - *Normal*: mediana (não média) dos 6 meses fechados anteriores, por categoria; com menos meses, usa os que houver
+    e diz quantos.
+  - *O dia em que aperta*: caixa dia a dia (fato até hoje, previsto tracejado depois), com o cartão saindo pela fatura
+    no dia 10. Parte do saldo em contas do Patrimônio quando houver; senão mostra a variação desde o dia 1 e nunca diz
+    que a conta fica negativa. Faixa de três dias em volta do pior dia; pouca folga abaixo de 8% das saídas do mês.
+  - *O que dá para cortar*: só o que se resolve cancelando (assinaturas, lazer, seguros, e assinaturas conhecidas pela
+    descrição), repetido em 2 dos 3 últimos meses, em todas as formas de pagamento. Quem marca é você (fica salvo
+    neste aparelho); seguro avisa antes. O gasto acima do normal aparece à parte, dizendo quantas vezes é maior que
+    tudo o que dá para cancelar.
+  - *Próximos 3 meses*: entradas pela mediana, parcelas que de fato restam, contas fixas, dia a dia pelo ritmo e o
+    cartão pelo normal; cenário "com corte" e confiança que cai mês a mês.
+  - *Parcelas em aberto* (quanto falta e até quando) e *A previsão acerta?*: os 3 últimos meses fechados previstos a
+    partir do mesmo dia de hoje e comparados com o que aconteceu, com o erro em reais e por cento, sem ajuste.
 - **Orçamento por categoria**: quanto você planeja gastar por mês em cada categoria, quanto já saiu e o que resta,
   com alerta em verde, âmbar (85%+) e vermelho (estourou). Dá para começar pela média dos últimos 3 meses.
   Há um orçamento padrão e cada mês pode ter o seu próprio (por exemplo, dezembro maior).

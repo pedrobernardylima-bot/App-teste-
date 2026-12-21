@@ -1,12 +1,12 @@
 // Service worker: o app abre sem internet. Arquivos do app vêm da rede quando possível (pega atualizações)
 // e do cache quando offline. Chamadas ao Supabase nunca passam pelo cache.
-const CACHE = 'financas-v2.32.0';
+const CACHE = 'financas-v2.33.0';
 // muda só quando os arquivos de vendor/tesseract mudarem
 const CACHE_OCR = 'financas-ocr-tesseract-7.0.0';
 const ARQUIVOS = [
   './', './index.html', './app.css', './manifest.webmanifest',
   './app.js', './format.js', './parser.js', './categorias.js', './store.js',
-  './processamento.js', './grafico.js', './recorrencia.js', './patrimonio.js', './painel.js', './grafpainel.js', './ocr.js', './importar.js', './duplicados.js', './icon.svg', './apple-touch-icon.png',
+  './processamento.js', './grafico.js', './recorrencia.js', './patrimonio.js', './painel.js', './grafpainel.js', './consultor.js', './ocr.js', './importar.js', './duplicados.js', './icon.svg', './apple-touch-icon.png',
 ];
 
 self.addEventListener('install', e => {
