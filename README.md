@@ -20,6 +20,12 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   (conta e cartão) e CSV de faturas e planilhas (escolha das colunas, lembrada para o próximo arquivo do mesmo banco).
   Mostra uma prévia com categoria sugerida; pagamentos de fatura e lançamentos parecidos vêm desmarcados, e importar
   o mesmo extrato de novo não duplica nada.
+- **Extrato de conta em PDF**: o extrato que o banco gera em PDF (com a tabela Data · Descrição · Valor · Saldo) é lido
+  pela posição das colunas na página: aceita valor com o sinal antes ou depois do R$, ou D/C no fim, colunas de Débito e
+  Crédito separadas, texto picado em pedaços (XP) e descrições quebradas em 2 ou 3 linhas em volta da data (Mercado Pago).
+  Linhas de saldo (anterior, do dia) ficam fora. Vira as linhas de um CSV de extrato (Data, Descrição, Valor, Saldo) e
+  segue o caminho do CSV; a conta sugerida é "banco final 1234" ou o nome já lembrado de um OFX da mesma conta. O
+  diálogo confere a leitura pelo saldo de cada linha e por saldo inicial + entradas − saídas = saldo final impresso.
 - **Fatura em PDF**: o PDF que o banco gera (com texto; foto ou digitalização não serve) é lido no próprio aparelho
   (pdf.js em `vendor/pdfjs`, baixado só na primeira vez) e vira as mesmas linhas do CSV da fatura (Data, Estabelecimento,
   Portador, Valor, Parcela). Daí em diante segue o caminho do CSV, sem regra própria: mesmo mapeamento e cartão
@@ -34,6 +40,10 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Mês das despesas na importação**: ao abrir um CSV ou OFX, o app pergunta em qual mês as despesas entram (sugere o
   mês da maior parte das linhas). Linhas com data de outro mês passam para o mês escolhido, no mesmo dia, e tudo fica
   em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
+  Extrato de conta em PDF ou OFX de conta corrente que cobre mais de um mês vem com "Cada lançamento na sua data": nada
+  muda de mês, e o diálogo mostra o período (por exemplo, 3 meses, de outubro a dezembro). Dá para trocar por um mês só;
+  no CSV a opção também aparece na lista, mas o padrão continua sendo um mês. Fatura de cartão vai toda para o mês
+  escolhido, como antes.
 - **Filtro por importação**: na aba Lançamentos, "Por importação" mostra os lançamentos do mês que vieram de arquivos
   importados e acompanha a troca de mês. Na lista de arquivos (os do mês primeiro), escolher um mostra tudo o que ele
   trouxe, de todos os meses, com as parcelas que agendou; um arquivo de outro mês leva ao mês dele. Ao trocar de mês,

@@ -15,20 +15,26 @@ function carregar() {
   return libP;
 }
 
-/** Linhas de texto de todas as páginas, em ordem. Erro com mensagem clara para PDF com senha ou sem texto. */
-export async function linhasDoPDF(buf) {
+/**
+ * Texto de todas as páginas, em ordem: as linhas e, página a página, os pedaços com a posição (para ler por colunas).
+ * Erro com code 'senha' para PDF protegido.
+ * @returns {Promise<{linhas:string[], paginas:{str:string, x:number, y:number, w:number}[][]}>}
+ */
+export async function lerPDF(buf) {
   const lib = await carregar();
   let doc;
   try { doc = await lib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise; } catch (e) {
     if (e?.name === 'PasswordException') throw Object.assign(new Error('Este PDF tem senha.'), { code: 'senha' });
     throw new Error('Não consegui ler este PDF.');
   }
-  const linhas = [];
+  const linhas = [], paginas = [];
   try {
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
-      linhas.push(...linhasDaPagina(tc.items.map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width }))));
+      const itens = tc.items.map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width }));
+      paginas.push(itens);
+      linhas.push(...linhasDaPagina(itens));
     }
   } finally { doc.destroy(); }
-  return linhas;
+  return { linhas, paginas };
 }
