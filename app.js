@@ -16,10 +16,11 @@ import {
 } from './patrimonio.js';
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha } from './grafpainel.js';
+import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, listaCorte, excesso, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.33.0';
-const ABAS = ['painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
+const VERSAO = '2.34.0';
+const ABAS = ['painel', 'dashboard', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -121,6 +122,7 @@ async function carregar({ silencioso = false } = {}) {
       nome: typeof prefs.nome === 'string' ? prefs.nome : '',
       cartoes: Array.isArray(prefs.cartoes) ? prefs.cartoes.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim(), final: /^\d{4}$/.test(c.final || '') ? c.final : '' })) : [],
       contas: Array.isArray(prefs.contas) ? prefs.contas.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim().slice(0, 60) })) : [],
+      regra503020: normalizarRegra(prefs.regra503020),
     };
     if (store instanceof NuvemStore) {
       // nome digitado nas boas-vindas antes de criar a conta: leva para a nuvem (só se a conta nunca teve nome)
@@ -335,7 +337,7 @@ function render() {
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
   const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
-  $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : 'Ajustes';
+  $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : st.aba === 'dashboard' ? 'Dashboard' : 'Ajustes';
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
   $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio';
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
@@ -343,7 +345,7 @@ function render() {
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ painel: renderPainel, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
+  ({ painel: renderPainel, dashboard: renderDashboard, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
   if (st.aba === 'painel') view.insertAdjacentHTML('afterbegin', cartaoInicioHTML());
   restaurarRascunhos();
   if ($('#dobraRegras') && $('#rgTermo')?.value) $('#dobraRegras').open = true; // regra começada fica à vista
@@ -993,6 +995,134 @@ function renderPainel() {
   const pc = $('#pnCats');
   if (pc && pc.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => pc.classList.add('on')));
   ligarPizzas();
+}
+
+// ------------------------------------------------------------ Dashboard (o ano inteiro)
+
+const NOMES_MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+/** Saldo consolidado (contas + investimentos) do Patrimônio no mês m: o último informado até lá. */
+function saldoConsolidado(m) {
+  const r = resumoMes(st.prefs.patrimonio?.itens || [], m);
+  const contas = r.grupos.conta, inv = r.grupos.investimento;
+  return { contas, investimentos: inv, total: arred(contas + inv), liquido: r.liquido, temDados: r.linhas.some(l => l.item.grupo === 'conta' || l.item.grupo === 'investimento') };
+}
+
+function renderDashboard() {
+  const hoje = hojeISO();
+  const anos = anosDisponiveis(st.tx, hoje);
+  if (!anos.includes(st.anoDash)) st.anoDash = anos[0];
+  const ano = st.anoDash, corrente = String(ano) === hoje.slice(0, 4);
+  const R = resumoAno(st.tx, ano, hoje, { orcamentoDoMes: m => orcamentoDoMes(m).valores });
+  const sal = saldoConsolidado(R.ultimo);
+  const V = analiseVertical(R, st.tx, hoje, st.prefs.regra503020);
+  const T = R.T, nM = R.n;
+  const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
+  const periodo = nM ? `${plural(nM, 'mês', 'meses')}${corrente ? ', até hoje' : ''}` : 'sem lançamentos';
+  const estOrc = R.orcamento ? (R.orcamento.pct > 1 ? 'crit' : R.orcamento.pct >= 0.85 ? 'lim' : 'ok') : 'neutro';
+  const kpis = [
+    { id: 'd-ent', rot: 'Entradas no ano', val: moeda(T.ent), cls: 'pos', sub: R.medias ? `média ${moeda(R.medias.ent)}/mês · ${periodo}` : periodo },
+    { id: 'd-sai', rot: 'Saídas no ano', val: moeda(-T.sai), cls: T.sai ? 'neg' : '', sub: R.medias ? `média ${moeda(R.medias.sai)}/mês · ${periodo}` : periodo },
+    { id: 'd-saldo', rot: 'Saldo atual consolidado', val: sal.temDados ? moeda(sal.total) : '—', cls: sal.temDados ? clsValor(sal.total) : '',
+      sub: sal.temDados ? `contas ${moeda(sal.contas)} · investimentos ${moeda(sal.investimentos)} · ${esc(nomeMes(R.ultimo))}` : 'cadastre contas e investimentos no Patrimônio' },
+    { id: 'd-fluxo', rot: 'Balanço mensal (fluxo líquido)', val: R.medias ? moedaSinal(R.medias.saldo) : '—', cls: R.medias ? clsValor(R.medias.saldo) : '',
+      sub: `média por mês · no ano ${moedaSinal(T.saldo)}`, est: !nM ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
+    { id: 'd-poup', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
+      sub: T.taxaPoupanca === null ? 'sem entradas no ano' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
+    { id: 'd-dia', rot: 'Gasto médio por dia', val: R.gastoDia === null ? '—' : moeda(R.gastoDia), sub: R.gastoDia === null ? 'sem gastos' : `${moeda(T.consumo)} em ${numero(R.dias)} dias, sem investimentos` },
+    { id: 'd-orc', rot: 'Orçamento usado', val: R.orcamento ? pctTxt(R.orcamento.pct) : '—', cls: estOrc === 'crit' ? 'neg' : '', est: estOrc,
+      sub: R.orcamento ? `${moeda(R.orcamento.usado)} de ${moeda(R.orcamento.orcado)} nos meses do ano` : 'defina na aba Orçamento' },
+    { id: 'd-cred', rot: 'Compras no crédito', val: R.credito ? pctTxt(R.credito.pct) : '—', sub: R.credito ? `${moeda(R.credito.valor)} no crédito · ${moeda(T.din)} em dinheiro` : 'sem saídas' },
+  ];
+  const meses = R.meses.filter(x => x.decorrido);
+  const pctMeta = b => numero(V.regra.pct[b]);
+  const barra = x => `<div class="db-barra" aria-hidden="true"><span class="db-barra-val db-${x.est}" style="width:${Math.min(100, x.pct * 100).toFixed(1)}%"></span><i class="db-barra-meta" style="left:${Math.min(100, x.meta * 100)}%"></i></div>`;
+  $('#view').innerHTML = `
+    ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
+    <section class="card">
+      <div class="db-cab"><p class="kpi-rot">${esc(comNome(`Seu ano de ${ano} em números`))}${corrente ? ' até hoje' : ''}</p>
+        <div class="filtros db-anos" role="group" aria-label="Ano">${anos.map(a => `<button class="chip ${a === ano ? 'on' : ''}" data-acao="dash-ano" data-ano="${a}" aria-pressed="${a === ano}">${a}</button>`).join('')}</div></div>
+      <h3 class="sub-sec pn-grupo">Totais e médias</h3>
+      <div class="pn-kpis">${kpis.map(kpiPainel).join('')}</div>
+      <p class="nota">${!nM ? `Ainda não há lançamentos em ${ano}. Os números aparecem aqui assim que você lançar ou importar o primeiro.` : ''}${nM ? `Médias pelos ${plural(nM, 'mês', 'meses')} com lançamentos no ano${R.primeiro && R.primeiro !== `${ano}-01` ? ` (a partir de ${esc(nomeMes(R.primeiro))})` : ''}${corrente ? '; o mês atual conta até hoje, sem o que está agendado' : ''}. Saldo consolidado: contas e investimentos informados no Patrimônio.` : ''}</p>
+    </section>
+
+    <section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Burn rate: saídas acumuladas no ano</h2><span class="nota sec-tot">${moeda(T.sai)}</span></div>
+      <div class="graf" id="dbGrafBurn"></div>
+      <p class="nota">Quanto já saiu desde o começo do ano, mês a mês. Ritmo: ${moeda(R.mediaQueima)} por mês${corrente && R.fimDoAno !== null && R.burn.some(b => b.previsto && b.acum !== null) ? `; nesse ritmo, o ano fecha com ${moeda(R.fimDoAno)} de saídas <span class="etq etq-agend">estimado</span>` : ''}.${T.ent ? ` A linha tracejada no alto são as entradas do ano até agora (${moeda(T.ent)}): a linha das saídas acima dela é gasto maior que a renda.` : ''}</p>
+    </section>
+
+    <section class="card meia">
+      <div class="sec-linha"><h2 class="sec">Balanço mês a mês</h2></div>
+      <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-pos"></i>Entradas</span><span><i class="pn-neg"></i>Saídas</span>${meses.some(x => x.parcial) ? '<span><i class="pn-leg-parc"></i>mês em curso</span>' : ''}</div>
+      <div class="graf" id="dbGrafMes"></div>
+      <details class="db-dobra"><summary>Ver a tabela mês a mês</summary>
+      <table class="pn-tab db-tab"><thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th><th>Fluxo líquido</th></tr></thead>
+        <tbody>${meses.map(x => `<tr><td>${NOMES_MES[Number(x.m.slice(5)) - 1]}${x.parcial ? '*' : ''}</td><td>${inteiro(x.ent)}</td><td>${inteiro(-x.sai, true)}</td><td class="${clsValor(x.saldo)}">${inteiro(x.saldo, true)}</td></tr>`).join('') || '<tr><td colspan="4">Nenhum lançamento no ano.</td></tr>'}</tbody>
+        ${meses.length ? `<tfoot><tr><td>Total</td><td>${inteiro(T.ent)}</td><td>${inteiro(-T.sai, true)}</td><td class="${clsValor(T.saldo)}">${inteiro(T.saldo, true)}</td></tr></tfoot>` : ''}</table></details>
+      <p class="nota">Em R$, sem centavos. Fluxo líquido: entradas menos saídas.${meses.some(x => x.parcial) ? ' * mês em curso, até hoje.' : ''}</p>
+    </section>
+
+    <section class="card db-503020">
+      <div class="sec-linha"><h2 class="sec">Análise vertical das despesas · regra ${pctMeta('nec')}/${pctMeta('des')}/${pctMeta('obj')}</h2><span class="nota sec-tot">${V.baseRenda ? `sobre a renda de ${moeda(V.renda)}` : 'sem entradas: sobre as despesas'}</span></div>
+      <div class="db-baldes">${V.baldes.map(x => `<div class="db-balde db-est-${x.est}" data-balde="${x.b}">
+          <div class="db-balde-cab"><span class="db-balde-nome">${esc(x.nome)}</span>
+            <label class="db-meta">meta <input type="number" inputmode="numeric" min="0" max="100" step="1" value="${V.regra.pct[x.b]}" data-meta="${x.b}" aria-label="Meta de ${esc(x.nome)} em %">%</label></div>
+          <div class="db-balde-val">${pctTxt(x.pct)}<small> da ${V.baseRenda ? 'renda' : 'despesa'}</small></div>
+          ${barra(x)}
+          <div class="db-balde-sub">${moeda(x.valor)}${x.b === 'obj' ? ` · investido ${moeda(x.investido)} + sobra ${moeda(x.sobra)}` : ''} · ${x.est === 'ok' ? 'dentro da meta' : x.b === 'obj' ? `${pctTxt(-x.dif, 1)} abaixo da meta` : `${pctTxt(x.dif, 1)} acima da meta`}</div>
+        </div>`).join('')}</div>
+      <p class="db-erro" id="dbMetaErro" hidden></p>
+      <h3 class="sub-sec">Despesas por categoria</h3>
+      <div class="db-cats-rola"><table class="pn-tab db-cats"><thead><tr><th>Categoria</th><th>Valor</th><th>% despesas</th><th>% renda</th><th>Grupo</th></tr></thead>
+        <tbody>${V.cats.map(c => `<tr><td>${esc(c.categoria)}</td><td>${inteiro(c.valor)}</td><td>${pctTxt(c.pctDesp, 1)}</td><td>${c.pctRenda === null ? '—' : pctTxt(c.pctRenda, 1)}</td>
+          <td><select data-balde-cat="${esc(c.categoria)}" aria-label="Grupo de ${esc(c.categoria)}" class="${c.escolhido ? 'db-escolhido' : ''}">${Object.entries(BALDES).map(([k, n]) => `<option value="${k}" ${c.balde === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="" ${c.balde === '' ? 'selected' : ''}>Fora da regra</option></select></td></tr>`).join('') || '<tr><td colspan="5">Nenhuma despesa no ano.</td></tr>'}</tbody>
+        ${V.cats.length ? `<tfoot><tr><td>Total</td><td>${inteiro(V.desp)}</td><td>100%</td><td>${V.renda ? pctTxt(V.desp / V.renda, 1) : '—'}</td><td></td></tr></tfoot>` : ''}</table></div>
+      <p class="nota">Edite aqui mesmo: as metas (precisam somar 100%) e o grupo de cada categoria. Fica salvo${store instanceof NuvemStore ? ' na nuvem' : ''} e vale para todos os anos. Objetivos financeiros = categorias desse grupo (como Investimentos) + o que sobrou da renda. Transferências ficam fora da regra.${Object.keys(V.regra.cats).length || [ 'nec', 'des', 'obj' ].some(b => V.regra.pct[b] !== { nec: 50, des: 30, obj: 20 }[b]) ? ' <button class="link" data-acao="dash-padrao">Voltar ao padrão 50/30/20</button>' : ''}</p>
+    </section>`;
+
+  const animar = movimento() && st.dbAnimado !== ano;
+  st.dbAnimado = ano;
+  st.dbDesenhar = (anim = false) => {
+    const g1 = $('#dbGrafBurn');
+    const iAtual = R.burn.findIndex(b => b.parcial);
+    if (g1) desenharLinha(g1, {
+      rotulos: R.burn.map(b => NOMES_MES[Number(b.m.slice(5)) - 1]), valores: R.burn.map(b => b.acum), incluirZero: true, animar: anim,
+      previstoDesde: iAtual >= 0 && R.burn.some(b => b.previsto && b.acum !== null) ? iAtual : null,
+      ultimoParcial: iAtual >= 0 && !R.burn.some(b => b.previsto && b.acum !== null),
+      ref: T.ent ? { valor: T.ent, rotulo: 'entradas do ano' } : null,
+      fmtEixo: compacto, fmtFim: moeda, aria: `Saídas acumuladas em ${ano}`,
+      tip: i => { const b = R.burn[i], x = R.meses[i]; return `<b>${esc(nomeMes(b.m))}</b>${b.previsto ? ' · previsto' : x.parcial ? ' · até hoje' : ''}<br>Acumulado <span class="neg">${moeda(b.acum)}</span>${b.previsto ? '' : `<br>No mês: <span class="neg">${moeda(x.sai)}</span>`}`; },
+    });
+    const g2 = $('#dbGrafMes');
+    if (g2 && meses.length) desenharBarras(g2, {
+      rotulos: meses.map(x => NOMES_MES[Number(x.m.slice(5)) - 1]),
+      series: [{ nome: 'Entradas', cls: 'pos', valores: meses.map(x => x.ent) }, { nome: 'Saídas', cls: 'neg', valores: meses.map(x => x.sai) }],
+      parcial: meses.map(x => x.parcial), animar: anim, aria: `Entradas e saídas de cada mês de ${ano}`,
+      tip: i => { const x = meses[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Entradas <span class="pos">${moeda(x.ent)}</span> · saídas <span class="neg">${moeda(x.sai)}</span><br>Fluxo líquido <span class="${clsValor(x.saldo)}">${moedaSinal(x.saldo)}</span>`; },
+    });
+  };
+  st.dbDesenhar(animar);
+
+  // edição na própria tela: metas (somam 100) e grupo de cada categoria
+  const salvarRegra = async regra => { st.prefs.regra503020 = normalizarRegra(regra); await salvarPrefs(); renderDashboard(); };
+  $('#view').querySelectorAll('[data-meta]').forEach(inp => inp.addEventListener('change', () => {
+    const pct = {};
+    $('#view').querySelectorAll('[data-meta]').forEach(i => { pct[i.dataset.meta] = Math.round(Number(i.value)); });
+    const soma = pct.nec + pct.des + pct.obj;
+    const err = $('#dbMetaErro');
+    if (Object.values(pct).some(v => !Number.isFinite(v) || v < 0 || v > 100) || soma !== 100) {
+      err.textContent = `As metas somam ${numero(soma || 0)}%. Ajuste para que somem 100% (por exemplo, ${numero(pct.nec || 0)}/${numero(pct.des || 0)}/${numero(Math.max(0, 100 - (pct.nec || 0) - (pct.des || 0)))}). Nada foi salvo ainda.`;
+      err.hidden = false; return;
+    }
+    err.hidden = true;
+    salvarRegra({ ...st.prefs.regra503020, pct });
+  }));
+  $('#view').querySelectorAll('[data-balde-cat]').forEach(sel => sel.addEventListener('change', () => {
+    const cats = { ...(st.prefs.regra503020?.cats || {}) };
+    cats[sel.dataset.baldeCat] = sel.value || 'fora';
+    salvarRegra({ ...st.prefs.regra503020, cats });
+  }));
 }
 
 // ------------------------------------------------------------ Consultor (previsão de caixa)
@@ -2762,6 +2892,7 @@ function mesclarPrefs(o) {
       if (!ks.has(k)) { ks.add(k); st.prefs.cartoes = [...(st.prefs.cartoes || []), novo]; }
     }
   }
+  if (o.regra503020 && typeof o.regra503020 === 'object') st.prefs.regra503020 = normalizarRegra(o.regra503020);
   if (Array.isArray(o.contas)) {
     const ks = new Set((st.prefs.contas || []).map(c => chaveConta(c.nome)));
     for (const c of o.contas) {
@@ -2949,6 +3080,8 @@ const acoes = {
   'imp-todos': b => { for (const r of imp.rows) if (r.status !== 'existe' && !(r.parc && imp.semParceladas)) r.marcado = b.dataset.v === '1'; renderImp(); },
   'filtrar-cat': b => { st.filtroCat = b.dataset.cat; st.filtro = 'saidas'; irPara('lancamentos'); },
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
+  'dash-ano': b => { st.anoDash = Number(b.dataset.ano); renderDashboard(); },
+  'dash-padrao': async () => { st.prefs.regra503020 = normalizarRegra(null); await salvarPrefs(); renderDashboard(); toast('Regra 50/30/20 de volta ao padrão'); },
   filtro: b => { st.filtro = b.dataset.f; st.cartao = ''; st.contaDin = ''; renderLancamentos(); },
   'cartao-novo': async () => {
     const c = await pedirCartao();
@@ -3943,6 +4076,7 @@ function iniciar() {
     if (g && st.grafPontos) desenharSaldo(g, st.grafPontos, { animar: false });
     if (st.aba === 'painel' && st.pnDesenhar) st.pnDesenhar(false);
     if (st.aba === 'painel' && st.csDesenhar) st.csDesenhar();
+    if (st.aba === 'dashboard' && st.dbDesenhar) st.dbDesenhar(false);
   });
 
   // novos avisos: ao voltar para o app e a cada 30 s com o app aberto

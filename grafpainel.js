@@ -116,12 +116,15 @@ export function desenharLinha(el, o) {
   const W = Math.max(el.clientWidth, 260);
   const estreito = W < 520;
   const H = estreito ? 220 : 200, fonte = estreito ? 12 : 11;
-  const padL = estreito ? 48 : 54, padR = estreito ? 16 : 20, padT = 26, padB = 24;
+  const padR = estreito ? 16 : 20, padT = 26, padB = 24;
+  let padL = estreito ? 48 : 54;
   const n = o.rotulos.length;
   const idx = o.valores.map((v, i) => (v === null ? -1 : i)).filter(i => i >= 0);
   if (!idx.length) { el.innerHTML = ''; return; }
   const vals = idx.map(i => o.valores[i]).concat(o.ref ? [o.ref.valor] : []);
   const { ticks, min, max } = escala(vals, o.incluirZero !== false);
+  // rótulo do eixo mais largo (ex.: "100 mil") não pode ser cortado na borda
+  padL = Math.max(padL, Math.ceil(Math.max(...ticks.map(t => o.fmtEixo(t).length)) * fonte * 0.62) + 10);
   const x = i => padL + (n === 1 ? (W - padL - padR) / 2 : (i / (n - 1)) * (W - padL - padR));
   const y = v => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
   const { svg, add } = base(el, W, H, o.aria);
