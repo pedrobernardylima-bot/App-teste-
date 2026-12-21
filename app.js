@@ -6,11 +6,10 @@ import { CATEGORIAS_PADRAO, CATEGORIAS_ENTRADA_PADRAO, categorizar, categoriasDo
 import { interpretarImagem } from './parser.js';
 import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store.js';
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
-import { desenharSaldo } from './grafico.js';
 import { acharDuplicado, gruposDuplicados, chavePar, semelhanca, difCentavos, folgaParcela } from './duplicados.js';
 import { lerFaturaPDF, somaLida } from './pdffatura.js';
 import { lerExtratoPDF } from './pdfextrato.js';
-import { CAT_TRANSF, ehDoTitular, juntarTitulares, definirTitulares } from './titular.js';
+import { CAT_TRANSF, ehDoTitular, juntarTitulares, definirTitulares, ehEntreContas } from './titular.js';
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
@@ -20,10 +19,10 @@ import {
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
-import { preverMes, diaQueAperta, listaCorte, excesso, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
+import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.38.0';
-const ABAS = ['painel', 'dashboard', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
+const VERSAO = '2.39.0';
+const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -475,121 +474,6 @@ function contaAte(el, alvo, chave, fmt) {
 
 // ------------------------------------------------------------ Resumo
 
-/** Resumo do mês. Desde a 2.33 é desenhado dentro do Painel (alvo = #pnResumo). */
-function renderResumo(alvo = $('#view')) {
-  const doMes = txDoMes();
-  const hojeR = hojeISO();
-  const futuroR = st.mes > mesISO();
-  // no mês corrente os números são do que já aconteceu; o que está agendado (parcelas, repetições) aparece à parte
-  const lista = futuroR ? doMes : doMes.filter(t => t.data <= hojeR);
-  const agendados = futuroR ? [] : doMes.filter(t => t.data > hojeR);
-  const totAgend = arred(agendados.reduce((s, t) => s + t.valor, 0));
-  const ent = arred(lista.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0));
-  const sai = arred(-lista.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0));
-  const somaPag = p => arred(-lista.filter(t => t.valor < 0 && t.pagamento === p).reduce((s, t) => s + t.valor, 0));
-  const pagCred = somaPag('credito'), pagDin = somaPag('dinheiro');
-  const porPag = pagCred || pagDin ? `<div class="kpi-sub">crédito ${moeda(pagCred)} · dinheiro ${moeda(pagDin)}${arred(sai - pagCred - pagDin) > 0 ? ` · sem forma ${moeda(arred(sai - pagCred - pagDin))}` : ''}</div>` : '';
-  const saldo = arred(ent - sai);
-  const hoje = hojeISO();
-  const mesAtual = mesISO();
-  const passado = st.mes < mesAtual, futuro = st.mes > mesAtual;
-
-  // comparação com o mês anterior (até o mesmo dia, se for o mês corrente)
-  const ant = somarMes(st.mes, -1);
-  const diaLimite = st.mes === mesAtual ? Number(hoje.slice(8)) : 31;
-  const saiAnt = -txDoMes(ant).filter(t => t.valor < 0 && Number(t.data.slice(8)) <= diaLimite).reduce((s, t) => s + t.valor, 0);
-  let compara = '';
-  if (saiAnt > 0 && sai > 0) {
-    const pct = Math.round(((sai - saiAnt) / saiAnt) * 100);
-    const quando = st.mes === mesAtual ? 'no mesmo ponto do mês passado' : 'no mês anterior';
-    compara = pct === 0 ? `igual ${quando}` : `${pct > 0 ? '+' : ''}${numero(pct)}% vs. ${quando}`;
-  }
-
-  // alerta em três estados
-  let alerta;
-  const verbo = passado ? 'fechou' : 'está';
-  if (futuro && lista.length) {
-    alerta = ['neutro', `São lançamentos agendados (parcelas e repetições) para ${nomeMes(st.mes)}. Os gastos do dia a dia deste mês ainda não entraram.`];
-  } else if (!lista.length) {
-    alerta = ['neutro', futuro ? `Nenhum lançamento em ${nomeMes(st.mes)}.` : `Nenhum lançamento em ${nomeMes(st.mes)} ainda. Toque em <b>Lançar</b>: dá para digitar ou preencher com uma foto ou print.`];
-  } else if (ent === 0) {
-    alerta = ['lim', `Saíram <b>${moeda(sai)}</b> e não ${passado ? 'entrou' : 'entrou ainda'} nada neste mês.`];
-  } else if (sai > ent) {
-    alerta = ['crit', `As saídas passaram as entradas em <b>${moeda(sai - ent)}</b>. O mês ${verbo} no vermelho${passado ? '' : ' até aqui'}.`];
-  } else if (sai / ent >= 0.85) {
-    alerta = ['lim', `As saídas ${passado ? 'consumiram' : 'já consomem'} <b>${numero(Math.round(sai / ent * 100))}%</b> das entradas. ${passado ? 'Sobraram' : 'Sobram'} ${moeda(ent - sai)}.`];
-  } else {
-    alerta = ['ok', `${passado ? 'Sobraram' : 'Sobram'} <b>${moeda(ent - sai)}</b>, ${numero(Math.round((ent - sai) / ent * 100))}% das entradas. O mês ${verbo} no azul${passado ? '' : ' até aqui'}.`];
-  }
-
-  // categorias de saída
-  const porCat = new Map();
-  for (const t of lista) if (t.valor < 0) porCat.set(t.categoria || 'Outros', (porCat.get(t.categoria || 'Outros') || 0) - t.valor);
-  const cats = [...porCat.entries()].sort((a, b) => b[1] - a[1]);
-
-  const nCap = lista.filter(t => t.origem === 'captura').length;
-
-  alvo.innerHTML = `
-    ${st.erro && alvo.id === 'view' ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
-    <h2 class="pn-titulo" id="pnTitResumo">Resumo do mês</h2>
-    <section class="card">
-      <div class="kpi-cab">
-        <div>
-          <p class="kpi-rot">${futuro ? 'Saldo previsto do mês <span class="etq etq-agend">agendado</span>' : `Saldo do mês${passado ? '' : ' até agora'}`}</p>
-          <p class="kpi-big ${clsValor(saldo)}"><span class="conta-num" id="kSaldo">${moedaSinal(saldo)}</span></p>
-        </div>
-      </div>
-      <div class="kpi-row">
-        <div class="kpi"><div class="kpi-rot">Entradas</div><div class="kpi-val pos" id="kEnt">${moeda(ent)}</div></div>
-        <div class="kpi"><div class="kpi-rot">Saídas</div><div class="kpi-val neg" id="kSai">${moeda(-sai)}</div>
-          ${compara ? `<div class="kpi-sub">${esc(compara)}</div>` : ''}${porPag}</div>
-      </div>
-      <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
-      ${agendados.length ? `<p class="nota">Ainda agendado até o fim do mês: <b class="${clsValor(totAgend)}">${moedaSinal(totAgend)}</b> em ${numero(agendados.length)} ${agendados.length === 1 ? 'lançamento' : 'lançamentos'} (parcelas, repetições ou datas futuras). Não entra nos números acima até a data chegar. <button class="link" data-acao="ver-agendados">Ver</button></p>` : ''}
-    </section>
-
-
-    ${lista.length ? `
-    <section class="card ${futuro ? '' : 'meia'}">
-      <div class="sec-linha"><h2 class="sec">${futuro ? 'Agendado por categoria' : 'Para onde foi o dinheiro'}</h2><span class="nota" style="margin:0">${moeda(-sai)}</span></div>
-      ${cats.length ? pizzaHTML(cats, sai, { rotulo: 'Saídas por categoria' }) + '<p class="nota">Cada fatia é a parte da categoria no total de saídas do mês. Toque numa categoria para ver os lançamentos.</p>' : '<p class="vazio">Nenhuma saída neste mês.</p>'}
-    </section>
-    ${futuro ? '' : `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Saldo acumulado no mês</h2></div>
-      <div class="graf" id="grafSaldo"></div>
-      <p class="nota">Soma de entradas e saídas dia a dia${st.mes === mesAtual ? ', até hoje' : ''}. Toque no gráfico para ver cada dia.</p>
-    </section>`}` : ''}
-
-    ${compromissosHTML()}
-
-    <p class="nota" style="padding:0 4px">Calculado com ${numero(lista.length)} ${lista.length === 1 ? 'lançamento' : 'lançamentos'} de ${nomeMes(st.mes)}${lista.length ? `: ${numero(lista.length - nCap)} manuais e ${numero(nCap)} por foto ou print` : ''}. Pagamentos de fatura de cartão não entram, para não contar as compras duas vezes.</p>
-  `;
-
-  contaAte($('#kSaldo'), saldo, `saldo:${st.mes}`, moedaSinal);
-  contaAte($('#kEnt'), ent, `ent:${st.mes}`, moeda);
-  contaAte($('#kSai'), -sai, `sai:${st.mes}`, moeda);
-
-  if (lista.length && !futuro) {
-    const ultimoDia = st.mes === mesAtual ? Number(hoje.slice(8)) : diasNoMes(st.mes);
-    const pontos = [];
-    let acum = 0;
-    for (let d = 1; d <= ultimoDia; d++) {
-      const iso = `${st.mes}-${String(d).padStart(2, '0')}`;
-      const doDia = lista.filter(t => t.data === iso);
-      const mov = arred(doDia.reduce((s, t) => s + t.valor, 0));
-      acum = arred(acum + mov);
-      pontos.push({ iso, saldo: acum, mov, n: doDia.length });
-    }
-    const g = $('#grafSaldo');
-    const chave = `${st.mes}:${lista.length}:${saldo}`;
-    desenharSaldo(g, pontos, { animar: movimento() && st.grafAnt !== chave });
-    st.grafAnt = chave;
-    st.grafPontos = pontos;
-  }
-  const cb = $('#barrasComp');
-  if (cb && cb.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => cb.classList.add('on')));
-  ligarPizzas();
-}
 
 // cores categóricas em ordem fixa (validadas contra fundo branco); verde e vermelho ficam para entrada/saída
 const CORES_PIZZA = ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#6A4CE2', '#0F8FA6'];
@@ -665,50 +549,92 @@ function ligarPizzas() {
 }
 
 
-/** Saídas já agendadas nos próximos 6 meses (parcelas, repetições e lançamentos com data futura). */
-function compromissosHTML() {
-  if (st.mes !== mesISO()) return '';
-  const meses = [1, 2, 3, 4, 5, 6].map(i => somarMes(st.mes, i)).map(m => {
-    const ts = txDoMes(m).filter(t => t.valor < 0);
-    return { m, tot: arred(-ts.reduce((s, t) => s + t.valor, 0)), n: ts.length, parc: ts.filter(t => t.serie_id).length };
-  });
-  if (!meses.some(x => x.tot > 0)) return '';
-  const max = Math.max(...meses.map(x => x.tot)) || 1;
-  const total = arred(meses.reduce((s, x) => s + x.tot, 0));
-  return `<section class="card card-comp">
-    <div class="sec-linha"><h2 class="sec">Já comprometido nos próximos meses</h2><span class="nota sec-tot">${moeda(-total)}</span></div>
-    <div class="cols ${movimento() ? 'anim' : ''}" id="barrasComp">
-      ${meses.map(x => `<button class="col" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(-x.tot)}">
-        <span class="col-val">${x.tot ? compacto(x.tot) : '—'}</span>
-        <span class="col-trilha">${x.tot ? `<span class="col-fill" style="--h:${(x.tot / max * 100).toFixed(1)}%"></span>` : ''}</span>
-        <span class="col-nome">${mesAbrev(Number(x.m.slice(5)))}${x.m.endsWith('-01') ? `<small>/${x.m.slice(2, 4)}</small>` : ''}</span>
-      </button>`).join('')}
-    </div>
-    <p class="nota">Parcelas, repetições e contas já lançadas, em R$. Não inclui o dia a dia.</p>
-  </section>`;
-}
 
 // ------------------------------------------------------------ Painel (visão geral)
 
-const SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const pctTxt = (x, casas = 0) => `${numero(x * 100, casas)}%`;
 const pctSinal = (x, casas = 0) => `${x > 0 ? '+' : ''}${numero(x * 100, casas)}%`;
 const mesRot = k => mesAbrev(Number(k.slice(5)));
-// valor curto para caber na célula do calendário: 950 · 11,4k · 123k · 1,2M
-function curtoCal(v) {
-  const a = Math.abs(v);
-  if (a >= 1e6) return `${numero(v / 1e6, 1)}M`;
-  if (a >= 1e5) return `${numero(Math.round(v / 1e3))}k`;
-  if (a >= 1e3) return `${numero(v / 1e3, 1)}k`;
-  return numero(Math.round(v));
-}
 
-function kpiPainel({ id, rot, val, cls = '', sub = '', est = 'neutro', dica = '' }) {
-  return `<div class="pn-kpi pn-est-${est}" ${id ? `data-kpi="${id}"` : ''}>
+function kpiPainel({ id, rot, val, cls = '', sub = '', est = 'neutro', dica = '', card = false }) {
+  return `<div class="pn-kpi ${card ? 'pn-card' : ''} pn-est-${est}" ${id ? `data-kpi="${id}"` : ''}>
     <div class="pn-kpi-rot"><span class="pn-ponto" aria-hidden="true"></span>${rot}${dica ? `<span class="sr">${esc(dica)}</span>` : ''}</div>
     <div class="pn-kpi-val ${cls}">${val}</div>
     ${sub ? `<div class="pn-kpi-sub">${sub}</div>` : ''}
   </div>`;
+}
+
+/** Resultado do mês em destaque: o saldo grande, entradas e saídas, e quanto das entradas já saiu. */
+function heroResultado(k, T, { futuro, passado }) {
+  const pct = T.ent > 0 ? T.sai / T.ent : null;
+  const msg = !T.n ? 'sem lançamentos no mês'
+    : T.ent <= 0 ? `${moeda(T.sai)} de saídas, sem entradas`
+    : T.saldo >= 0 ? `${futuro ? 'devem sobrar' : passado ? 'sobraram' : 'sobram'} ${pctTxt(T.saldo / T.ent)} das entradas`
+    : `as saídas ${futuro ? 'devem passar' : passado ? 'passaram' : 'passam'} as entradas em ${moeda(-T.saldo)}`;
+  return `<div class="card pn-hero pn-est-${k.est}" data-kpi="resultado">
+    <div class="pn-kpi-rot"><span class="pn-ponto" aria-hidden="true"></span>${k.rot}</div>
+    <div class="pn-hero-topo">
+      <div class="pn-kpi-val pn-hero-val ${k.cls}">${k.val}</div>
+      <div class="pn-hero-msg">${msg}</div>
+    </div>
+    <div class="pn-hero-es">
+      <div class="pn-hero-ent"><span>Entradas</span><b>${moeda(T.ent)}</b></div>
+      <div class="pn-hero-sai"><span>Saídas</span><b>${moeda(T.sai)}</b></div>
+    </div>
+    ${pct !== null ? `<div class="pn-hero-barra" role="img" aria-label="As saídas são ${pctTxt(pct)} das entradas"><span style="width:${Math.min(100, pct * 100).toFixed(1)}%" class="${pct > 1 ? 'passou' : ''}"></span></div>
+    <div class="pn-hero-leg"><span>saídas: ${pctTxt(pct)} das entradas</span><span>${pct > 1 ? `passou ${moeda(T.sai - T.ent)}` : `resta ${moeda(T.ent - T.sai)}`}</span></div>` : ''}
+  </div>`;
+}
+
+/** Indicadores do patrimônio no fim do mês m (patrimônio líquido, reserva, endividamento, rendimento). */
+function kpisPatrimonio(m) {
+  const pat = st.prefs.patrimonio;
+  const ant = somarMes(m, -1);
+  const r = resumoMes(pat.itens, m), rAnt = resumoMes(pat.itens, ant);
+  const res = reserva(pat.itens, m, gastoMedioMensal(m).valor, pat.metaMeses);
+  const endiv = r.ativos > 0 ? r.dividas / r.ativos : r.dividas > 0 ? 1 : null;
+  const apl = resumoAplicado(pat.itens, m);
+  const estRes = res.meses === null ? 'neutro' : res.meses >= pat.metaMeses ? 'ok' : res.meses >= Math.min(3, pat.metaMeses / 2) ? 'lim' : 'crit';
+  const varPat = rAnt.temDados && r.temDados ? arred(r.liquido - rAnt.liquido) : null;
+  return { temDados: r.temDados, kpis: [
+    { id: 'patrimonio', rot: 'Patrimônio líquido', val: r.temDados ? moedaSinal(r.liquido) : '—', cls: r.temDados ? clsValor(r.liquido) : '',
+      sub: !r.temDados ? 'cadastre na aba Patrimônio' : varPat === null ? 'primeiro mês registrado' : `${moedaSinal(varPat)} vs. ${esc(nomeMes(ant).split(' ')[0])}`,
+      est: varPat === null ? 'neutro' : varPat >= 0 ? 'ok' : 'crit' },
+    { id: 'reserva', rot: 'Reserva de emergência', val: res.meses === null ? (res.valor ? moeda(res.valor) : '—') : `${numero(res.meses, 1)} meses`,
+      sub: res.meses === null ? (res.valor ? 'lance os gastos para ver quantos meses cobre' : 'classe "Reserva de emergência" no Patrimônio') : `${moeda(res.valor)} · meta de ${numero(pat.metaMeses)} meses`, est: estRes },
+    { id: 'endividamento', rot: 'Endividamento', val: endiv === null ? '—' : pctTxt(endiv), cls: estadoEndividamento(endiv) === 'crit' ? 'neg' : '',
+      sub: endiv === null ? 'sem dados no Patrimônio' : r.dividas ? `dívidas ${moeda(r.dividas)} sobre ${moeda(r.ativos)} de bens` : 'nenhuma dívida registrada', est: estadoEndividamento(endiv) },
+    { id: 'rentabilidade', rot: 'Rendimento dos investimentos', val: apl ? pctSinal(apl.pct, 1) : '—', cls: apl ? clsValor(apl.ganho) : '',
+      sub: apl ? `${moedaSinal(apl.ganho)} desde a aplicação` : 'informe o valor inicial investido', est: apl ? (apl.ganho >= 0 ? 'ok' : 'crit') : 'neutro' },
+  ] };
+}
+
+/** Painel: quanto saiu em cada cartão e quanto entrou e saiu em dinheiro (débito, Pix, conta) nos lançamentos do mês. */
+function formasHTML(ts, m, { futuro, passado }) {
+  const cs = cartoesDoMes(ts);
+  const ks = chavesCartao();
+  let dEnt = 0, dSai = 0, nD = 0;
+  for (const t of ts) {
+    if (ehEntreContas(t) || ehEstornoCartao(t, ks) || t.pagamento === 'credito') continue;
+    if (t.valor > 0) dEnt += t.valor; else dSai -= t.valor;
+    nD++;
+  }
+  dEnt = arred(dEnt); dSai = arred(dSai);
+  const totCart = arred(cs.reduce((a, c) => a + c.total, 0));
+  const ate = futuro ? 'agendado' : passado ? '' : 'até hoje';
+  return `<section class="card pn-formas" aria-label="Cartões e dinheiro">
+    <div class="sec-linha"><h2 class="sec">Cartões e dinheiro</h2><span class="nota" style="margin:0">${esc(nomeMes(m))}${ate ? ` · ${ate}` : ''}</span></div>
+    <div class="pn-formas-grade">
+      <button class="pn-din" data-acao="pn-dinheiro" aria-label="${esc(`Dinheiro, débito e Pix: entradas ${moeda(dEnt)}, saídas ${moeda(dSai)}`)}">
+        <span class="pn-din-cab"><span class="pn-din-ic" aria-hidden="true">R$</span><span>Dinheiro, débito e Pix</span></span>
+        <span class="pn-din-linha"><span>Entradas</span><b class="pos">${moeda(dEnt)}</b></span>
+        <span class="pn-din-linha"><span>Saídas</span><b class="neg">${moeda(dSai)}</b></span>
+      </button>
+      ${cs.map(c => botaoCartao(c).replace('data-acao="cartao"', 'data-acao="pn-cartao"').replace(/ on"/, '"')).join('')}
+      ${cs.length ? '' : `<button class="cartao cartao-sem pn-cartao-add" data-acao="cartao-novo"><span class="cartao-nome">+ Adicionar cartão</span><span class="cartao-num cartao-txt">para ver o gasto de cada um</span></button>`}
+    </div>
+    <p class="nota">${cs.length ? `Cartões: ${moeda(totCart)} em compras${cs.some(c => c.estornos) ? ', já sem estornos' : ''}. ` : ''}Dinheiro inclui débito, Pix e conta; Pix entre contas suas fica de fora. Toque para ver os lançamentos.</p>
+  </section>`;
 }
 
 function renderPainel() {
@@ -731,8 +657,6 @@ function renderPainel() {
   const pctComp = comp.length && renda.valor > 0 ? totComp / comp.length / renda.valor : null;
   const endiv = r.ativos > 0 ? r.dividas / r.ativos : r.dividas > 0 ? 1 : null;
   const apl = resumoAplicado(pat.itens, m);
-  const serie = serieMensal(st.tx, m, hoje, 12);
-  const evo = evolucao(pat.itens, m, 12);
 
   // ---- KPIs
   const estOrc = totOrc ? estadoOrc(T.sai, totOrc) : 'neutro';
@@ -747,120 +671,25 @@ function renderPainel() {
       sub: proj !== null ? `no ritmo atual, o mês fecha com ${moeda(proj)} de gastos <span class="etq etq-agend">estimado</span>` : `${moeda(T.consumo)} em ${numero(dias)} dias, sem investimentos` },
     { id: 'orcamento', rot: 'Orçamento usado', val: totOrc ? pctTxt(T.sai / totOrc) : '—', cls: estOrc === 'crit' ? 'neg' : '',
       sub: totOrc ? `${moeda(T.sai)} de ${moeda(totOrc)}${T.sai > totOrc ? ` · passou ${moeda(T.sai - totOrc)}` : ` · restam ${moeda(totOrc - T.sai)}`}` : 'defina na aba Orçamento', est: estOrc },
-    { id: 'patrimonio', rot: 'Patrimônio líquido', val: r.temDados ? moedaSinal(r.liquido) : '—', cls: r.temDados ? clsValor(r.liquido) : '',
-      sub: !r.temDados ? 'cadastre na aba Patrimônio' : varPat === null ? 'primeiro mês registrado' : `${moedaSinal(varPat)} vs. ${esc(nomeMes(ant).split(' ')[0])}`,
-      est: varPat === null ? 'neutro' : varPat >= 0 ? 'ok' : 'crit' },
-    { id: 'reserva', rot: 'Reserva de emergência', val: res.meses === null ? (res.valor ? moeda(res.valor) : '—') : `${numero(res.meses, 1)} meses`,
-      sub: res.meses === null ? (res.valor ? 'lance os gastos para ver quantos meses cobre' : 'classe "Reserva de emergência" no Patrimônio') : `${moeda(res.valor)} · meta de ${numero(pat.metaMeses)} meses`, est: estRes },
-    { id: 'endividamento', rot: 'Endividamento', val: endiv === null ? '—' : pctTxt(endiv), cls: estadoEndividamento(endiv) === 'crit' ? 'neg' : '',
-      sub: endiv === null ? 'sem dados no Patrimônio' : r.dividas ? `dívidas ${moeda(r.dividas)} sobre ${moeda(r.ativos)} de bens` : 'nenhuma dívida registrada', est: estadoEndividamento(endiv) },
     { id: 'comprometido', rot: 'Comprometido à frente', val: comp.length ? moeda(totComp) : '—',
       sub: !comp.length ? 'só no mês atual ou futuro' : pctComp !== null ? `${pctTxt(pctComp)} da renda média por mês, nos próximos 6 meses` : 'parcelas e contas dos próximos 6 meses', est: estadoComprometido(pctComp) },
-    { id: 'rentabilidade', rot: 'Rendimento dos investimentos', val: apl ? pctSinal(apl.pct, 1) : '—', cls: apl ? clsValor(apl.ganho) : '',
-      sub: apl ? `${moedaSinal(apl.ganho)} desde a aplicação` : 'informe o valor inicial investido', est: apl ? (apl.ganho >= 0 ? 'ok' : 'crit') : 'neutro' },
     { id: 'credito', rot: 'Compras no crédito', val: T.sai ? pctTxt(T.cred / T.sai) : '—',
       sub: T.sai ? `${moeda(T.cred)} no crédito · ${moeda(T.din)} em dinheiro` : 'sem saídas no mês' },
   ];
   const kpiPor = id => kpis.find(k => k.id === id);
   const grupoMes = ['resultado', 'poupanca', 'dia', 'orcamento', 'credito', 'comprometido'].map(kpiPor);
-  const grupoPat = ['patrimonio', 'reserva', 'endividamento', 'rentabilidade'].map(kpiPor);
   const crit = kpis.filter(k => k.est === 'crit'), lim = kpis.filter(k => k.est === 'lim');
   const nomes = l => l.map(k => k.rot.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' e $1');
-  const alerta = !T.n && !r.temDados ? ['neutro', `Ainda não há dados para ${esc(nomeMes(m))}. Lance entradas e saídas e cadastre seu patrimônio para ver a avaliação completa.`]
+  const alerta = !T.n ? ['neutro', `Ainda não há lançamentos em ${esc(nomeMes(m))}. Lance entradas e saídas para ver a avaliação do mês.`]
     : crit.length ? ['crit', `<b>${numero(crit.length)} ${crit.length === 1 ? 'indicador pede' : 'indicadores pedem'} atenção:</b> ${esc(nomes(crit))}.${lim.length ? ` No limite: ${esc(nomes(lim))}.` : ''}`]
     : lim.length ? ['lim', `<b>No limite:</b> ${esc(nomes(lim))}. Os demais indicadores estão em dia.`]
-    : ['ok', `Todos os indicadores avaliados estão em dia em ${esc(nomeMes(m))}.`];
+    : ['ok', `Todos os indicadores do mês avaliados estão em dia em ${esc(nomeMes(m))}.`];
 
-  // ---- calendário
+  // ---- saldo dia a dia
   const temConta = rAnt.linhas.some(l => l.item.grupo === 'conta');
   const cal = calendario(st.tx, m, hoje, temConta ? rAnt.grupos.conta : 0);
-  if (!st.pnDia || !st.pnDia.startsWith(m)) st.pnDia = corrente ? hoje : '';
-  const celula = d => {
-    const tom = !d.n ? '' : d.mov > 0 ? 'pn-dia-ent' : d.mov < 0 ? 'pn-dia-sai' : '';
-    return `<button class="pn-dia ${tom} ${d.previsto ? 'pn-dia-prev' : ''} ${d.hoje ? 'pn-dia-hoje' : ''} ${d.iso === st.pnDia ? 'pn-dia-sel' : ''}" data-acao="pn-dia" data-iso="${d.iso}"
-      aria-label="${esc(dataLonga(d.iso))}: ${d.n ? `movimento ${moedaSinal(d.mov)}, ` : ''}saldo ${moedaSinal(d.saldo)}${d.previsto ? ' (previsto)' : ''}">
-      <span class="pn-dia-n">${d.dia}</span>
-      <span class="pn-dia-mov ${clsValor(d.mov)}">${d.n ? (d.mov > 0 ? '+' : d.mov < 0 ? '-' : '') + curtoCal(Math.abs(d.mov)) : ''}</span>
-      <span class="pn-dia-saldo ${d.saldo < 0 ? 'neg' : ''}">${curtoCal(d.saldo)}</span>
-    </button>`;
-  };
   const algumPrev = cal.dias.some(d => d.previsto && d.n);
 
-  // ---- composição das entradas (pizza com cores fixas por entidade)
-  let destino = '', pagamento = '';
-  if (T.ent > 0 || T.sai > 0) {
-    const sobra = Math.max(0, T.saldo), falta = Math.max(0, -T.saldo);
-    const fat = [['Gastos', T.consumo, '#F47230'], ['Investido', T.aportes, '#257DE0'], ['Sobrou', sobra, '#00B894']].filter(x => x[1] > 0);
-    destino = `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Para onde foram as entradas</h2><span class="nota sec-tot">${esc(nomeMes(m).split(' ')[0])}</span></div>
-      ${pizzaHTML(fat.map(f => [f[0], f[1]]), 0, { id: 'pzDestino', acao: null, cores: fat.map(f => f[2]), rotulo: 'Destino das entradas' })}
-      ${falta ? `<div class="alerta alerta-crit"><span>As saídas passaram as entradas em <b>${moeda(falta)}</b>: ${futuro ? 'vai sair' : 'saiu'} da reserva ou do saldo em conta.</span></div>` : ''}
-      <p class="nota">Gastos são as saídas sem a categoria Investimentos; o que foi aplicado conta como dinheiro guardado.</p>
-    </section>`;
-    const pags = [['Crédito', T.cred, '#6A4CE2'], ['Dinheiro', T.din, '#F2A600'], ['Sem forma', T.semForma, COR_OUTRAS]].filter(x => x[1] > 0);
-    if (T.sai) pagamento = `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Como você pagou</h2><span class="nota sec-tot">${moeda(T.sai)}</span></div>
-      ${pizzaHTML(pags.map(x => [x[0], x[1]]), 0, { id: 'pzPag', acao: null, cores: pags.map(x => x[2]), rotulo: 'Saídas por forma de pagamento' })}
-      <p class="nota">Saídas de ${esc(nomeMes(m))} por forma de pagamento.</p>
-    </section>`;
-  }
-
-  // ---- ganhos acumulados no ano
-  const ano = Number(m.slice(0, 4));
-  const anos = ganhosPorAno(st.tx, hoje);
-  const gA = anos.find(x => x.ano === ano);
-  let rendAno = null;
-  if (gA) for (const x of gA.mensal) {
-    const mv = movInvestimentos(x.m);
-    const r1 = rendimentoEstimado(pat.itens, x.m, mv.aportes, mv.resgates);
-    if (r1) rendAno = arred((rendAno || 0) + r1.rend);
-  }
-  const totGeral = anos.reduce((acc, x) => ({ ent: arred(acc.ent + x.ent), saldo: arred(acc.saldo + x.saldo) }), { ent: 0, saldo: 0 });
-  const ganhosHTML = gA ? `<section class="card">
-      <div class="sec-linha"><h2 class="sec">Ganhos acumulados em ${ano}</h2>${gA.parcial ? '<span class="nota sec-tot">até hoje</span>' : ''}</div>
-      <div class="pn-kpis pn-kpis-5">${[
-        { id: 'g-ent', rot: 'Ganhos no ano', val: moeda(gA.ent), cls: 'pos', sub: `soma de ${numero(gA.meses)} ${gA.meses === 1 ? 'mês' : 'meses'} · média ${moeda(gA.meses ? gA.ent / gA.meses : 0)} por mês` },
-        { id: 'g-sobra', rot: 'Sobra acumulada', val: moedaSinal(gA.saldo), cls: clsValor(gA.saldo), sub: gA.ent ? `${pctTxt(gA.saldo / gA.ent)} dos ganhos ficaram` : 'sem entradas no ano', est: gA.saldo < 0 ? 'crit' : gA.ent && gA.saldo / gA.ent < 0.1 ? 'lim' : 'ok' },
-        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca) },
-        { id: 'g-rend', rot: 'Rendimento no ano', val: rendAno === null ? '—' : moedaSinal(rendAno), cls: rendAno === null ? '' : clsValor(rendAno), sub: rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
-        { id: 'g-total', rot: 'Ganhos desde o início', val: moeda(totGeral.ent), sub: `${anos.length === 1 ? `só ${anos[0].ano}` : `${anos[0].ano} a ${anos.at(-1).ano}`} · sobra total ${moedaSinal(totGeral.saldo)}` },
-      ].map(kpiPainel).join('')}</div>
-      <div class="pn-ganhos">
-        <div>
-          <h3 class="sub-sec">Ganhos acumulados mês a mês</h3>
-          <div class="graf" id="pnGrafGanhos"></div>
-        </div>
-        <div>
-          <h3 class="sub-sec">Ano a ano</h3>
-          <table class="pn-tab">
-            <thead><tr><th>Ano</th><th>Ganhos</th><th>Saídas</th><th>Sobra</th><th>Guardou</th></tr></thead>
-            <tbody>${anos.slice().reverse().map(x => `<tr class="${x.ano === ano ? 'pn-tab-atual' : ''}"><td>${x.ano}${x.parcial ? '*' : ''}</td><td>${inteiro(x.ent)}</td><td>${inteiro(x.sai)}</td><td class="${clsValor(x.saldo)}">${inteiro(x.saldo, true)}</td><td>${x.taxaPoupanca === null ? '—' : pctTxt(x.taxaPoupanca)}</td></tr>`).join('')}</tbody>
-            ${anos.length > 1 ? `<tfoot><tr><td>Total</td><td>${inteiro(totGeral.ent)}</td><td>${inteiro(totGeral.ent - totGeral.saldo)}</td><td class="${clsValor(totGeral.saldo)}">${inteiro(totGeral.saldo, true)}</td><td>${totGeral.ent ? pctTxt((totGeral.saldo + anos.reduce((s, x) => s + x.aportes, 0)) / totGeral.ent) : '—'}</td></tr></tfoot>` : ''}
-          </table>
-          <p class="nota">Valores em R$, sem centavos. Ganhos são todas as entradas; sobra é entradas menos saídas. Guardou: sobra mais o que foi investido, sobre os ganhos.${gA.parcial ? ' * ano em curso, até hoje.' : ''}</p>
-        </div>
-      </div>
-    </section>` : '';
-
-  // ---- pizzas do ano
-  const tsAno = st.tx.filter(t => t.data.startsWith(`${ano}-`) && t.data <= hoje);
-  const entCat = porCategoria(tsAno, 1), saiCat = porCategoria(tsAno, -1);
-  const origemHTML = entCat.length ? `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">De onde vieram os ganhos</h2><span class="nota sec-tot">${ano}</span></div>
-      ${pizzaHTML(entCat, 0, { id: 'pzOrigem', acao: null, rotulo: `Entradas de ${ano} por categoria` })}
-      <p class="nota">Entradas de ${ano} por categoria${gA?.parcial ? ', até hoje' : ''}.</p>
-    </section>` : '';
-  const gastoAnoHTML = saiCat.length ? `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Gastos do ano por categoria</h2><span class="nota sec-tot">${ano}</span></div>
-      ${pizzaHTML(saiCat, 0, { id: 'pzGastoAno', acao: null, rotulo: `Saídas de ${ano} por categoria` })}
-      <p class="nota">Saídas de ${ano} por categoria${gA?.parcial ? ', até hoje' : ''}. Inclui o que foi aplicado em Investimentos.</p>
-    </section>` : '';
-  const aloc = alocacao(pat.itens, m);
-  const alocHTML = aloc.length ? `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Onde estão os investimentos</h2><span class="nota sec-tot">${moeda(aloc.reduce((s, x) => s + x.valor, 0))}</span></div>
-      ${pizzaHTML(aloc.map(x => [x.classe, x.valor]), 0, { id: 'pzAloc', acao: null, rotulo: 'Investimentos por classe' })}
-      <p class="nota">Por classe, com os valores de ${esc(nomeMes(m))} da aba Patrimônio.</p>
-    </section>` : '';
 
   // ---- gastos por categoria × orçamento
   const porCat = new Map();
@@ -868,82 +697,91 @@ function renderPainel() {
   for (const [c, v] of Object.entries(orc)) if (v > 0 && !porCat.has(c)) porCat.set(c, 0);
   const cats = [...porCat].sort((a, b) => b[1] - a[1]);
   const maxCat = Math.max(1, ...cats.map(([c, v]) => Math.max(v, orc[c] || 0)));
-  const catsHTML = cats.length ? `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Gastos por categoria × orçamento</h2></div>
+  const catsHTML = cats.length ? `<section class="card meia db-par">
+      <div class="sec-linha"><h2 class="sec">Para onde foi o dinheiro</h2><span class="nota sec-tot">${moeda(-T.sai)}</span></div>
       <div class="pn-cats ${movimento() ? 'anim' : ''}" id="pnCats">
         ${cats.map(([c, v]) => {
           const o = orc[c] || 0, e = estadoOrc(v, o);
           return `<button class="pn-cat" data-acao="filtrar-cat" data-cat="${esc(c)}" aria-label="${esc(c)}: ${moeda(v)}${o ? ` de ${moeda(o)} orçados` : ''}">
             <span class="pn-cat-nome">${esc(c)}</span>
             <span class="pn-cat-trilha"><span class="pn-cat-fill pn-orc-${e}" style="--w:${(v / maxCat * 100).toFixed(1)}%"></span>${o ? `<span class="pn-cat-meta" style="left:${(o / maxCat * 100).toFixed(1)}%"></span>` : ''}</span>
-            <span class="pn-cat-val">${moeda(v)}<span class="pn-cat-sub">${o ? `de ${compacto(o)}` : 'sem orçamento'}</span></span>
+            <span class="pn-cat-val">${moeda(v)}<span class="pn-cat-sub">${T.sai ? `${pctTxt(v / T.sai)} · ` : ''}${o ? `de ${compacto(o)}` : 'sem orçamento'}</span></span>
           </button>`;
         }).join('')}
       </div>
-      <div class="pn-legenda"><span><i class="pn-orc-ok"></i>dentro</span><span><i class="pn-orc-lim"></i>acima de 85%</span><span><i class="pn-orc-crit"></i>passou</span><span><i class="pn-meta-i"></i>orçado</span></div>
+      <div class="pn-legenda"><span><i class="pn-orc-ok"></i>dentro do orçamento</span><span><i class="pn-orc-lim"></i>acima de 85%</span><span><i class="pn-orc-crit"></i>passou</span><span><i class="pn-meta-i"></i>orçado</span></div>
+      <p class="nota">Saídas do mês por categoria, da maior para a menor, com a parte de cada uma no total e o orçamento. Toque numa categoria para ver os lançamentos.</p>
     </section>` : '';
+  const agend = corrente ? txDoMes(m).filter(t => t.data > hoje) : [];
+  const nAgend = agend.length, totAgend = arred(agend.reduce((s2, t) => s2 + t.valor, 0));
 
-  const temSerie = serie.some(x => !x.vazio);
+  // ---- KPIs isolados do mês (preenchem as colunas ao lado dos gráficos)
+  const ehGasto = t => t.valor < 0 && !ehEntreContas(t) && t.categoria !== 'Investimentos';
+  const gastosMes = ts.filter(ehGasto);
+  const somaGastos = l => arred(-l.reduce((s2, t) => s2 + t.valor, 0));
+  const totGastosMes = somaGastos(gastosMes);
+  const agrupa = (lista, chave) => { const mp = new Map(); for (const t of lista) mp.set(chave(t), arred((mp.get(chave(t)) || 0) - t.valor)); return [...mp].sort((a, b) => b[1] - a[1]); };
+  const maiorG = gastosMes.reduce((a, t) => (!a || t.valor < a.valor ? t : a), null);
+  const diaTop = agrupa(gastosMes, t => t.data)[0];
+  const nDiaTop = diaTop ? gastosMes.filter(t => t.data === diaTop[0]).length : 0;
+  const SEM = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const semTop = agrupa(gastosMes, t => new Date(`${t.data}T12:00:00`).getDay())[0];
+  const limDia = corrente ? Number(hoje.slice(8)) : 31;
+  const gastosAnt = doMesP(st.tx, ant, hoje).filter(t => ehGasto(t) && Number(t.data.slice(8)) <= limDia);
+  const porCatAnt = new Map(agrupa(gastosAnt, t => t.categoria || 'Outros'));
+  const subiu = agrupa(gastosMes, t => t.categoria || 'Outros').map(([c, v]) => [c, v, arred(v - (porCatAnt.get(c) || 0))]).filter(x => x[2] > 0).sort((a, b) => b[2] - a[2])[0];
+  const credMes = gastosMes.filter(t => t.pagamento === 'credito');
+  const entradasMes = ts.filter(t => t.valor > 0 && !ehEntreContas(t));
+  const maiorE = entradasMes.reduce((a, t) => (!a || t.valor > a.valor ? t : a), null);
+  const quando = corrente ? 'até o mesmo dia' : 'no mês inteiro';
+  const kpisMesA = [
+    { id: 'm-maior', rot: 'Maior gasto do mês', val: maiorG ? moeda(-maiorG.valor) : '—',
+      sub: maiorG ? `${esc(maiorG.descricao || maiorG.categoria)} · ${esc(dataCurta(maiorG.data))} · ${esc(maiorG.categoria || 'Outros')}` : 'sem gastos no mês' },
+    { id: 'm-dia', rot: 'Dia que mais gastou', val: diaTop ? `dia ${Number(diaTop[0].slice(8))}` : '—',
+      sub: diaTop ? `${moeda(diaTop[1])} em ${numero(nDiaTop)} ${nDiaTop === 1 ? 'lançamento' : 'lançamentos'} · ${pctTxt(diaTop[1] / (totGastosMes || 1))} do mês` : 'sem gastos no mês' },
+    { id: 'm-subiu', rot: 'Categoria que mais subiu', val: subiu ? esc(subiu[0]) : '—', cls: subiu ? 'neg' : '',
+      sub: subiu ? `+${moeda(subiu[2])} vs. ${esc(nomeMes(ant).split(' ')[0])} ${quando}` : `nenhuma subiu vs. ${esc(nomeMes(ant).split(' ')[0])}` },
+    { id: 'm-semana', rot: 'Dia da semana com mais gastos', val: semTop ? SEM[semTop[0]] : '—',
+      sub: semTop ? `${moeda(semTop[1])} · ${pctTxt(semTop[1] / (totGastosMes || 1))} dos gastos do mês` : 'sem gastos no mês' },
+  ];
+  const kpisMesB = [
+    { id: 'm-ticket', rot: 'Compra média no cartão', val: credMes.length ? moeda(somaGastos(credMes) / credMes.length) : '—',
+      sub: credMes.length ? `${numero(credMes.length)} ${credMes.length === 1 ? 'compra' : 'compras'} · ${moeda(somaGastos(credMes))} no crédito` : 'sem compras no crédito no mês' },
+    { id: 'm-entrada', rot: 'Maior entrada do mês', val: maiorE ? moeda(maiorE.valor) : '—', cls: maiorE ? 'pos' : '',
+      sub: maiorE ? `${esc(maiorE.descricao || maiorE.categoria)} · ${esc(dataCurta(maiorE.data))}${T.ent ? ` · ${pctTxt(maiorE.valor / T.ent)} das entradas` : ''}` : 'sem entradas no mês' },
+  ];
+  const isol = l => `<div class="db-isolados">${l.map(k => kpiPainel({ ...k, card: true })).join('')}</div>`;
+
   $('#view').innerHTML = `
     ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
     <section class="card">
       <p class="kpi-rot">${esc(comNome(`Sua vida financeira em ${nomeMes(m)}`))}${futuro ? ' <span class="etq etq-agend">agendado</span>' : corrente ? ' até hoje' : ''}</p>
       <div class="alerta alerta-${alerta[0]}" style="margin-top:8px"><span>${alerta[1]}</span></div>
-      <h3 class="sub-sec pn-grupo">O mês</h3>
-      <div class="pn-kpis">${grupoMes.map(kpiPainel).join('')}</div>
-      <h3 class="sub-sec pn-grupo">Patrimônio</h3>
-      <div class="pn-kpis">${grupoPat.map(kpiPainel).join('')}</div>
-      <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; dívidas abaixo de 30% dos bens; parcelas futuras abaixo de 30% da renda.</p>
     </section>
 
-    <div class="pn-parte" id="pnConsultor"></div>
-    <div class="pn-parte" id="pnResumo"></div>
-    <h2 class="pn-titulo">Análises do mês e do ano</h2>
-
-    ${ganhosHTML}
-
-    ${destino}
-    ${origemHTML}
-
-    ${temSerie ? `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Entradas e saídas por mês</h2></div>
-      <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-pos"></i>Entradas</span><span><i class="pn-neg"></i>Saídas</span>${serie.at(-1).parcial ? '<span><i class="pn-leg-parc"></i>mês em curso</span>' : ''}</div>
-      <div class="graf" id="pnGrafES"></div>
-      <p class="nota">Últimos ${numero(serie.length)} ${serie.length === 1 ? 'mês' : 'meses'}${serie.at(-1).parcial ? '; o mês atual vai só até hoje' : ''}. Toque numa barra para ver o resultado do mês.</p>
+    <section class="pn-mes" aria-label="O mês">
+      ${heroResultado(kpiPor('resultado'), T, { futuro, passado: m < atual })}
+      ${formasHTML(ts, m, { futuro, passado: m < atual })}
+      <div class="pn-cards">${grupoMes.slice(1).map(k => kpiPainel({ ...k, card: true })).join('')}</div>
+      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
     </section>
 
-    <section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Taxa de poupança</h2></div>
-      <div class="graf" id="pnGrafPoup"></div>
-      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês. A linha tracejada marca a referência de 20%.${serie.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
-    </section>` : ''}
+    <button type="button" class="cs-abrir" data-acao="consultor-abrir" aria-haspopup="dialog" title="Consultor financeiro: previsão do mês, cortes e próximos meses">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2h5c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3Z"/></svg><span>Consultor</span>
+    </button>
+    <h2 class="pn-titulo">O mês em detalhe</h2>
 
-    ${gastoAnoHTML}
-    ${catsHTML}
+    ${catsHTML ? `${catsHTML}
+    <div class="meia db-par db-coluna">${isol([...kpisMesA, ...kpisMesB])}</div>` : isol([...kpisMesA, ...kpisMesB])}
 
-    ${pagamento}
-    ${alocHTML}
-
-    <section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Calendário: saldo de cada dia</h2></div>
-      <p class="nota" style="margin-top:0">${temConta ? `Parte de <b>${moeda(cal.saldoInicial)}</b>, o saldo em contas de ${esc(nomeMes(ant))} no Patrimônio, e soma as entradas e saídas de cada dia.` : 'Soma as entradas e saídas do mês dia a dia, partindo de zero. Cadastre suas contas no Patrimônio para partir do saldo real.'}</p>
-      <div class="pn-cal-rola"><div class="pn-cal" role="grid" aria-label="Calendário de ${esc(nomeMes(m))}">
-        ${SEMANA.map(s => `<span class="pn-sem" aria-hidden="true">${s}</span>`).join('')}
-        ${'<span></span>'.repeat(cal.offset)}
-        ${cal.dias.map(celula).join('')}
-      </div></div>
-      <div class="pn-legenda"><span><i class="pn-leg-ent"></i>entrou mais</span><span><i class="pn-leg-sai"></i>saiu mais</span>${algumPrev || futuro ? '<span><i class="pn-leg-prev"></i>previsto</span>' : ''}</div>
-      <div id="pnDiaDet"></div>
-      <p class="nota">Em cada dia: o movimento (em cima) e o saldo ao fim do dia (embaixo), resumidos: 11,4k = R$ 11.400. Toque num dia para ver os lançamentos.${algumPrev ? ' Dias depois de hoje somam só o que já está agendado.' : ''}</p>
+    <section class="card ${totComp > 0 ? 'meia db-par' : ''}">
+      <div class="sec-linha"><h2 class="sec">Saldo dia a dia</h2><span class="nota sec-tot">${esc(nomeMes(m).split(' ')[0])}</span></div>
+      ${algumPrev || futuro ? '<div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-leg-prev"></i>tracejado: previsto (só o que já está agendado)</span></div>' : ''}
+      <div class="graf" id="pnGrafDia"></div>
+      <p class="nota">${temConta ? `Parte de <b>${moeda(cal.saldoInicial)}</b>, o saldo em contas de ${esc(nomeMes(ant))} no Patrimônio,` : 'Parte de zero (cadastre suas contas no Patrimônio para partir do saldo real)'} e soma as entradas e saídas de cada dia. Ponto mais baixo: dia ${cal.dias.reduce((a, d) => d.saldo < a.saldo ? d : a, cal.dias[0]).dia}. Toque na linha para ver o dia.${nAgend ? ` Ainda agendado até o fim do mês: <b class="${clsValor(totAgend)}">${moedaSinal(totAgend)}</b> em ${numero(nAgend)} ${nAgend === 1 ? 'lançamento' : 'lançamentos'}. <button class="link" data-acao="ver-agendados">Ver</button>` : ''}</p>
     </section>
 
-    ${evo.length > 1 ? `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Evolução do patrimônio líquido</h2></div>
-      <div class="graf" id="pnGrafPat"></div>
-      <p class="nota">Bens e investimentos menos dívidas, pelo que foi informado na aba Patrimônio.</p>
-    </section>` : ''}
-
-    ${totComp > 0 ? `<section class="card meia">
+    ${totComp > 0 ? `<section class="card meia db-par">
       <div class="sec-linha"><h2 class="sec">Compromissos dos próximos meses</h2></div>
       <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-leg-prev"></i>previsto (parcelas e contas agendadas)</span>${renda.valor ? '<span><i class="pn-leg-ref"></i>renda média</span>' : ''}</div>
       <div class="graf" id="pnGrafComp"></div>
@@ -953,42 +791,26 @@ function renderPainel() {
     <p class="nota" style="padding:0 4px">Calculado com ${numero(T.n)} ${T.n === 1 ? 'lançamento' : 'lançamentos'} de ${esc(nomeMes(m))}${corrente ? ' até hoje' : ''} e com os valores da aba Patrimônio. O painel não sabe o saldo do banco: ele usa o que foi lançado e informado aqui.</p>
   `;
 
-  renderDiaPainel();
-  renderResumo($('#pnResumo'));
-  renderConsultor($('#pnConsultor'), temConta ? rAnt.grupos.conta : null);
+  st.csSaldo = temConta ? rAnt.grupos.conta : null;
+  if ($('#dlgConsultor').open) renderConsultor($('#csCorpo'), st.csSaldo);
 
   // gráficos: desenhados agora e de novo quando a largura muda
   const animar = movimento() && st.pnAnimado !== m;
   st.pnAnimado = m;
   st.pnDesenhar = (anim = false) => {
-    const g1 = $('#pnGrafES');
-    if (g1) desenharBarras(g1, {
-      rotulos: serie.map(x => mesRot(x.m)),
-      series: [{ nome: 'Entradas', cls: 'pos', valores: serie.map(x => x.ent) }, { nome: 'Saídas', cls: 'neg', valores: serie.map(x => x.sai) }],
-      parcial: serie.map(x => x.parcial), animar: anim,
-      aria: `Entradas e saídas dos últimos ${serie.length} meses`,
-      tip: i => { const x = serie[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Entradas <span class="pos">${moeda(x.ent)}</span> · saídas <span class="neg">${moeda(x.sai)}</span><br>Resultado <span class="${clsValor(x.saldo)}">${moedaSinal(x.saldo)}</span>`; },
-    });
-    const g2 = $('#pnGrafPoup');
-    if (g2) desenharLinha(g2, {
-      rotulos: serie.map(x => mesRot(x.m)),
-      valores: serie.map(x => (x.taxaPoupanca === null ? null : Math.round(x.taxaPoupanca * 1000) / 10)),
-      ref: { valor: 20, rotulo: 'referência 20%' }, ultimoParcial: serie.at(-1).parcial, animar: anim,
-      fmtEixo: v => `${numero(v)}%`, fmtFim: v => `${v > 0 ? '+' : ''}${numero(v, 1)}%`,
-      aria: 'Taxa de poupança por mês',
-      tip: i => { const x = serie[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Poupou <span class="${clsValor(x.poupanca)}">${moedaSinal(x.poupanca)}</span> de ${moeda(x.ent)} que entraram`; },
-    });
-    const g3 = $('#pnGrafPat');
+    const g3 = $('#pnGrafDia');
+    const iHoje = cal.dias.findIndex(d => d.previsto);
+    const iMin = cal.dias.reduce((a, d, i) => d.saldo < cal.dias[a].saldo ? i : a, 0);
     if (g3) desenharLinha(g3, {
-      rotulos: evo.map(x => mesRot(x.m)), valores: evo.map(x => x.liquido), animar: anim,
-      fmtEixo: compacto, fmtFim: moedaSinal, aria: 'Evolução do patrimônio líquido',
-      tip: i => { const x = evo[i]; const d = i ? arred(x.liquido - evo[i - 1].liquido) : null; return `<b>${esc(nomeMes(x.m))}</b><br>Líquido <span class="${clsValor(x.liquido)}">${moedaSinal(x.liquido)}</span>${d !== null ? `<br>No mês: <span class="${clsValor(d)}">${moedaSinal(d)}</span>` : ''}`; },
-    });
-    const g5 = $('#pnGrafGanhos');
-    if (g5 && gA) desenharLinha(g5, {
-      rotulos: gA.mensal.map(x => mesRot(x.m)), valores: gA.mensal.map(x => x.acumEnt), animar: anim, incluirZero: true,
-      ultimoParcial: gA.mensal.at(-1).parcial, fmtEixo: compacto, fmtFim: moeda, aria: `Ganhos acumulados em ${ano}`,
-      tip: i => { const x = gA.mensal[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Ganhos no mês <span class="pos">${moeda(x.ent)}</span><br>Acumulado no ano <b>${moeda(x.acumEnt)}</b><br>Sobra acumulada <span class="${clsValor(x.acumSaldo)}">${moedaSinal(x.acumSaldo)}</span>`; },
+      rotulos: cal.dias.map(d => String(d.dia)), valores: cal.dias.map(d => d.saldo), incluirZero: true, animar: anim, semPontos: true,
+      previstoDesde: iHoje > 0 ? iHoje - 1 : iHoje === 0 ? 0 : null,
+      marca: { i: iMin, rotulo: `dia ${cal.dias[iMin].dia}` },
+      fmtEixo: compacto, fmtFim: moedaSinal, aria: `Saldo dia a dia em ${nomeMes(m)}`,
+      tip: i => {
+        const d = cal.dias[i];
+        const doDia = st.tx.filter(t => t.data === d.iso);
+        return `<b>${esc(dataLonga(d.iso))}</b>${d.previsto ? ' · previsto' : ''}<br>Saldo <span class="${clsValor(d.saldo)}">${moedaSinal(d.saldo)}</span>${d.n ? ` · no dia <span class="${clsValor(d.mov)}">${moedaSinal(d.mov)}</span>` : ''}${doDia.slice(0, 3).map(t => `<br>${esc(t.descricao || t.categoria)} <span class="${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>`).join('')}${doDia.length > 3 ? `<br>+ ${numero(doDia.length - 3)}` : ''}`;
+      },
     });
     const g4 = $('#pnGrafComp');
     if (g4) desenharBarras(g4, {
@@ -1014,6 +836,77 @@ function saldoConsolidado(m) {
   return { contas, investimentos: inv, total: arred(contas + inv), liquido: r.liquido, temDados: r.linhas.some(l => l.item.grupo === 'conta' || l.item.grupo === 'investimento') };
 }
 
+/**
+ * Ganhos acumulados no ano (KPIs, gráfico mês a mês e tabela ano a ano). Desde a 2.39 fica no Dashboard.
+ * Devolve o HTML do card e a função que desenha o gráfico.
+ */
+function ganhosAno(ano, hoje) {
+  const pat = st.prefs.patrimonio;
+  const anos = ganhosPorAno(st.tx, hoje);
+  const gA = anos.find(x => x.ano === ano);
+  let rendAno = null;
+  if (gA) for (const x of gA.mensal) {
+    const mv = movInvestimentos(x.m);
+    const r1 = rendimentoEstimado(pat.itens, x.m, mv.aportes, mv.resgates);
+    if (r1) rendAno = arred((rendAno || 0) + r1.rend);
+  }
+  const totGeral = anos.reduce((acc, x) => ({ ent: arred(acc.ent + x.ent), saldo: arred(acc.saldo + x.saldo) }), { ent: 0, saldo: 0 });
+  const ganhosHTML = gA ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Ganhos acumulados em ${ano}</h2>${gA.parcial ? '<span class="nota sec-tot">até hoje</span>' : ''}</div>
+      <div class="pn-kpis pn-kpis-5">${[
+        { id: 'g-ent', rot: 'Ganhos no ano', val: moeda(gA.ent), cls: 'pos', sub: `soma de ${numero(gA.meses)} ${gA.meses === 1 ? 'mês' : 'meses'} · média ${moeda(gA.meses ? gA.ent / gA.meses : 0)} por mês` },
+        { id: 'g-sobra', rot: 'Sobra acumulada', val: moedaSinal(gA.saldo), cls: clsValor(gA.saldo), sub: gA.ent ? `${pctTxt(gA.saldo / gA.ent)} dos ganhos ficaram` : 'sem entradas no ano', est: gA.saldo < 0 ? 'crit' : gA.ent && gA.saldo / gA.ent < 0.1 ? 'lim' : 'ok' },
+        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca) },
+        { id: 'g-rend', rot: 'Rendimento no ano', val: rendAno === null ? '—' : moedaSinal(rendAno), cls: rendAno === null ? '' : clsValor(rendAno), sub: rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
+        { id: 'g-total', rot: 'Ganhos desde o início', val: moeda(totGeral.ent), sub: `${anos.length === 1 ? `só ${anos[0].ano}` : `${anos[0].ano} a ${anos.at(-1).ano}`} · sobra total ${moedaSinal(totGeral.saldo)}` },
+      ].map(kpiPainel).join('')}</div>
+      <div class="pn-ganhos">
+        <div>
+          <h3 class="sub-sec">Ganhos acumulados mês a mês</h3>
+          <div class="graf" id="dbGrafGanhos"></div>
+        </div>
+        <div>
+          <h3 class="sub-sec">Ano a ano</h3>
+          <table class="pn-tab">
+            <thead><tr><th>Ano</th><th>Ganhos</th><th>Saídas</th><th>Sobra</th><th>Guardou</th></tr></thead>
+            <tbody>${anos.slice().reverse().map(x => `<tr class="${x.ano === ano ? 'pn-tab-atual' : ''}"><td>${x.ano}${x.parcial ? '*' : ''}</td><td>${inteiro(x.ent)}</td><td>${inteiro(x.sai)}</td><td class="${clsValor(x.saldo)}">${inteiro(x.saldo, true)}</td><td>${x.taxaPoupanca === null ? '—' : pctTxt(x.taxaPoupanca)}</td></tr>`).join('')}</tbody>
+            ${anos.length > 1 ? `<tfoot><tr><td>Total</td><td>${inteiro(totGeral.ent)}</td><td>${inteiro(totGeral.ent - totGeral.saldo)}</td><td class="${clsValor(totGeral.saldo)}">${inteiro(totGeral.saldo, true)}</td><td>${totGeral.ent ? pctTxt((totGeral.saldo + anos.reduce((s, x) => s + x.aportes, 0)) / totGeral.ent) : '—'}</td></tr></tfoot>` : ''}
+          </table>
+          <p class="nota">Valores em R$, sem centavos. Ganhos são todas as entradas; sobra é entradas menos saídas. Guardou: sobra mais o que foi investido, sobre os ganhos.${gA.parcial ? ' * ano em curso, até hoje.' : ''}</p>
+        </div>
+      </div>
+    </section>` : '';
+  const desenhar = (anim = false) => {
+    const g = $('#dbGrafGanhos');
+    if (g && gA) desenharLinha(g, {
+      rotulos: gA.mensal.map(x => mesRot(x.m)), valores: gA.mensal.map(x => x.acumEnt), animar: anim, incluirZero: true,
+      ultimoParcial: gA.mensal.at(-1).parcial, fmtEixo: compacto, fmtFim: moeda, aria: `Ganhos acumulados em ${ano}`,
+      tip: i => { const x = gA.mensal[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Ganhos no mês <span class="pos">${moeda(x.ent)}</span><br>Acumulado no ano <b>${moeda(x.acumEnt)}</b><br>Sobra acumulada <span class="${clsValor(x.acumSaldo)}">${moedaSinal(x.acumSaldo)}</span>`; },
+    });
+  };
+  const tabelaHTML = anos.length ? `<section class="card meia db-anos">
+      <div class="sec-linha"><h2 class="sec">Ano a ano</h2></div>
+      <table class="pn-tab">
+        <thead><tr><th>Ano</th><th>Ganhos</th><th>Saídas</th><th>Sobra</th><th>Guardou</th></tr></thead>
+        <tbody>${anos.slice().reverse().map(x => `<tr class="${x.ano === ano ? 'pn-tab-atual' : ''}"><td>${x.ano}${x.parcial ? '*' : ''}</td><td>${inteiro(x.ent)}</td><td>${inteiro(x.sai)}</td><td class="${clsValor(x.saldo)}">${inteiro(x.saldo, true)}</td><td>${x.taxaPoupanca === null ? '—' : pctTxt(x.taxaPoupanca)}</td></tr>`).join('')}</tbody>
+        ${anos.length > 1 ? `<tfoot><tr><td>Total</td><td>${inteiro(totGeral.ent)}</td><td>${inteiro(totGeral.ent - totGeral.saldo)}</td><td class="${clsValor(totGeral.saldo)}">${inteiro(totGeral.saldo, true)}</td><td>${totGeral.ent ? pctTxt((totGeral.saldo + anos.reduce((s, x) => s + x.aportes, 0)) / totGeral.ent) : '—'}</td></tr></tfoot>` : ''}
+      </table>
+      <p class="nota">Valores em R$, sem centavos. Ganhos são todas as entradas; sobra é entradas menos saídas. Guardou: sobra mais o que foi investido, sobre os ganhos.${anos.some(x => x.parcial) ? ' * ano em curso, até hoje.' : ''}${anos.length > 1 ? ` Desde o início: ${moeda(totGeral.ent)} de ganhos.` : ''}</p>
+    </section>` : '';
+  return { html: ganhosHTML, desenhar, gA, rendAno, tabelaHTML };
+}
+
+/** Barras horizontais por categoria (as 8 maiores + Outras), com valor e parte no total. */
+function barrasCat(itens, cls, max = 8) {
+  const lista = itens.length > max + 1 ? [...itens.slice(0, max), [`Outras (${itens.length - max})`, arred(itens.slice(max).reduce((s, [, v]) => s + v, 0))]] : itens;
+  const tot = lista.reduce((s, [, v]) => s + v, 0) || 1, maior = Math.max(1, ...lista.map(([, v]) => v));
+  return `<div class="pn-cats">${lista.map(([c, v]) => `<div class="pn-cat db-cat" aria-label="${esc(c)}: ${moeda(v)}, ${pctTxt(v / tot)}">
+      <span class="pn-cat-nome">${esc(c)}</span>
+      <span class="pn-cat-trilha"><span class="pn-cat-fill ${cls}" style="--w:${(v / maior * 100).toFixed(1)}%"></span></span>
+      <span class="pn-cat-val">${moeda(v)}<span class="pn-cat-sub">${pctTxt(v / tot)}</span></span>
+    </div>`).join('')}</div>`;
+}
+
 function renderDashboard() {
   const hoje = hojeISO();
   const anos = anosDisponiveis(st.tx, hoje);
@@ -1026,21 +919,50 @@ function renderDashboard() {
   const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
   const periodo = nM ? `${plural(nM, 'mês', 'meses')}${corrente ? ', até hoje' : ''}` : 'sem lançamentos';
   const estOrc = R.orcamento ? (R.orcamento.pct > 1 ? 'crit' : R.orcamento.pct >= 0.85 ? 'lim' : 'ok') : 'neutro';
+  const ganhos = ganhosAno(ano, hoje), gA = ganhos.gA;
   const kpis = [
     { id: 'd-ent', rot: 'Entradas no ano', val: moeda(T.ent), cls: 'pos', sub: R.medias ? `média ${moeda(R.medias.ent)}/mês · ${periodo}` : periodo },
     { id: 'd-sai', rot: 'Saídas no ano', val: moeda(-T.sai), cls: T.sai ? 'neg' : '', sub: R.medias ? `média ${moeda(R.medias.sai)}/mês · ${periodo}` : periodo },
-    { id: 'd-saldo', rot: 'Saldo atual consolidado', val: sal.temDados ? moeda(sal.total) : '—', cls: sal.temDados ? clsValor(sal.total) : '',
-      sub: sal.temDados ? `contas ${moeda(sal.contas)} · investimentos ${moeda(sal.investimentos)} · ${esc(nomeMes(R.ultimo))}` : 'cadastre contas e investimentos no Patrimônio' },
-    { id: 'd-fluxo', rot: 'Balanço mensal (fluxo líquido)', val: R.medias ? moedaSinal(R.medias.saldo) : '—', cls: R.medias ? clsValor(R.medias.saldo) : '',
-      sub: `média por mês · no ano ${moedaSinal(T.saldo)}`, est: !nM ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
+    { id: 'd-fluxo', rot: 'Sobra do ano', val: moedaSinal(T.saldo), cls: clsValor(T.saldo),
+      sub: `${R.medias ? `média ${moedaSinal(R.medias.saldo)}/mês` : periodo}${T.ent ? ` · ${pctTxt(T.saldo / T.ent)} das entradas ficaram` : ''}`, est: !nM ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
     { id: 'd-poup', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
       sub: T.taxaPoupanca === null ? 'sem entradas no ano' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
-    { id: 'd-dia', rot: 'Gasto médio por dia', val: R.gastoDia === null ? '—' : moeda(R.gastoDia), sub: R.gastoDia === null ? 'sem gastos' : `${moeda(T.consumo)} em ${numero(R.dias)} dias, sem investimentos` },
+    { id: 'd-inv', rot: 'Investido no ano', val: gA ? moeda(gA.aportes) : '—', sub: 'aplicado na categoria Investimentos' },
+    { id: 'd-rend', rot: 'Rendimento no ano', val: ganhos.rendAno === null ? '—' : moedaSinal(ganhos.rendAno), cls: ganhos.rendAno === null ? '' : clsValor(ganhos.rendAno),
+      sub: ganhos.rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
+    { id: 'd-saldo', rot: 'Saldo atual consolidado', val: sal.temDados ? moeda(sal.total) : '—', cls: sal.temDados ? clsValor(sal.total) : '',
+      sub: sal.temDados ? `contas ${moeda(sal.contas)} · investimentos ${moeda(sal.investimentos)} · ${esc(nomeMes(R.ultimo))}` : 'cadastre contas e investimentos no Patrimônio' },
     { id: 'd-orc', rot: 'Orçamento usado', val: R.orcamento ? pctTxt(R.orcamento.pct) : '—', cls: estOrc === 'crit' ? 'neg' : '', est: estOrc,
       sub: R.orcamento ? `${moeda(R.orcamento.usado)} de ${moeda(R.orcamento.orcado)} nos meses do ano` : 'defina na aba Orçamento' },
-    { id: 'd-cred', rot: 'Compras no crédito', val: R.credito ? pctTxt(R.credito.pct) : '—', sub: R.credito ? `${moeda(R.credito.valor)} no crédito · ${moeda(T.din)} em dinheiro` : 'sem saídas' },
   ];
   const meses = R.meses.filter(x => x.decorrido);
+  const serieP = serieMensal(st.tx, corrente ? hoje.slice(0, 7) : `${ano}-12`, hoje, 12).filter(x => x.m.startsWith(`${ano}-`) && !x.vazio);
+  const tsAno = st.tx.filter(t => t.data.startsWith(`${ano}-`) && t.data <= hoje);
+  const entCat = porCategoria(tsAno, 1), saiCat = porCategoria(tsAno, -1);
+  // ---- KPIs isolados (preenchem as colunas ao lado dos gráficos)
+  const saidasAno = tsAno.filter(t => t.valor < 0 && !ehEntreContas(t));
+  const gastosAno = saidasAno.filter(t => t.categoria !== 'Investimentos');
+  const somaPor = (lista, chave) => { const mp = new Map(); for (const t of lista) mp.set(chave(t), arred((mp.get(chave(t)) || 0) - t.valor)); return [...mp].sort((a, b) => b[1] - a[1]); };
+  const cred = gastosAno.filter(t => t.pagamento === 'credito'), totCred = arred(-cred.reduce((s2, t) => s2 + t.valor, 0));
+  const diaCred = somaPor(cred, t => Number(t.data.slice(8)))[0];
+  const SEMANA_LONGA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const totGastos = arred(-gastosAno.reduce((s2, t) => s2 + t.valor, 0));
+  const diaSem = somaPor(gastosAno, t => new Date(`${t.data}T12:00:00`).getDay())[0];
+  const maiorGasto = gastosAno.reduce((a, t) => (!a || t.valor < a.valor ? t : a), null);
+  const mesMaior = meses.filter(x => x.sai > 0).reduce((a, x) => (!a || x.sai > a.sai ? x : a), null);
+  const kpiIsolado = k => kpiPainel({ ...k, card: true });
+  const kpisA = [
+    { id: 'd-diacred', rot: 'Dia do mês com mais gastos no cartão', val: diaCred ? `dia ${diaCred[0]}` : '—',
+      sub: diaCred ? `${moeda(diaCred[1])} no ano · ${pctTxt(diaCred[1] / (totCred || 1))} das compras no crédito` : 'sem compras no crédito no ano' },
+    { id: 'd-mesmaior', rot: 'Mês que mais saiu dinheiro', val: mesMaior ? esc(nomeMes(mesMaior.m).split(' ')[0]) : '—',
+      sub: mesMaior ? `${moeda(mesMaior.sai)} de saídas${R.medias ? ` · média ${moeda(R.medias.sai)}/mês` : ''}` : 'sem saídas no ano' },
+  ];
+  const kpisB = [
+    { id: 'd-maior', rot: 'Maior gasto do ano', val: maiorGasto ? moeda(-maiorGasto.valor) : '—',
+      sub: maiorGasto ? `${esc(maiorGasto.descricao || maiorGasto.categoria)} · ${esc(dataCurta(maiorGasto.data))} · ${esc(maiorGasto.categoria || 'Outros')}` : 'sem gastos no ano' },
+    { id: 'd-diasem', rot: 'Dia da semana com mais gastos', val: diaSem ? SEMANA_LONGA[diaSem[0]] : '—',
+      sub: diaSem ? `${moeda(diaSem[1])} no ano · ${pctTxt(diaSem[1] / (totGastos || 1))} dos gastos` : 'sem gastos no ano' },
+  ];
   const pctMeta = b => numero(V.regra.pct[b]);
   const barra = x => `<div class="db-barra" aria-hidden="true"><span class="db-barra-val db-${x.est}" style="width:${Math.min(100, x.pct * 100).toFixed(1)}%"></span><i class="db-barra-meta" style="left:${Math.min(100, x.meta * 100)}%"></i></div>`;
   $('#view').innerHTML = `
@@ -1071,6 +993,32 @@ function renderDashboard() {
         ${meses.length ? `<tfoot><tr><td>Total</td><td>${inteiro(T.ent)}</td><td>${inteiro(-T.sai, true)}</td><td class="${clsValor(T.saldo)}">${inteiro(T.saldo, true)}</td></tr></tfoot>` : ''}</table></details>
       <p class="nota">Em R$, sem centavos. Fluxo líquido: entradas menos saídas.${meses.some(x => x.parcial) ? ' * mês em curso, até hoje.' : ''}</p>
     </section>
+
+    ${serieP.length ? `<section class="card meia db-par">
+      <div class="sec-linha"><h2 class="sec">Taxa de poupança</h2><span class="nota sec-tot">${ano}</span></div>
+      <div class="graf" id="dbGrafPoup"></div>
+      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês de ${ano}. A linha tracejada marca a referência de 20%.${serieP.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
+    </section>` : ''}
+
+    <div class="meia db-par db-coluna">
+      ${ganhos.tabelaHTML.replace('card meia', 'card')}
+      <div class="db-isolados">${kpisA.map(kpiIsolado).join('')}</div>
+    </div>
+
+    <div class="meia db-par db-coluna">
+      ${entCat.length ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">De onde vieram os ganhos</h2><span class="nota sec-tot">${moeda(T.ent)}</span></div>
+      ${barrasCat(entCat, 'db-fill-ent')}
+      <p class="nota">Entradas de ${ano} por categoria${corrente ? ', até hoje' : ''}, com a parte de cada uma no total.</p>
+    </section>` : ''}
+      <div class="db-isolados">${kpisB.map(kpiIsolado).join('')}</div>
+    </div>
+
+    ${saiCat.length ? `<section class="card meia db-par">
+      <div class="sec-linha"><h2 class="sec">Para onde foi o dinheiro no ano</h2><span class="nota sec-tot">${moeda(-arred(saiCat.reduce((s2, [, v]) => s2 + v, 0)))}</span></div>
+      ${barrasCat(saiCat, 'db-fill-sai')}
+      <p class="nota">Saídas de ${ano} por categoria${corrente ? ', até hoje' : ''}. Inclui o que foi aplicado em Investimentos.</p>
+    </section>` : ''}
 
     <section class="card db-503020">
       <div class="sec-linha"><h2 class="sec">Análise vertical das despesas · regra ${pctMeta('nec')}/${pctMeta('des')}/${pctMeta('obj')}</h2><span class="nota sec-tot">${V.baseRenda ? `sobre a renda de ${moeda(V.renda)}` : 'sem entradas: sobre as despesas'}</span></div>
@@ -1113,6 +1061,15 @@ function renderDashboard() {
       parcial: meses.map(x => x.parcial), animar: anim, aria: `Entradas e saídas de cada mês de ${ano}`,
       tip: i => { const x = meses[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Entradas <span class="pos">${moeda(x.ent)}</span> · saídas <span class="neg">${moeda(x.sai)}</span><br>Fluxo líquido <span class="${clsValor(x.saldo)}">${moedaSinal(x.saldo)}</span>`; },
     });
+    const g3 = $('#dbGrafPoup');
+    if (g3) desenharLinha(g3, {
+      rotulos: serieP.map(x => NOMES_MES[Number(x.m.slice(5)) - 1]),
+      valores: serieP.map(x => (x.taxaPoupanca === null ? null : Math.round(x.taxaPoupanca * 1000) / 10)),
+      ref: { valor: 20, rotulo: 'referência 20%' }, ultimoParcial: serieP.at(-1).parcial, animar: anim,
+      fmtEixo: v => `${numero(v)}%`, fmtFim: v => `${v > 0 ? '+' : ''}${numero(v, 1)}%`,
+      aria: `Taxa de poupança por mês em ${ano}`,
+      tip: i => { const x = serieP[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Poupou <span class="${clsValor(x.poupanca)}">${moedaSinal(x.poupanca)}</span> de ${moeda(x.ent)} que entraram`; },
+    });
   };
   st.dbDesenhar(animar);
 
@@ -1140,13 +1097,10 @@ function renderDashboard() {
 
 // ------------------------------------------------------------ Consultor (previsão de caixa)
 
-const LS_CORTE = 'fin:corte:v1';
-const lerCortes = () => { try { return new Set(JSON.parse(localStorage.getItem(LS_CORTE) || '[]')); } catch { return new Set(); } };
-const gravarCortes = s => { try { localStorage.setItem(LS_CORTE, JSON.stringify([...s])); } catch { /* sem espaço */ } };
 const mesCurto = m => nomeMes(m).split(' ')[0];
 
 /**
- * Consultor: como o mês deve fechar (por item), o dia em que o caixa aperta, o que dá para cortar, os próximos 3 meses,
+ * Consultor: como o mês deve fechar (por item), o dia em que o caixa aperta, os próximos 3 meses,
  * as parcelas em aberto e o quanto a previsão acertou nos últimos meses. Os cálculos estão em consultor.js.
  */
 function renderConsultor(alvo, saldoInicial = null) {
@@ -1162,10 +1116,7 @@ function renderConsultor(alvo, saldoInicial = null) {
   const nMeses = p.meses.length;
   const semHist = !nMeses;
   const aperto = diaQueAperta(p, { saldoInicial: corrente || futuro ? saldoInicial : null, vencimento: VENC_PADRAO });
-  const corteL = listaCorte(p);
-  const marcados = lerCortes();
-  const cortados = arred(corteL.filter(c => marcados.has(c.chave)).reduce((s, c) => s + c.valor, 0));
-  const exc = excesso(p, corteL);
+  const cortados = 0; // a lista "O que dá para cortar" saiu na 2.39; sem cenário "com corte"
   const parcs = parcelasAbertas(st.tx, passado ? `${m}-31` : hoje);
   const prox = corrente ? proximosMeses(st.tx, m, p, { cortados, ...op }) : [];
   const afer = corrente && p.corte > 0 ? afericao(st.tx, m, p.corte, op) : [];
@@ -1186,10 +1137,6 @@ function renderConsultor(alvo, saldoInicial = null) {
     conselhos.push(['crit', `As parcelas levam <b>${pctTxt(pctComp)}</b> das entradas do mês (${moeda(p.saidas.comprometido)}). Ainda faltam ${moeda(totParc)} em ${plural(parcs.length, 'compra parcelada', 'compras parceladas')}: é aí que está o aperto, e cortar assinaturas não resolve sozinho.`]);
   } else if (pior && !semHist) {
     conselhos.push(['lim', `O que mais passa do normal é <b>${esc(pior.categoria)}</b>: ${moeda(pior.previsto)} ${passado ? 'no mês' : 'previstos'} contra ${moeda(pior.normal)} de costume (<span class="neg">${moedaSinal(-pior.desvio)}</span>).`]);
-  }
-  if (corteL.length) {
-    const maior = corteL.find(c => !c.seguro) || corteL[0];
-    conselhos.push(['neutro', `Maior corte possível: <b>${esc(maior.descricao)}</b>, ${moeda(maior.valor)} por mês. Tudo o que se resolve cancelando soma ${moeda(exc.cancelavel)} por mês${exc.total > 0 && exc.vezes ? `; o gasto acima do normal (${moeda(exc.total)}) é ${numero(exc.vezes, 1)} vez${exc.vezes >= 2 ? 'es' : ''} isso` : ''}.`]);
   }
   if (!passado && aperto.estado !== 'folgado') {
     const faixa = `entre os dias ${aperto.faixa[0]} e ${aperto.faixa[1]}`;
@@ -1232,14 +1179,6 @@ function renderConsultor(alvo, saldoInicial = null) {
       <p class="nota">${aperto.temSaldo ? `Parte do saldo em contas informado no Patrimônio (${moeda(saldoInicial)}).` : 'Sem o saldo das contas, a linha é a <b>variação desde o dia 1</b>, não o saldo do banco.'} Ponto mais baixo: dia ${aperto.pior.dia} (${moedaSinal(aperto.pior.valor)}), faixa dos dias ${aperto.faixa[0]} a ${aperto.faixa[1]}. Só entra o caixa: o cartão sai pela fatura no dia ${aperto.vencimento} (vencimento considerado), e o dia a dia previsto é diluído nos dias que faltam. Transferências e aplicações não entram.</p>
     </section>`;
 
-  const corteHTML = `<section class="card meia">
-      <div class="sec-linha"><h2 class="sec">O que dá para cortar</h2>${corteL.length ? `<span class="nota sec-tot">${moeda(exc.cancelavel)}/mês</span>` : ''}</div>
-      ${corteL.length ? `<ul class="cs-corte">${corteL.map(c => `<li><label><input type="checkbox" data-corte="${esc(c.chave)}" ${marcados.has(c.chave) ? 'checked' : ''}><span class="cs-corte-desc">${esc(c.descricao)}<small>${esc(c.categoria)}${c.credito ? ' · cartão' : ''} · ${plural(c.meses, 'mês', 'meses')} seguidos${c.seguro ? ' · seguro: pense antes de cancelar' : ''}</small></span><b>${moeda(c.valor)}</b></label></li>`).join('')}</ul>
-        <p class="nota">Marcados: <b>${moeda(cortados)}</b> por mês${prox.length ? ', descontados no cenário "com corte" dos próximos meses' : ''}. Só entra o que se resolve cancelando (assinaturas, lazer, seguros) e se repetiu em pelo menos 2 dos 3 últimos meses. Quem marca é você; nada é cancelado aqui.</p>`
-      : '<p class="vazio">Nenhuma assinatura, lazer ou seguro se repetiu nos últimos meses.</p>'}
-      ${exc.total > 0 ? `<div class="cs-exc"><b>Gasto acima do normal: ${moeda(exc.total)}</b>${exc.vezes ? `, ${numero(exc.vezes, 1)} vez${exc.vezes >= 2 ? 'es' : ''} tudo o que dá para cancelar` : ''}. ${esc(exc.itens.slice(0, 3).map(x => `${x.categoria} +${inteiro(x.valor)}`).join(' · '))}</div>` : ''}
-    </section>`;
-
   const proxHTML = prox.length ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Próximos 3 meses</h2></div>
       <table class="pn-tab cs-tab"><thead><tr><th></th>${prox.map(x => `<th>${esc(mesCurto(x.m))}</th>`).join('')}</tr></thead>
@@ -1280,7 +1219,6 @@ function renderConsultor(alvo, saldoInicial = null) {
     </section>
     ${apertoHTML}
     ${catsHTML}
-    ${corteHTML}
     ${proxHTML}
     ${parcHTML}
     ${aferHTML}`;
@@ -1300,12 +1238,6 @@ function renderConsultor(alvo, saldoInicial = null) {
   };
   desenhar();
   st.csDesenhar = desenhar;
-  alvo.querySelectorAll('[data-corte]').forEach(c => c.addEventListener('change', () => {
-    const s2 = lerCortes();
-    if (c.checked) s2.add(c.dataset.corte); else s2.delete(c.dataset.corte);
-    gravarCortes(s2);
-    renderConsultor(alvo, saldoInicial);
-  }));
 }
 
 /** Valor em reais sem centavos, para tabelas estreitas: 74.700 / +3.050 / -1.200. */
@@ -1314,24 +1246,6 @@ function inteiro(v, sinal = false) {
   return (sinal && r > 0 ? '+' : r < 0 ? '-' : '') + numero(Math.abs(r));
 }
 
-/** Lançamentos do dia escolhido no calendário. */
-function renderDiaPainel() {
-  const el = $('#pnDiaDet');
-  if (!el) return;
-  const iso = st.pnDia;
-  if (!iso) { el.innerHTML = ''; return; }
-  const doDia = st.tx.filter(t => t.data === iso);
-  const cal = el.closest('section').querySelector(`[data-iso="${iso}"]`);
-  const saldo = cal?.getAttribute('aria-label').match(/saldo (.*?)(?: \(previsto\))?$/)?.[1] || '';
-  const prev = iso > hojeISO();
-  el.innerHTML = `<div class="pn-det">
-    <div class="pn-det-cab"><b>${esc(dataLonga(iso))}</b>${prev ? ' <span class="etq etq-agend">previsto</span>' : ''}<span>saldo ao fim do dia <b class="mono">${esc(saldo)}</b></span></div>
-    ${doDia.length ? doDia.map(t => `<button class="item" data-acao="editar" data-id="${esc(t.id)}">
-      <span class="item-meio"><span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${rotuloParcela(t) ? `<span class="item-parc">${rotuloParcela(t)}</span>` : ''}</span>
-      <span class="item-sub" style="display:block">${esc([t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : ''].filter(Boolean).join(' · '))}</span></span>
-      <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span></button>`).join('') : '<p class="nota" style="margin:6px 0 0">Nenhum lançamento neste dia.</p>'}
-  </div>`;
-}
 
 // ------------------------------------------------------------ Orçamento
 
@@ -1672,9 +1586,9 @@ const chavesCartao = () => new Set(cartoesAtivos().map(c => c.k));
 const ehEstornoCartao = (t, ks = chavesCartao()) => t.valor > 0 && !!String(t.conta || '').trim() && ks.has(chaveCartao(t.conta));
 
 /** Cartões com saídas no crédito no mês (sem a busca): nome, final, total líquido (compras − estornos), compras, estornos e quantos lançamentos. */
-function cartoesDoMes() {
+function cartoesDoMes(lista = txDoMes()) {
   const g = new Map(), ks = chavesCartao();
-  for (const t of txDoMes()) {
+  for (const t of lista) {
     const est = ehEstornoCartao(t, ks);
     if (!est && (t.valor >= 0 || t.pagamento !== 'credito')) continue;
     const k = chaveCartao(t.conta);
@@ -2362,6 +2276,12 @@ function renderPatrimonio() {
       ${r.nRepetidos && !futuro ? `<p class="nota">${numero(r.nRepetidos)} ${r.nRepetidos === 1 ? 'item está' : 'itens estão'} com o último valor informado, não o de ${esc(nomeMesSo(m))}. <button class="link" data-acao="pat-atualizar">Atualizar saldos</button></p>` : ''}
     </section>
 
+    <section class="card" data-pat="indicadores">
+      <div class="sec-linha"><h2 class="sec">Indicadores do patrimônio</h2><span class="nota" style="margin:0">${esc(nomeMes(m))}</span></div>
+      <div class="pn-kpis">${kpisPatrimonio(m).kpis.filter(k => k.id !== 'patrimonio').map(kpiPainel).join('')}</div>
+      <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: reserva de ${numero(pat.metaMeses)} meses de gastos; dívidas abaixo de 30% dos bens.</p>
+    </section>
+
     ${aloc.length ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Investimentos por classe</h2><span class="nota" style="margin:0">${moeda(r.grupos.investimento)}</span></div>
       <div class="orc-lista pat-aloc ${movimento() ? 'anim' : ''}" id="barrasAloc">
@@ -3030,12 +2950,6 @@ const acoes = {
     await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
     window.scrollTo({ top: 0 });
   },
-  'pn-dia': b => {
-    st.pnDia = st.pnDia === b.dataset.iso ? '' : b.dataset.iso;
-    document.querySelectorAll('.pn-dia-sel').forEach(x => x.classList.remove('pn-dia-sel'));
-    if (st.pnDia) b.classList.add('pn-dia-sel');
-    renderDiaPainel();
-  },
   'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
   'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
   'pz-outras': b => {
@@ -3177,6 +3091,14 @@ const acoes = {
     if (c) { const pad = parseFloat(getComputedStyle(r).paddingLeft) || 0;
       if (c.offsetLeft - 6 < r.scrollLeft || c.offsetLeft + c.offsetWidth + 6 > r.scrollLeft + r.clientWidth) r.scrollLeft = c.offsetLeft - pad; }
   },
+  'consultor-abrir': () => {
+    const d = $('#dlgConsultor');
+    if (!d.open) d.showModal();
+    renderConsultor($('#csCorpo'), st.csSaldo ?? null);
+    if (!$('#csCorpo').innerHTML.trim()) $('#csCorpo').innerHTML = '<p class="vazio">Lance entradas e saídas para o consultor prever o mês.</p>';
+  },
+  'pn-cartao': b => { st.filtro = 'credito'; st.contaDin = ''; st.cartao = b.dataset.k; st.filtroCat = ''; st.busca = ''; irPara('lancamentos'); },
+  'pn-dinheiro': () => { st.filtro = 'dinheiro'; st.contaDin = ''; st.cartao = ''; st.filtroCat = ''; st.busca = ''; irPara('lancamentos'); },
   cartao: b => {
     if (st.filtro === 'todos') { st.filtro = 'credito'; st.contaDin = ''; st.cartao = ''; }
     st.cartao = st.cartao === b.dataset.k ? '' : b.dataset.k;
@@ -3920,6 +3842,11 @@ function ligarImp() {
     else if (acoes[b.dataset.acao]) acoes[b.dataset.acao](b);
   });
   $('#dlgTx').addEventListener('click', e => { if (e.target.closest('[data-acao="importar-extrato"]')) acoes['importar-extrato'](); });
+  // Consultor: abre por cima do Painel só quando a pessoa pede
+  $('#dlgConsultor').addEventListener('click', e => {
+    if (e.target.closest('[data-fechar-cs]') || e.target === $('#dlgConsultor')) $('#dlgConsultor').close();
+    else { const b = e.target.closest('[data-acao]'); if (b && acoes[b.dataset.acao]) acoes[b.dataset.acao](b); }
+  });
   // PDF com senha: passo a passo para salvar uma cópia sem senha pelo navegador
   $('#dlgSenhaPdf').addEventListener('click', e => {
     if (e.target.closest('[data-fechar-senha]') || e.target === $('#dlgSenhaPdf')) $('#dlgSenhaPdf').close();
@@ -4152,8 +4079,6 @@ function iniciar() {
   addEventListener('resize', () => {
     if (Math.abs(innerWidth - larg) < 8) return;
     larg = innerWidth;
-    const g = $('#grafSaldo');
-    if (g && st.grafPontos) desenharSaldo(g, st.grafPontos, { animar: false });
     if (st.aba === 'painel' && st.pnDesenhar) st.pnDesenhar(false);
     if (st.aba === 'painel' && st.csDesenhar) st.csDesenhar();
     if (st.aba === 'dashboard' && st.dbDesenhar) st.dbDesenhar(false);

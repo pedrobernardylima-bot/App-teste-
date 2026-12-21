@@ -143,7 +143,7 @@ export function desenharLinha(el, o) {
     add('line', { x1: padL, x2: W - padR, y1: y(o.ref.valor), y2: y(o.ref.valor), class: 'pn-ref' });
     add('text', { x: padL + 4, y: y(o.ref.valor) - 5, class: 'pn-ref-rot', 'font-size': fonte - 1 }).textContent = o.ref.rotulo;
   }
-  const passoRot = n > 8 && estreito ? 2 : 1;
+  const passoRot = n > 20 && estreito ? 5 : n > 8 && estreito ? 2 : 1;
   for (let i = 0; i < n; i++) if ((n - 1 - i) % passoRot === 0) {
     add('text', { x: x(i), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', class: 'graf-eixo', 'font-size': fonte }).textContent = o.rotulos[i];
   }
@@ -167,7 +167,7 @@ export function desenharLinha(el, o) {
     add('circle', { cx: x(o.marca.i), cy: y(o.valores[o.marca.i]), r: 6, class: 'pn-marca' });
     add('text', { x: x(o.marca.i), y: y(o.valores[o.marca.i]) + 20, 'text-anchor': o.marca.i < n / 2 ? 'start' : 'end', class: 'pn-marca-rot', 'font-size': fonte }).textContent = o.marca.rotulo;
   }
-  for (const i of cheios) add('circle', { cx: x(i), cy: y(o.valores[i]), r: 3, class: 'graf-ponto' });
+  if (!o.semPontos) for (const i of cheios) add('circle', { cx: x(i), cy: y(o.valores[i]), r: 3, class: 'graf-ponto' });
   const z = idx.at(-1), vz = o.valores[z];
   add('circle', { cx: x(z), cy: y(vz), r: 4.5, class: cheios !== idx ? 'pn-ponto-vazio' : 'graf-ponto' });
   const fim = add('text', { x: x(z), y: y(vz) - 11, 'text-anchor': 'end', class: 'graf-fim', 'font-size': fonte + 1 });
