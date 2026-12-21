@@ -3,6 +3,7 @@
 // lançamento é uma linha com data na coluna Data; pedaços de descrição quebrada em várias linhas (acima ou abaixo da
 // data, como no Mercado Pago) vão para o lançamento mais próximo. O saldo de cada linha confere a leitura.
 import { semAcento } from './format.js';
+import { titularDoCabecalho } from './titular.js';
 
 export const CAB_EXTRATO = ['Data', 'Descrição', 'Valor', 'Saldo'];
 
@@ -72,6 +73,7 @@ export function lerExtratoPDF(paginas, texto = []) {
   const tudo = texto.join('\n'), nTudo = N(tudo);
   let geo = null;
   const lanc = [];
+  let pend = []; // começo de descrição no pé da página anterior, que continua no primeiro lançamento desta
   for (const itens of paginas) {
     const cels = celulas(itens);
     const cab = cabecalho(cels);
@@ -85,16 +87,24 @@ export function lerExtratoPDF(paginas, texto = []) {
     const lim = Math.max(8, Math.min(passo * 0.62, 26));
     const desc = new Map(linhas.map(l => [l, []]));
     const naLinha = c => linhas.find(l => Math.abs(l.y - c.y) <= 2.5);
+    const ultima = linhas.at(-1), soltos = [];
+    let quebradas = false;
     for (const c of corpo) {
       if (c.x < geo.descX - 2 || c.x >= geo.limDesc - 2) continue;
       let alvo = naLinha(c);
       if (!alvo) {
         let d = Infinity;
         for (const l of linhas) { const dd = Math.abs(l.y - c.y); if (dd < d) { d = dd; alvo = l; } }
-        if (d > lim) continue;
+        if (d > lim) { if (c.y < ultima.y && ultima.y - c.y <= passo * 2 && !/^[\d\s/|.-]+$/.test(c.str)) soltos.push(c); continue; }
+        quebradas = true;
       }
       desc.get(alvo).push(c);
     }
+    // a descrição que começou no pé da página anterior: vai na frente da do primeiro lançamento desta,
+    // se nada acima dele já for dele (só em extratos de descrição em várias linhas, como o do Mercado Pago)
+    const prim = linhas[0];
+    if (pend.length && !desc.get(prim).some(c => c.y > prim.y + 2.5)) desc.get(prim).push(...pend.map(c => ({ ...c, y: prim.y + 1000 + c.y })));
+    pend = quebradas ? soltos : [];
     for (const l of linhas) {
       const resto = corpo.filter(c => Math.abs(c.y - l.y) <= 2.5 && c.x >= geo.limDesc - 2).sort((a, b) => a.x - b.x);
       const din = resto.map(c => ({ c, v: dinheiroCelula(c.str) })).filter(x => x.v !== null);
@@ -147,7 +157,9 @@ export function lerExtratoPDF(paginas, texto = []) {
   const conta = (tudo.match(/conta(?: corrente)?:?\s*([\d.-]{4,})/i)?.[1] || '').replace(/\D/g, '');
   const fmt = v => `R$ ${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const linhas = [CAB_EXTRATO.slice(), ...itens.map(x => [`${x.dd}/${x.mm}/${x.data.slice(0, 4)}`, x.descricao, fmt(x.valor), x.saldo === null ? '' : fmt(x.saldo)])];
-  return { linhas, banco, conta, inicio: per[0] || '', fim, ...conf, impresso };
+  // titular: o nome de pessoa no cabeçalho (para reconhecer Pix entre contas da mesma pessoa)
+  const titular = titularDoCabecalho(semLanc.slice(0, 12));
+  return { linhas, banco, conta, titular, inicio: per[0] || '', fim, ...conf, impresso };
 }
 
 const BANCOS = [[/banco xp|conta digital xp|cartao xp|\bxp investimentos\b/, 'XP'], [/mercado ?pago/, 'Mercado Pago'], [/nubank|nu pagamentos/, 'Nubank'],

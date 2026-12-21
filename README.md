@@ -26,6 +26,14 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   Linhas de saldo (anterior, do dia) ficam fora. Vira as linhas de um CSV de extrato (Data, Descrição, Valor, Saldo) e
   segue o caminho do CSV; a conta sugerida é "banco final 1234" ou o nome já lembrado de um OFX da mesma conta. O
   diálogo confere a leitura pelo saldo de cada linha e por saldo inicial + entradas − saídas = saldo final impresso.
+- **Mesma titularidade**: Pix, TED e transferências entre contas da própria pessoa não são receita nem despesa. O
+  importador lê o nome do titular no cabeçalho do extrato em PDF (o OFX não traz; vale o nome já guardado) e mostra o
+  campo "Titular das contas" para conferir ou digitar. Linha com o primeiro nome seguido de outra parte do nome
+  ("PEDRO SILVA", "Pedro Augusto Silva De") vai para Transferências com a etiqueta "mesma titularidade" e continua marcada,
+  para o saldo de cada conta bater com o banco; parentes com o mesmo sobrenome e outro primeiro nome não entram. Resumo e
+  Dashboard deixam esses lançamentos fora de entradas, saídas e taxa de poupança, e o Dashboard diz quanto ficou de fora.
+  Trocar a categoria de um deles para outra faz ele voltar a contar. Os nomes ficam nas preferências (`titulares`).
+  No PDF, a descrição que começa no pé de uma página e continua na seguinte é juntada.
 - **Fatura em PDF**: o PDF que o banco gera (com texto; foto ou digitalização não serve) é lido no próprio aparelho
   (pdf.js em `vendor/pdfjs`, baixado só na primeira vez) e vira as mesmas linhas do CSV da fatura (Data, Estabelecimento,
   Portador, Valor, Parcela). Daí em diante segue o caminho do CSV, sem regra própria: mesmo mapeamento e cartão

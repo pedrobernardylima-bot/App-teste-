@@ -1,17 +1,21 @@
 // Cálculos da aba Painel: visão geral da vida financeira (sem DOM, testável no Node).
 
 import { arred, somarMes, diasNoMes } from './format.js';
+import { ehEntreContas } from './titular.js';
 
 /** Categoria que é dinheiro guardado, não gasto de consumo. */
 export const CAT_INVEST = 'Investimentos';
 
 /**
  * Totais de uma lista de lançamentos.
+ * Transferências entre contas da própria pessoa (titular.js) ficam de fora e vão para entreContas.
  * consumo = saídas sem as aplicações em investimentos; poupanca = entradas − consumo (o que foi aplicado conta como guardado).
  */
 export function totais(txs) {
-  let ent = 0, sai = 0, aportes = 0, cred = 0, din = 0;
+  let ent = 0, sai = 0, aportes = 0, cred = 0, din = 0, entreEnt = 0, entreSai = 0;
   for (const t of txs) {
+    // Pix entre contas da mesma pessoa: o dinheiro só muda de conta, não é receita nem despesa
+    if (ehEntreContas(t)) { if (t.valor > 0) entreEnt += t.valor; else entreSai -= t.valor; continue; }
     if (t.valor > 0) { ent += t.valor; continue; }
     sai -= t.valor;
     if (t.categoria === CAT_INVEST) aportes -= t.valor;
@@ -25,6 +29,7 @@ export function totais(txs) {
     ent, sai, saldo: arred(ent - sai), aportes, consumo, poupanca,
     taxaPoupanca: ent > 0 ? poupanca / ent : null,
     cred: arred(cred), din: arred(din), semForma: arred(sai - cred - din), n: txs.length,
+    entreContas: { ent: arred(entreEnt), sai: arred(entreSai) },
   };
 }
 

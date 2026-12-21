@@ -87,3 +87,23 @@ test('as linhas seguem o caminho do CSV de extrato: entradas positivas, saídas 
   const { itens } = converterLinhas(r.linhas.slice(1), mapa);
   assert.deepEqual(itens.map(i => i.valor), [-100, 5, -20, 20]);
 });
+
+test('descrição que começa no pé da página continua no primeiro lançamento da seguinte; titular do cabeçalho', () => {
+  const cab = y => [P(40, y, 'Data'), P(89, y, 'Descrição'), P(197, y, 'ID da operação'), P(312, y, 'Valor'), P(383, y, 'Saldo')];
+  const pags = [[
+    P(40, 560, 'EXTRATO DE CONTA'), P(40, 545, 'Fulana de Tal Souza'), P(40, 530, 'CPF: 00000000000 Agência: 1 Conta: 12345678'),
+    ...cab(442),
+    P(89, 416.7, 'Pix enviado Beltrano'), P(40, 409.9, '21-12-2025'), P(197, 409.9, '100000000101'), P(300, 409.9, 'R$ -100,00'), P(368, 409.9, 'R$ 900,00'), P(89, 404.7, 'da Silva'),
+    P(40, 377.3, '22-12-2025 Rendimentos', 92), P(197, 377.3, '1000000000303'), P(306, 377.3, 'R$ 5,00'), P(370, 377.3, 'R$ 905,00'),
+    P(89, 351.5, 'Pix recebido Fulana de'), P(397, 330, '1/2'),
+  ], [
+    ...cab(442),
+    P(40, 416, '23-12-2025 Tal Souza', 92), P(197, 416, '100000000202'), P(297, 416, 'R$ 95,00'), P(366, 416, 'R$ 1.000,00'),
+    P(40, 380, '24-12-2025 Rendimentos', 92), P(197, 380, '1737599060203'), P(306, 380, 'R$ 1,00'), P(370, 380, 'R$ 1.001,00'),
+    P(397, 13.5, '2/2'),
+  ]];
+  const r = lerExtratoPDF(pags, ['EXTRATO DE CONTA', 'Fulana de Tal Souza', 'CPF: 00000000000 Agência: 1 Conta: 12345678']);
+  assert.deepEqual(r.linhas.slice(1).map(l => l[1]), ['Pix enviado Beltrano da Silva', 'Rendimentos', 'Pix recebido Fulana de Tal Souza', 'Rendimentos']);
+  assert.equal(r.quebras, 0);
+  assert.equal(r.titular, 'Fulana de Tal Souza');
+});

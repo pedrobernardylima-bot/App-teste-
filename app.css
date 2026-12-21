@@ -26,6 +26,7 @@
 }
 [data-tema=escuro] .dup-alta .dia-lista{border-color:#5A3A22}
 [data-tema=escuro] .etq.imp-etq-parc{background:#2A2450;color:#B9A8FF}
+[data-tema=escuro] .etq.imp-etq-tit{background:#16324A;color:#9CCBF2}
 [data-tema=escuro] .etq.imp-etq-estorno{background:#3A2614;color:#F5B27A}
 [data-tema=escuro] .btn-perigo,[data-tema=escuro] .pn-est-crit{border-color:#5A2330}
 [data-tema=escuro] .pn-dia-ent,[data-tema=escuro] .pn-leg-ent{border-color:#2E4A22}
@@ -228,6 +229,8 @@ div.pz-item{cursor:default}
 .etq.imp-etq-fatura{background:var(--amb-s);color:var(--amb)}
 .etq.imp-etq-parc{background:#EEEAFD;color:#5B3FD0;font-family:var(--m);font-weight:600}
 .imp-tags .etq.imp-etq-parc{font-family:var(--b);font-weight:700}
+.etq.imp-etq-tit{background:#E3F0FB;color:#1F5F95;font-weight:600}
+.imp-tit small{display:block;color:var(--muted);font-size:12px;line-height:1.45;margin:-4px 0 10px}
 .imp-parc-op,.imp-fut-op{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:2px 0 10px;align-items:flex-start}
 .imp-parc-op input,.imp-fut-op input{margin-top:2px}
 .imp-parc-op small,.imp-fut-op small{display:block;color:var(--muted);font-size:12px}

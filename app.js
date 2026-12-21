@@ -10,6 +10,7 @@ import { desenharSaldo } from './grafico.js';
 import { acharDuplicado, gruposDuplicados, chavePar, semelhanca, difCentavos, folgaParcela } from './duplicados.js';
 import { lerFaturaPDF, somaLida } from './pdffatura.js';
 import { lerExtratoPDF } from './pdfextrato.js';
+import { CAT_TRANSF, ehDoTitular, juntarTitulares, definirTitulares } from './titular.js';
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
@@ -21,7 +22,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, listaCorte, excesso, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.37.0';
+const VERSAO = '2.38.0';
 const ABAS = ['painel', 'dashboard', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -125,7 +126,10 @@ async function carregar({ silencioso = false } = {}) {
       cartoes: Array.isArray(prefs.cartoes) ? prefs.cartoes.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim(), final: /^\d{4}$/.test(c.final || '') ? c.final : '' })) : [],
       contas: Array.isArray(prefs.contas) ? prefs.contas.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim().slice(0, 60) })) : [],
       regra503020: normalizarRegra(prefs.regra503020),
+      // nomes do titular das contas: Pix entre contas da mesma pessoa não é receita nem despesa
+      titulares: juntarTitulares(Array.isArray(prefs.titulares) ? prefs.titulares : []),
     };
+    definirTitulares(st.prefs.titulares);
     if (store instanceof NuvemStore) {
       // nome digitado nas boas-vindas antes de criar a conta: leva para a nuvem (só se a conta nunca teve nome)
       const nomeIni = (lerInicio().nome || '').trim();
@@ -156,6 +160,7 @@ async function carregar({ silencioso = false } = {}) {
 }
 
 async function salvarPrefs() {
+  definirTitulares(st.prefs.titulares);
   try { await store.salvarPrefs(st.prefs); } catch (e) { toast(e.message, true); }
 }
 
@@ -1045,6 +1050,7 @@ function renderDashboard() {
         <div class="filtros db-anos" role="group" aria-label="Ano">${anos.map(a => `<button class="chip ${a === ano ? 'on' : ''}" data-acao="dash-ano" data-ano="${a}" aria-pressed="${a === ano}">${a}</button>`).join('')}</div></div>
       <h3 class="sub-sec pn-grupo">Totais e médias</h3>
       <div class="pn-kpis">${kpis.map(kpiPainel).join('')}</div>
+      ${T.entreContas.ent || T.entreContas.sai ? `<p class="nota db-entre">Fora dos totais: ${[[T.entreContas.ent, 'recebidos'], [T.entreContas.sai, 'enviados']].filter(([v]) => v).map(([v, k]) => `${moeda(v)} ${k}`).join(' e ')} entre contas suas (Pix e transferências de mesma titularidade, em Transferências). O dinheiro só mudou de conta.</p>` : ''}
       <p class="nota">${!nM ? `Ainda não há lançamentos em ${ano}. Os números aparecem aqui assim que você lançar ou importar o primeiro.` : ''}${nM ? `Médias pelos ${plural(nM, 'mês', 'meses')} com lançamentos no ano${R.primeiro && R.primeiro !== `${ano}-01` ? ` (a partir de ${esc(nomeMes(R.primeiro))})` : ''}${corrente ? '; o mês atual conta até hoje, sem o que está agendado' : ''}. Saldo consolidado: contas e investimentos informados no Patrimônio.` : ''}</p>
     </section>
 
@@ -3331,6 +3337,9 @@ async function abrirExtrato(arq) {
     imp.contaArq = imp.conta;
     if (imp.pagamento === 'credito' && (lembr.conta == null || !cartaoPorChave(chaveCartao(lembr.conta)))) imp.conta = '';
   }
+  // titular: o que já está guardado mais o nome do cabeçalho do extrato em PDF
+  imp.titulares = juntarTitulares(st.prefs.titulares || [], pdf?.titular || []);
+  imp.titularNovo = !!pdf?.titular && !(st.prefs.titulares || []).length;
   await montarImp();
   renderImp();
   const dlg = $('#dlgImp');
@@ -3453,6 +3462,8 @@ async function montarImp() {
       const igual = Math.abs(alvo.valor - it.valor) < 0.005 && (!parc || alvo.serie_id);
       status = igual ? 'existe' : 'agendada';
     } else status = ehPagamentoFatura(it.descricao) ? 'fatura' : 'novo';
+    // Pix ou transferência com o nome do titular: só muda de conta, vai para Transferências (fora de receitas e despesas)
+    const titular = !alvo && status !== 'fatura' && !parc && ehDoTitular(it.descricao, imp.titulares || []);
     // duplicidade com o que já está no app (de qualquer origem) e com as linhas anteriores do próprio arquivo
     let dup = null, dupArq = null;
     if (status === 'novo') {
@@ -3468,7 +3479,7 @@ async function montarImp() {
     anteriores.push({ ...base, data: it.data });
     const desc = parc && !store.semSerie ? (alvo?.descricao || descBase(it.descricao)) : it.descricao; // sem as colunas de série, a parcela fica escrita na descrição
     imp.rows.push({ ...base, tipo, desc, alvo, serie, fut,
-      cat: alvo?.categoria || categorizar(it.descricao, tipo, st.prefs.regras), status, dup, dupArq,
+      cat: alvo?.categoria || (titular ? CAT_TRANSF : categorizar(it.descricao, tipo, st.prefs.regras)), titular, status, dup, dupArq,
       marcado: (status === 'novo' || status === 'agendada') && !(parc && imp.semParceladas) });
   }
   // em ordem cronológica, já com as datas no mês escolhido
@@ -3602,6 +3613,7 @@ function renderImp() {
   for (const t of futs) futPor.set(t.serie_id, [...(futPor.get(t.serie_id) || []), t]);
   const nNovos = marc.filter(r => r.status !== 'agendada').length, nAtual = marc.length - nNovos;
   const nRem = removerImp().length;
+  const tits = rows.filter(r => r.titular), nTit = tits.length;
   const podeFut = rows.some(r => r.fut?.length) && !store.semSerie;
   const botao = [nNovos && `${numero(nNovos)} ${nNovos === 1 ? 'lançamento' : 'lançamentos'}`, futs.length && `${numero(futs.length)} ${futs.length === 1 ? 'parcela futura' : 'parcelas futuras'}`,
     nAtual && `${numero(nAtual)} ${nAtual === 1 ? 'parcela atualizada' : 'parcelas atualizadas'}`].filter(Boolean);
@@ -3631,19 +3643,23 @@ function renderImp() {
         <option value="" ${!imp.pagamento ? 'selected' : ''}>Não informar</option></select></label>
       ${imp.pagamento === 'credito' ? cartaoImpHTML() : `<label class="campo"><span>Conta</span><input data-imp="conta" value="${esc(imp.conta)}" maxlength="60" placeholder="Ex.: Itaú conta corrente"></label>`}
     </div>
+    ${imp.pagamento !== 'credito' ? `<div class="imp-tit">
+      <label class="campo"><span>Titular das contas</span><input data-imp="titular" value="${esc((imp.titulares || []).join('; '))}" maxlength="200" placeholder="Seu nome como aparece no extrato" autocomplete="name"></label>
+      <small>${(imp.titulares || []).length ? `${nTit ? `${numero(nTit)} ${nTit === 1 ? 'Pix ou transferência' : 'Pix e transferências'} com este nome (${[[arred(tits.filter(r => r.valor > 0).reduce((a, r) => a + r.valor, 0)), 'recebidos'], [arred(-tits.filter(r => r.valor < 0).reduce((a, r) => a + r.valor, 0)), 'enviados']].filter(([v]) => v).map(([v, k]) => `${moeda(v)} ${k}`).join(', ')}) ${nTit === 1 ? 'vai' : 'vão'} para Transferências` : 'Nenhum Pix ou transferência com este nome neste arquivo'}. Dinheiro entre contas suas não é receita nem despesa: fica no saldo de cada conta, mas fora dos totais.${imp.titularNovo ? ' O nome veio do cabeçalho do extrato.' : ''} Mais de um nome: separe com ponto e vírgula.` : 'Com o seu nome, Pix e transferências entre contas suas vão para Transferências e ficam fora de receitas e despesas.'}</small>
+    </div>` : ''}
     <label class="imp-chk imp-parc-op"><input type="checkbox" data-imp="semParceladas" ${imp.semParceladas ? 'checked' : ''}>
       <span>Não importar compras parceladas <small>${nParc ? `${numero(nParc)} ${nParc === 1 ? 'parcela encontrada' : 'parcelas encontradas'}, ${moeda(somaParc)}` : `nenhuma parcela encontrada neste arquivo${imp.tipo === 'csv' ? '; se o banco põe a parcela numa coluna, escolha-a em "Parcela" acima' : ''}`}</small></span></label>
     ${podeFut ? `<label class="imp-chk imp-fut-op"><input type="checkbox" data-imp="lancarFuturas" ${imp.lancarFuturas && !imp.semParceladas ? 'checked' : ''} ${imp.semParceladas ? 'disabled' : ''}>
       <span>Lançar as próximas parcelas (agendadas) <small>${imp.semParceladas ? 'as parceladas estão fora desta importação' : futs.length ? `${numero(futs.length)} ${futs.length === 1 ? 'parcela futura' : 'parcelas futuras'}, ${moeda(-futs.reduce((s, t) => s + t.valor, 0))}. Quando a próxima fatura trouxer a parcela, ela é reconhecida e não entra de novo` : 'as próximas parcelas destas compras já estão no app'}</small></span></label>` : ''}
     ${rows.length ? `<div class="imp-resumo">
       <span>${numero(marc.length)} de ${numero(rows.length)} marcados · entradas <b class="pos">${moeda(somaE)}</b> · saídas <b class="neg">${moeda(somaS)}</b>${jaParc.length ? ` · ${soParc ? (jaParc.length === 1 ? 'parcela já lançada' : `${numero(jaParc.length)} parcelas já lançadas`) : `${numero(jaParc.length)} já no app`} <b class="${somaJa < 0 ? 'pos' : 'neg'}">${moeda(Math.abs(somaJa))}</b>` : ''} · total <b class="${totalImp < 0 ? 'neg' : totalImp > 0 ? 'pos' : ''}" title="Entradas − saídas${jaParc.length ? ' − o que desta fatura já estava no app (não entra de novo)' : ''}">${moedaSinal(totalImp)}</b></span>
-      <span class="imp-tags">${['existe', 'agendada', 'fatura', 'parecido', 'repetido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k === 'repetido' ? 'parecido' : k === 'agendada' ? 'existe' : k}">${numero(n(k))} ${n(k) === 1 ? IMP_TAG[k] : IMP_TAG_PL[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}</span>
+      <span class="imp-tags">${['existe', 'agendada', 'fatura', 'parecido', 'repetido'].filter(k => n(k)).map(k => `<span class="etq imp-etq-${k === 'repetido' ? 'parecido' : k === 'agendada' ? 'existe' : k}">${numero(n(k))} ${n(k) === 1 ? IMP_TAG[k] : IMP_TAG_PL[k]}</span>`).join('')}${nParc ? `<span class="etq imp-etq-parc">${numero(nParc)} ${nParc === 1 ? 'parcelada' : 'parceladas'}${imp.semParceladas ? ', fora da importação' : ''}</span>` : ''}${nTit ? `<span class="etq imp-etq-tit">${numero(nTit)} de mesma titularidade</span>` : ''}</span>
       <span><button type="button" class="link" data-acao="imp-todos" data-v="1">Marcar todos</button> · <button type="button" class="link" data-acao="imp-todos" data-v="0">Nenhum</button></span>
     </div>
     <div class="imp-lista">${rows.map((r, i) => `<div class="imp-l ${r.marcado ? '' : 'imp-off'}">
       <input type="checkbox" data-imp-i="${i}" ${r.marcado ? 'checked' : ''} ${r.status === 'existe' || (r.parc && imp.semParceladas) ? 'disabled' : ''} aria-label="Importar ${esc(r.descricao)} ${moeda(r.valor)}">
       <span class="imp-d">${dataCurta(r.data)}${r.dataArq && r.dataArq !== r.data ? `<small class="imp-d-arq" title="Data no arquivo">era ${dataCurta(r.dataArq)}</small>` : ''}</span>
-      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.parc ? `<span class="etq imp-etq-parc" title="Compra parcelada">parcela ${r.parc.parcela}/${r.parc.parcelas}</span>` : ''}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status === 'repetido' ? 'parecido' : r.status === 'agendada' ? 'existe' : r.status}">${r.status === 'existe' && r.parc ? IMP_TAG.agendada : IMP_TAG[r.status]}</span>` : r.dupArq ? '<span class="etq imp-etq-aviso">igual a outra linha</span>' : ''}${r.status === 'agendada' ? `<small class="imp-fut">Lançada em ${dataCurta(r.alvo.data)} de ${r.alvo.data.slice(0, 4)}, ${moedaSinal(r.alvo.valor)}: ${Math.abs(r.alvo.valor - r.valor) < 0.005 ? 'liga à série desta compra' : 'acerta o valor pela fatura'}, sem lançar de novo</small>` : ''}${futPor.get(r.serie) && futPor.get(r.serie)[0].parcela === r.parc.parcela + 1 ? `<small class="imp-fut">Agenda ${futPor.get(r.serie).length === 1 ? `a parcela ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} em ${dataCurta(futPor.get(r.serie)[0].data)}` : `as parcelas ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} a ${futPor.get(r.serie).at(-1).parcela}/${r.parc.parcelas}, de ${dataCurta(futPor.get(r.serie)[0].data)} a ${dataCurta(futPor.get(r.serie).at(-1).data)} de ${futPor.get(r.serie).at(-1).data.slice(0, 4)}`}</small>` : ''}${r.estorno ? `<span class="etq imp-etq-estorno">estorno de compra parcelada</span>${r.estorno.cancela
+      <span class="imp-desc">${esc(r.descricao || '(sem descrição)')}${r.parc ? `<span class="etq imp-etq-parc" title="Compra parcelada">parcela ${r.parc.parcela}/${r.parc.parcelas}</span>` : ''}${r.titular ? '<span class="etq imp-etq-tit" title="Pix ou transferência entre contas suas: fica fora de receitas e despesas">mesma titularidade</span>' : ''}${r.status !== 'novo' ? `<span class="etq imp-etq-${r.status === 'repetido' ? 'parecido' : r.status === 'agendada' ? 'existe' : r.status}">${r.status === 'existe' && r.parc ? IMP_TAG.agendada : IMP_TAG[r.status]}</span>` : r.dupArq ? '<span class="etq imp-etq-aviso">igual a outra linha</span>' : ''}${r.status === 'agendada' ? `<small class="imp-fut">Lançada em ${dataCurta(r.alvo.data)} de ${r.alvo.data.slice(0, 4)}, ${moedaSinal(r.alvo.valor)}: ${Math.abs(r.alvo.valor - r.valor) < 0.005 ? 'liga à série desta compra' : 'acerta o valor pela fatura'}, sem lançar de novo</small>` : ''}${futPor.get(r.serie) && futPor.get(r.serie)[0].parcela === r.parc.parcela + 1 ? `<small class="imp-fut">Agenda ${futPor.get(r.serie).length === 1 ? `a parcela ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} em ${dataCurta(futPor.get(r.serie)[0].data)}` : `as parcelas ${futPor.get(r.serie)[0].parcela}/${r.parc.parcelas} a ${futPor.get(r.serie).at(-1).parcela}/${r.parc.parcelas}, de ${dataCurta(futPor.get(r.serie)[0].data)} a ${dataCurta(futPor.get(r.serie).at(-1).data)} de ${futPor.get(r.serie).at(-1).data.slice(0, 4)}`}</small>` : ''}${r.estorno ? `<span class="etq imp-etq-estorno">estorno de compra parcelada</span>${r.estorno.cancela
         ? `<label class="imp-estorno"><input type="checkbox" data-imp-estorno="${i}" ${r.cancelar ? 'checked' : ''}> Compra cancelada: não lançar as próximas parcelas de ${esc(r.estorno.desc)} (${r.estorno.k + 1}/${r.estorno.n} a ${r.estorno.n}/${r.estorno.n})${r.estorno.remover.length ? ` e excluir ${r.estorno.remover.length === 1 ? 'a agendada' : `as ${numero(r.estorno.remover.length)} agendadas`}` : ''}</label>`
         : `<small class="imp-fut">Devolve o valor total de ${esc(r.estorno.desc)} (${r.estorno.n} parcelas). As próximas parcelas continuam vindo na fatura e ficam agendadas.</small>`}` : ''}${r.dup ? `<small class="imp-dup">Já existe: ${descDup(r.dup)} (${esc(r.dup.motivo)})</small>` : r.dupArq ? `<small class="imp-dup">Outra linha do arquivo: ${descDup(r.dupArq)}${r.status === 'repetido' ? '' : '. Se forem duas compras, deixe marcada.'}</small>` : ''}</span>
       <select data-imp-cat="${i}" aria-label="Categoria" ${r.status === 'existe' ? 'disabled' : ''}>${categoriasDoTipo(st.prefs, r.tipo).concat(categoriasDoTipo(st.prefs, r.tipo).includes(r.cat) ? [] : [r.cat]).map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -3809,6 +3825,7 @@ async function salvarImp(btn) {
     const registro = { id: gerarId(), nome: imp.nome, em: new Date().toISOString(), mes: imp.mes, conta, ids: idsImp.slice(0, 3000), linhas,
       futuras: futs.map(t => t.id), ...(imp.banco > 0 ? { banco: imp.banco } : {}) };
     st.prefs.importacoes = [registro, ...(st.prefs.importacoes || [])].slice(0, 30);
+    if (imp.titulares && JSON.stringify(imp.titulares) !== JSON.stringify(st.prefs.titulares || [])) st.prefs.titulares = imp.titulares;
     st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, lancarFuturas: imp.lancarFuturas !== false, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
     await salvarPrefs();
     $('#dlgImp').close();
@@ -3871,6 +3888,14 @@ function ligarImp() {
     }
     if (k === 'mes') { if (el.value === 'datas') imp.manterDatas = true; else { imp.manterDatas = false; imp.mes = el.value; } await montarImp(); renderImp(); return; }
     if (k === 'lancarFuturas') { imp.lancarFuturas = el.checked; renderImp(); return; }
+    if (k === 'titular') {
+      imp.titulares = juntarTitulares(el.value.split(';')); imp.titularNovo = false;
+      // a categoria muda só nas linhas que a pessoa não mexeu: as que estavam (ou vão) por causa do nome
+      const antes = new Map(imp.rows.map(r => [r.id + '|' + r.ordem, r]));
+      await montarImp();
+      for (const r of imp.rows) { const a = antes.get(r.id + '|' + r.ordem); if (a && !a.titular && !r.titular) { r.cat = a.cat; r.marcado = a.marcado; } }
+      renderImp(); return;
+    }
     if (k === 'semParceladas') {
       imp.semParceladas = el.checked;
       for (const r of imp.rows) if (r.parc && r.status !== 'existe') r.marcado = !el.checked && r.status === 'novo';
