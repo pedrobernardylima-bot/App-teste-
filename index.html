@@ -82,7 +82,7 @@
           <button type="button" class="btn btn-peq" id="fotoBtnArquivo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-8 8"/></svg>Escolher print</button>
         </div>
         <div class="foto-tx-status" id="fotoTxStatus" role="status" aria-live="polite" hidden></div>
-        <button type="button" class="link foto-tx-ext" data-acao="importar-extrato">Ou importe o extrato do banco (OFX ou CSV)</button>
+        <button type="button" class="link foto-tx-ext" data-acao="importar-extrato">Ou importe o extrato do banco (OFX, CSV ou PDF)</button>
       </div>
       <div class="seg" role="radiogroup" aria-label="Tipo">
         <label class="seg-op seg-saida"><input type="radio" name="tipo" value="saida" checked><span>Saída</span></label>
@@ -142,7 +142,7 @@
     </form>
   </dialog>
 
-  <input type="file" id="arqExtrato" accept=".ofx,.qfx,.csv,.txt,text/csv,application/x-ofx" hidden>
+  <input type="file" id="arqExtrato" accept=".ofx,.qfx,.csv,.txt,.pdf,text/csv,application/x-ofx,application/pdf" hidden>
   <dialog id="dlgImp" class="sheet sheet-larga" aria-labelledby="impTitulo">
     <form id="formImp" method="dialog" novalidate></form>
   </dialog>
@@ -178,6 +178,28 @@
         <button type="submit" class="btn btn-prim" id="ctSalvar">Adicionar conta</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlgSenhaPdf" class="sheet" aria-labelledby="spTitulo">
+    <div class="sheet-corpo">
+    <div class="sheet-cab">
+      <h2 id="spTitulo">Este PDF tem senha</h2>
+      <button type="button" class="btn-icone" data-fechar-senha aria-label="Fechar">×</button>
+    </div>
+    <p class="texto" style="margin:0 0 10px">O app não lê PDF protegido por senha. Dá para tirar a senha em um minuto, salvando uma cópia pelo navegador:</p>
+    <ol class="sp-passos">
+      <li>Abra o PDF da fatura no navegador (Chrome, Edge, Safari ou Firefox). No computador, arraste o arquivo para uma aba do navegador, ou clique nele com o botão direito e escolha <b>Abrir com</b> → o navegador.</li>
+      <li>Digite a senha da fatura (a que o banco informou no e-mail ou no app).</li>
+      <li>Com a fatura aberta, aperte <kbd>Ctrl</kbd> + <kbd>P</kbd> (no Mac, <kbd>⌘</kbd> + <kbd>P</kbd>).</li>
+      <li>Em <b>Destino</b> (ou <b>Impressora</b>), escolha <b>Salvar como PDF</b> e clique em <b>Salvar</b>. A cópia sai sem senha.</li>
+      <li>Volte aqui e importe o PDF que você acabou de salvar.</li>
+    </ol>
+    <p class="nota" style="margin:10px 0 0">No celular: abra o PDF, digite a senha, toque em <b>Compartilhar</b> → <b>Imprimir</b> e, na tela de impressão, salve ou compartilhe como PDF. Se preferir, baixe a fatura em CSV ou OFX no app do banco, que vem sem senha.</p>
+    <div class="sheet-acoes">
+      <button type="button" class="btn" data-fechar-senha>Fechar</button>
+      <button type="button" class="btn btn-prim" id="spEscolher">Escolher o PDF salvo</button>
+    </div>
+    </div>
   </dialog>
 
   <dialog id="dlgPat" class="sheet" aria-labelledby="patTitulo">

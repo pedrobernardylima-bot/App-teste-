@@ -8,6 +8,7 @@ import { lerConf, salvarConf, criarStore, LocalStore, NuvemStore } from './store
 import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processamento.js';
 import { desenharSaldo } from './grafico.js';
 import { acharDuplicado, gruposDuplicados, chavePar, semelhanca, difCentavos, folgaParcela } from './duplicados.js';
+import { lerFaturaPDF, somaLida } from './pdffatura.js';
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
@@ -19,7 +20,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, listaCorte, excesso, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.35.0';
+const VERSAO = '2.36.0';
 const ABAS = ['painel', 'dashboard', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -376,7 +377,7 @@ function passosInicio() {
       txt: comNome('Lance um gasto em segundos: valor, descrição e pronto, o app sugere a categoria. Dá para parcelar, repetir todo mês ou lançar por foto do cupom.'),
       bt: 'Lançar despesa', ok: 'Primeira despesa lançada' },
     { k: 'fatura', feito: (st.prefs.importacoes || []).length > 0 || st.tx.some(t => t.origem === 'importado'), tit: 'Importar a primeira fatura',
-      txt: comNome('Baixe a fatura do cartão em OFX ou CSV no app ou site do banco. Você confere tudo antes de gravar, e as parcelas futuras já entram agendadas.'),
+      txt: comNome('Baixe a fatura do cartão em OFX, CSV ou PDF no app ou site do banco. Você confere tudo antes de gravar, e as parcelas futuras já entram agendadas.'),
       bt: 'Importar fatura', ok: 'Primeira fatura importada' },
   ];
 }
@@ -1901,7 +1902,7 @@ function renderLancamentos() {
   if (nDup || st.filtro === 'duplicados') fs.push(['duplicados', `Duplicados${nDup ? ` (${numero(nDup)})` : ''}`]);
   $('#view').innerHTML = `
     ${nDup && st.filtro !== 'duplicados' ? `<div class="alerta alerta-lim dup-aviso"><span><b>${numero(nDup)} ${nDup === 1 ? 'possível compra em duplicidade' : 'possíveis compras em duplicidade'}</b> em ${esc(nomeMes(st.mes))}: mesmo valor e mesmo lugar em datas próximas, ou a mesma parcela lançada duas vezes. <button class="link" data-acao="filtro" data-f="duplicados">Revisar</button></span></div>` : ''}
-    <div class="lanc-topo"><button class="btn btn-peq" data-acao="importar-extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar extrato (OFX ou CSV)</button></div>
+    <div class="lanc-topo"><button class="btn btn-peq" data-acao="importar-extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar extrato (OFX, CSV ou PDF)</button></div>
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
       ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
@@ -2221,7 +2222,7 @@ function renderAjustes() {
     <section class="card meia">
       <h2 class="sec">Dados</h2>
       <div class="btns">
-        <button class="btn btn-peq btn-prim" data-acao="importar-extrato">Importar extrato (OFX ou CSV)</button>
+        <button class="btn btn-peq btn-prim" data-acao="importar-extrato">Importar extrato (OFX, CSV ou PDF)</button>
         <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
         <button class="btn btn-peq" data-acao="exportar-json">Baixar backup</button>
         <label class="btn btn-peq" style="display:inline-flex;align-items:center">Restaurar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
@@ -3271,17 +3272,34 @@ const acoes = {
   },
 };
 
-// ------------------------------------------------------------ Importar extrato (OFX / CSV)
+// ------------------------------------------------------------ Importar extrato (OFX / CSV / PDF da fatura)
 
 let imp = null;
 
 async function abrirExtrato(arq) {
   if (!arq) return;
   if (arq.size > 8 * 1024 * 1024) { toast('Arquivo grande demais (mais de 8 MB).', true); return; }
-  let texto;
-  try { texto = decodificar(await arq.arrayBuffer()); } catch { toast('Não consegui abrir o arquivo.', true); return; }
+  let texto, buf;
+  try { buf = await arq.arrayBuffer(); } catch { toast('Não consegui abrir o arquivo.', true); return; }
+  // fatura em PDF: vira as mesmas linhas do CSV da fatura (Data;Estabelecimento;Portador;Valor;Parcela) e segue o caminho do CSV
+  const ehPDF = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' || new TextDecoder().decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-';
+  let pdf = null;
+  if (ehPDF) {
+    toast('Lendo o PDF…');
+    try {
+      const { linhasDoPDF } = await import('./leitorpdf.js');
+      pdf = lerFaturaPDF(await linhasDoPDF(buf));
+    } catch (ex) {
+      if (ex.code === 'senha') { $('#toast').classList.remove('on'); $('#dlgSenhaPdf').showModal(); return; }
+      toast(ex.message || 'Não consegui ler este PDF.', true); return;
+    }
+    if (pdf.linhas.length < 2) { toast('Não encontrei lançamentos neste PDF. Ele precisa ser a fatura gerada pelo banco (com texto), não uma foto ou digitalização. Se não der, use o CSV ou OFX.', true); return; }
+    pdf.soma = somaLida(pdf.linhas, ehPagamentoFatura);
+  } else {
+    try { texto = decodificar(buf); } catch { toast('Não consegui abrir o arquivo.', true); return; }
+  }
   const memoria = st.prefs.importacao || {};
-  if (ehOFX(texto)) {
+  if (!pdf && ehOFX(texto)) {
     const r = lerOFX(texto);
     if (!r.itens.length) { toast('Nenhum lançamento encontrado neste OFX.', true); return; }
     const lembr = memoria[`ofx|${r.banco}|${r.conta}`] || {};
@@ -3290,15 +3308,15 @@ async function abrirExtrato(arq) {
       conta: lembr.conta ?? contaArq,
       pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
   } else {
-    const linhas = lerCSV(texto);
-    if (linhas.length < 2) { toast('Não encontrei linhas neste arquivo. Use um CSV ou OFX do banco.', true); return; }
+    const linhas = pdf ? pdf.linhas : lerCSV(texto);
+    if (linhas.length < 2) { toast('Não encontrei linhas neste arquivo. Use um CSV, OFX ou a fatura em PDF do banco.', true); return; }
     const iCab = linhaCabecalho(linhas);
     const cab = linhas[iCab];
     const chave = `csv|${assinatura(cab)}`;
     const lembr = memoria[chave] || {};
     const mapa = lembr.mapa && lembr.mapa.data < cab.length ? { ...lembr.mapa } : adivinharMapa(cab);
     if (mapa.parcela === undefined) mapa.parcela = adivinharMapa(cab).parcela; // mapeamentos lembrados de antes da coluna de parcela
-    imp = { nome: arq.name, tipo: 'csv', linhas, iCab, cab, mapa, chave, sep: mapa.valor < 0 && (mapa.entrada >= 0 || mapa.saida >= 0),
+    imp = { nome: arq.name, tipo: 'csv', pdf, linhas, iCab, cab, mapa, chave, sep: mapa.valor < 0 && (mapa.entrada >= 0 || mapa.saida >= 0),
       conta: lembr.conta ?? arq.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 40),
       pagamento: lembr.pagamento ?? (mapa.inverter ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
     // fatura de cartão em CSV na primeira vez: o nome do arquivo não diz qual é o cartão; a pessoa escolhe
@@ -3565,7 +3583,8 @@ function renderImp() {
   const botaoRem = nRem ? ` e excluir ${numero(nRem)} ${nRem === 1 ? 'parcela cancelada' : 'parcelas canceladas'}` : '';
   f.innerHTML = `
     <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
-    <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
+    <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : imp.pdf ? `PDF da fatura${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}${imp.pdf.vencimento ? `, vencimento ${dataCurta(imp.pdf.vencimento)}` : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
+    ${imp.pdf && imp.pdf.total !== null ? `<p class="imp-pdf-conf ${imp.pdf.soma === imp.pdf.total ? 'ok' : 'dif'}">${imp.pdf.soma === imp.pdf.total ? `Conferido: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, o mesmo total impresso na fatura.` : `Atenção: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, mas o total impresso na fatura é ${moeda(imp.pdf.total)} (diferença de ${moeda(Math.abs(arred(imp.pdf.total - imp.pdf.soma)))}). Confira se falta alguma linha; se puder, use o CSV ou OFX desta fatura.`} Pagamento da fatura anterior não entra na soma.</p>` : ''}
     <div class="imp-mes">
       <label class="campo"><span>Em qual mês estas despesas entram?</span><select data-imp="mes">${mesesImp().map(m => `<option value="${m}" ${m === imp.mes ? 'selected' : ''}>${esc(nomeMes(m))}</option>`).join('')}</select></label>
       <small>${nFora ? `${numero(nFora)} ${nFora === 1 ? 'linha tem data de outro mês e passa' : 'linhas têm data de outro mês e passam'} para ${esc(nomeMes(imp.mes))}, no mesmo dia. ` : 'Todas as linhas já são deste mês. '}Compras parceladas: a parcela do arquivo fica neste mês e as seguintes vão para os meses depois.</small>
@@ -3850,6 +3869,11 @@ function ligarImp() {
     else if (acoes[b.dataset.acao]) acoes[b.dataset.acao](b);
   });
   $('#dlgTx').addEventListener('click', e => { if (e.target.closest('[data-acao="importar-extrato"]')) acoes['importar-extrato'](); });
+  // PDF com senha: passo a passo para salvar uma cópia sem senha pelo navegador
+  $('#dlgSenhaPdf').addEventListener('click', e => {
+    if (e.target.closest('[data-fechar-senha]') || e.target === $('#dlgSenhaPdf')) $('#dlgSenhaPdf').close();
+    else if (e.target.closest('#spEscolher')) { $('#dlgSenhaPdf').close(); acoes['importar-extrato'](); }
+  });
 }
 
 // ------------------------------------------------------------ inicialização

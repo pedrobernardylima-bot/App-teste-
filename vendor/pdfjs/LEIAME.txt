@@ -1,0 +1,3 @@
+Leitor de PDF usado na importação de faturas em PDF, rodando no próprio aparelho.
+- pdf.min.mjs, pdf.worker.min.mjs: pdfjs-dist 4.10.38, build "legacy" (Apache-2.0) https://github.com/mozilla/pdf.js
+Baixados do npm; não foram alterados.

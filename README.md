@@ -16,10 +16,17 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Voltar**: o botão Voltar no topo desfaz a última ação (lançar, editar, excluir, repetir, importar, mudar orçamento,
   regras, categorias ou patrimônio). Toque de novo para desfazer a anterior; no computador, Ctrl+Z (Cmd+Z no Mac) faz
   o mesmo. O histórico vale enquanto o app está aberto.
-- **Importar extrato (OFX ou CSV)**: na aba Lançamentos, no formulário Lançar ou em Ajustes. Lê o OFX dos bancos
+- **Importar extrato (OFX, CSV ou PDF)**: na aba Lançamentos, no formulário Lançar ou em Ajustes. Lê o OFX dos bancos
   (conta e cartão) e CSV de faturas e planilhas (escolha das colunas, lembrada para o próximo arquivo do mesmo banco).
   Mostra uma prévia com categoria sugerida; pagamentos de fatura e lançamentos parecidos vêm desmarcados, e importar
   o mesmo extrato de novo não duplica nada.
+- **Fatura em PDF**: o PDF que o banco gera (com texto; foto ou digitalização não serve) é lido no próprio aparelho
+  (pdf.js em `vendor/pdfjs`, baixado só na primeira vez) e vira as mesmas linhas do CSV da fatura (Data, Estabelecimento,
+  Portador, Valor, Parcela). Daí em diante segue o caminho do CSV, sem regra própria: mesmo mapeamento e cartão
+  lembrados, parcelas já lançadas reconhecidas, agendamentos e duplicados como no CSV. O diálogo confere a soma lida
+  com o total impresso na fatura (sem o pagamento da anterior) e avisa se não bater. PDF sem lançamentos mostra um
+  aviso. PDF com senha abre um passo a passo para tirar a senha: abrir no navegador, digitar a senha, Ctrl+P (⌘+P no
+  Mac), Salvar como PDF e importar a cópia (com botão para escolher o arquivo salvo e a dica para o celular).
 - **Compras parceladas na importação**: ao importar uma parcela (por exemplo 2/6), o app já agenda as próximas
   (3/6 a 6/6) na mesma série. Cada parcela tem identidade fixa (conta, loja, valor e número), então a fatura do mês
   seguinte, um arquivo importado duas vezes ou uma parcela já lançada à mão não viram lançamento duplicado. Mudar a
