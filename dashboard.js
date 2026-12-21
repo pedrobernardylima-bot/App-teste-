@@ -20,7 +20,7 @@ export const BALDE_PADRAO = {
   [CAT_INVEST]: 'obj',
 };
 const FORA = new Set(['Transferências']);
-const RE_NEC = /aluguel|condom|moradia|luz|agua|energia|gas\b|internet|telefon|celular|saude|farmac|medic|escola|educa|mercado|supermerc|transporte|combust|seguro|imposto|iptu|ipva|pensao|creche/;
+const RE_NEC = /irrf|inss|\bir\b|tribut|darf|fgts|taxa|aluguel|condom|moradia|luz|agua|energia|gas\b|internet|telefon|celular|saude|farmac|medic|escola|educa|mercado|supermerc|transporte|combust|seguro|imposto|iptu|ipva|pensao|creche/;
 const RE_OBJ = /invest|poupan|reserva|previd|aposent|divida|emprestimo|financiamento|consorcio/;
 
 /** Regra salva nas preferências, conferida: percentuais inteiros que somam 100 e categorias em baldes válidos. */
@@ -86,12 +86,13 @@ export function resumoAno(tx, ano, hoje, o = {}) {
   // burn rate: saídas acumuladas; no ano corrente o resto é previsto pela média dos meses fechados (ou do atual)
   const fechados = mensal.filter(x => x.decorrido && !x.parcial);
   const mediaQueima = fechados.length ? fechados.reduce((s, x) => s + x.sai, 0) / fechados.length : n ? T.sai / n : 0;
+  const mediaEnt = fechados.length ? fechados.reduce((s, x) => s + x.ent, 0) / fechados.length : n ? T.ent / n : 0;
   let acum = 0, acumEnt = 0;
   const burn = mensal.map(x => {
     if (x.futuro) {
       if (!primeiro || String(ano) !== hoje.slice(0, 4)) return { m: x.m, acum: null, acumEnt: null, previsto: true };
-      acum += mediaQueima;
-      return { m: x.m, acum: arred(acum), acumEnt: null, previsto: true };
+      acum += mediaQueima; acumEnt += mediaEnt;
+      return { m: x.m, acum: arred(acum), acumEnt: arred(acumEnt), previsto: true };
     }
     if (!x.decorrido) return { m: x.m, acum: null, acumEnt: null, previsto: false };
     acum += x.sai; acumEnt += x.ent;
@@ -105,8 +106,8 @@ export function resumoAno(tx, ano, hoje, o = {}) {
     orcamento: temOrc ? { orcado, usado: T.sai, pct: T.sai / orcado } : null,
     credito: T.sai ? { valor: T.cred, pct: T.cred / T.sai } : null,
     saldo: o.saldo || null,
-    burn, mediaQueima: arred(mediaQueima),
-    fimDoAno: burn.at(-1).acum,
+    burn, mediaQueima: arred(mediaQueima), mediaEnt: arred(mediaEnt),
+    fimDoAno: burn.at(-1).acum, fimDoAnoEnt: burn.at(-1).acumEnt,
   };
 }
 

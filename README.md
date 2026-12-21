@@ -90,13 +90,16 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
     valor informado até o fim do período), balanço mensal (fluxo líquido médio e do ano), taxa de poupança, gasto médio
     por dia (sem investimentos), orçamento usado e compras no crédito (% das saídas). O ano corrente vai até hoje, sem o
     agendado; as médias contam a partir do primeiro mês com lançamento.
-  - *Burn rate*: saídas acumuladas mês a mês, com as entradas do ano como linha de referência; meses que faltam no ano
-    corrente aparecem tracejados, estimados pela média dos meses fechados.
+  - *Burn rate*: entradas (linha verde) e saídas (linha vermelha) acumuladas mês a mês no mesmo gráfico; a distância
+    entre elas é o que sobrou. Meses que faltam no ano corrente aparecem tracejados, estimados pela média dos meses
+    fechados.
   - Balanço mês a mês: barras de entradas e saídas e a tabela (recolhida) com o fluxo líquido de cada mês.
   - Análise vertical das despesas e a regra 50/30/20 (Necessidades, Desejos, Objetivos financeiros) sobre a renda do
     ano. Objetivos = categorias desse grupo (como Investimentos) + o que sobrou da renda. As metas e o grupo de cada
     categoria se editam na própria tela (as metas precisam somar 100%) e ficam salvos nas preferências; Transferências
-    ficam fora, e dá para tirar qualquer categoria da regra ou voltar ao padrão.
+    ficam fora, e dá para tirar qualquer categoria da regra ou voltar ao padrão. A análise fica sempre à vista; a
+    tabela das despesas por categoria, para classificar cada uma, abre no botão "Classificar despesas por categoria".
+    Impostos e contribuições (IRRF, INSS, tributos) entram em Necessidades por padrão.
 - **Consultor financeiro** (no Painel), com as regras de previsão de caixa:
   - *Como o mês deve fechar*: previsão por item, nunca por categoria: o que já aconteceu, o agendado (parcelas,
     repetições), as contas que se repetem e ainda não vieram (mesma descrição em 2 dos 3 últimos meses fechados, com

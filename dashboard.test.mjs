@@ -50,6 +50,15 @@ test('burn rate no meio do ano: resto do ano previsto pela média dos meses fech
   assert.equal(R.burn[6].previsto, true);
   assert.equal(R.burn[6].acum, arredonda(R.burn[5].acum + 7500));
   assert.equal(R.fimDoAno, arredonda(R.burn[5].acum + 6 * 7500));
+  // entradas também seguem a média dos meses fechados
+  assert.equal(R.burn[6].acumEnt, arredonda(R.burn[5].acumEnt + R.mediaEnt));
+  assert.equal(R.fimDoAnoEnt, arredonda(R.burn[5].acumEnt + 6 * R.mediaEnt));
+});
+
+test('impostos e contribuições (IRRF, INSS) caem em Necessidades', () => {
+  assert.equal(baldeDe('IRRF'), 'nec');
+  assert.equal(baldeDe('INSS'), 'nec');
+  assert.equal(baldeDe('Lazer'), 'des');
 });
 const arredonda = v => Math.round(v * 100) / 100;
 

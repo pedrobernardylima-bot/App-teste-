@@ -15,11 +15,11 @@ import {
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
 } from './patrimonio.js';
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
-import { desenharBarras, desenharLinha } from './grafpainel.js';
+import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, listaCorte, excesso, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.34.0';
+const VERSAO = '2.35.0';
 const ABAS = ['painel', 'dashboard', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1047,9 +1047,10 @@ function renderDashboard() {
     </section>
 
     <section class="card meia">
-      <div class="sec-linha"><h2 class="sec">Burn rate: saídas acumuladas no ano</h2><span class="nota sec-tot">${moeda(T.sai)}</span></div>
+      <div class="sec-linha"><h2 class="sec">Burn rate: entradas e saídas acumuladas</h2><span class="nota sec-tot">${moedaSinal(T.saldo)}</span></div>
+      <div class="pn-legenda" style="margin:0 0 6px"><span><i class="pn-pos"></i>Entradas</span><span><i class="pn-neg"></i>Saídas</span>${R.burn.some(b => b.previsto && b.acum !== null) || meses.some(x => x.parcial) ? '<span><i class="pn-leg-parc"></i>tracejado: previsto ou mês em curso</span>' : ''}</div>
       <div class="graf" id="dbGrafBurn"></div>
-      <p class="nota">Quanto já saiu desde o começo do ano, mês a mês. Ritmo: ${moeda(R.mediaQueima)} por mês${corrente && R.fimDoAno !== null && R.burn.some(b => b.previsto && b.acum !== null) ? `; nesse ritmo, o ano fecha com ${moeda(R.fimDoAno)} de saídas <span class="etq etq-agend">estimado</span>` : ''}.${T.ent ? ` A linha tracejada no alto são as entradas do ano até agora (${moeda(T.ent)}): a linha das saídas acima dela é gasto maior que a renda.` : ''}</p>
+      <p class="nota">Quanto entrou e quanto saiu desde o começo do ano, somado mês a mês: entradas ${moeda(T.ent)}, saídas ${moeda(T.sai)}. Ritmo de saídas: ${moeda(R.mediaQueima)} por mês${corrente && R.fimDoAno !== null && R.burn.some(b => b.previsto && b.acum !== null) ? `; nesse ritmo, o ano fecha com ${moeda(R.fimDoAnoEnt)} de entradas e ${moeda(R.fimDoAno)} de saídas <span class="etq etq-agend">estimado</span>` : ''}. A distância entre as linhas é o que sobrou; se a vermelha passar da verde, saiu mais do que entrou.</p>
     </section>
 
     <section class="card meia">
@@ -1073,12 +1074,12 @@ function renderDashboard() {
           <div class="db-balde-sub">${moeda(x.valor)}${x.b === 'obj' ? ` · investido ${moeda(x.investido)} + sobra ${moeda(x.sobra)}` : ''} · ${x.est === 'ok' ? 'dentro da meta' : x.b === 'obj' ? `${pctTxt(-x.dif, 1)} abaixo da meta` : `${pctTxt(x.dif, 1)} acima da meta`}</div>
         </div>`).join('')}</div>
       <p class="db-erro" id="dbMetaErro" hidden></p>
-      <h3 class="sub-sec">Despesas por categoria</h3>
+      <details class="db-classif" id="dbClassif" ${st.dbClassifAberto ? 'open' : ''}><summary>Classificar despesas por categoria${V.cats.length ? ` (${numero(V.cats.length)})` : ''}</summary>
       <div class="db-cats-rola"><table class="pn-tab db-cats"><thead><tr><th>Categoria</th><th>Valor</th><th>% despesas</th><th>% renda</th><th>Grupo</th></tr></thead>
         <tbody>${V.cats.map(c => `<tr><td>${esc(c.categoria)}</td><td>${inteiro(c.valor)}</td><td>${pctTxt(c.pctDesp, 1)}</td><td>${c.pctRenda === null ? '—' : pctTxt(c.pctRenda, 1)}</td>
           <td><select data-balde-cat="${esc(c.categoria)}" aria-label="Grupo de ${esc(c.categoria)}" class="${c.escolhido ? 'db-escolhido' : ''}">${Object.entries(BALDES).map(([k, n]) => `<option value="${k}" ${c.balde === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="" ${c.balde === '' ? 'selected' : ''}>Fora da regra</option></select></td></tr>`).join('') || '<tr><td colspan="5">Nenhuma despesa no ano.</td></tr>'}</tbody>
-        ${V.cats.length ? `<tfoot><tr><td>Total</td><td>${inteiro(V.desp)}</td><td>100%</td><td>${V.renda ? pctTxt(V.desp / V.renda, 1) : '—'}</td><td></td></tr></tfoot>` : ''}</table></div>
-      <p class="nota">Edite aqui mesmo: as metas (precisam somar 100%) e o grupo de cada categoria. Fica salvo${store instanceof NuvemStore ? ' na nuvem' : ''} e vale para todos os anos. Objetivos financeiros = categorias desse grupo (como Investimentos) + o que sobrou da renda. Transferências ficam fora da regra.${Object.keys(V.regra.cats).length || [ 'nec', 'des', 'obj' ].some(b => V.regra.pct[b] !== { nec: 50, des: 30, obj: 20 }[b]) ? ' <button class="link" data-acao="dash-padrao">Voltar ao padrão 50/30/20</button>' : ''}</p>
+        ${V.cats.length ? `<tfoot><tr><td>Total</td><td>${inteiro(V.desp)}</td><td>100%</td><td>${V.renda ? pctTxt(V.desp / V.renda, 1) : '—'}</td><td></td></tr></tfoot>` : ''}</table></div></details>
+      <p class="nota">Edite aqui mesmo: as metas (precisam somar 100%) e, no botão acima, o grupo de cada categoria. Fica salvo${store instanceof NuvemStore ? ' na nuvem' : ''} e vale para todos os anos. Objetivos financeiros = categorias desse grupo (como Investimentos) + o que sobrou da renda. Transferências ficam fora da regra.${Object.keys(V.regra.cats).length || [ 'nec', 'des', 'obj' ].some(b => V.regra.pct[b] !== { nec: 50, des: 30, obj: 20 }[b]) ? ' <button class="link" data-acao="dash-padrao">Voltar ao padrão 50/30/20</button>' : ''}</p>
     </section>`;
 
   const animar = movimento() && st.dbAnimado !== ano;
@@ -1086,13 +1087,16 @@ function renderDashboard() {
   st.dbDesenhar = (anim = false) => {
     const g1 = $('#dbGrafBurn');
     const iAtual = R.burn.findIndex(b => b.parcial);
-    if (g1) desenharLinha(g1, {
-      rotulos: R.burn.map(b => NOMES_MES[Number(b.m.slice(5)) - 1]), valores: R.burn.map(b => b.acum), incluirZero: true, animar: anim,
+    if (g1) desenharLinhas(g1, {
+      rotulos: R.burn.map(b => NOMES_MES[Number(b.m.slice(5)) - 1]), animar: anim,
+      series: [{ nome: 'Entradas', cls: 'pos', valores: R.burn.map(b => b.acumEnt) }, { nome: 'Saídas', cls: 'neg', valores: R.burn.map(b => b.acum) }],
       previstoDesde: iAtual >= 0 && R.burn.some(b => b.previsto && b.acum !== null) ? iAtual : null,
       ultimoParcial: iAtual >= 0 && !R.burn.some(b => b.previsto && b.acum !== null),
-      ref: T.ent ? { valor: T.ent, rotulo: 'entradas do ano' } : null,
-      fmtEixo: compacto, fmtFim: moeda, aria: `Saídas acumuladas em ${ano}`,
-      tip: i => { const b = R.burn[i], x = R.meses[i]; return `<b>${esc(nomeMes(b.m))}</b>${b.previsto ? ' · previsto' : x.parcial ? ' · até hoje' : ''}<br>Acumulado <span class="neg">${moeda(b.acum)}</span>${b.previsto ? '' : `<br>No mês: <span class="neg">${moeda(x.sai)}</span>`}`; },
+      fmtEixo: compacto, fmtFim: moeda, aria: `Entradas e saídas acumuladas em ${ano}`,
+      tip: i => {
+        const b = R.burn[i], x = R.meses[i];
+        return `<b>${esc(nomeMes(b.m))}</b>${b.previsto ? ' · previsto' : x.parcial ? ' · até hoje' : ''}<br>Entradas acumuladas <span class="pos">${moeda(b.acumEnt)}</span><br>Saídas acumuladas <span class="neg">${moeda(b.acum)}</span><br>Sobra <span class="${clsValor(b.acumEnt - b.acum)}">${moedaSinal(arred(b.acumEnt - b.acum))}</span>${b.previsto ? '' : `<br>No mês: <span class="pos">${moeda(x.ent)}</span> · <span class="neg">${moeda(x.sai)}</span>`}`;
+      },
     });
     const g2 = $('#dbGrafMes');
     if (g2 && meses.length) desenharBarras(g2, {
@@ -1118,6 +1122,7 @@ function renderDashboard() {
     err.hidden = true;
     salvarRegra({ ...st.prefs.regra503020, pct });
   }));
+  $('#dbClassif')?.addEventListener('toggle', e => { st.dbClassifAberto = e.target.open; });
   $('#view').querySelectorAll('[data-balde-cat]').forEach(sel => sel.addEventListener('change', () => {
     const cats = { ...(st.prefs.regra503020?.cats || {}) };
     cats[sel.dataset.baldeCat] = sel.value || 'fora';

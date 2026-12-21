@@ -189,3 +189,84 @@ export function desenharLinha(el, o) {
   svg.addEventListener('pointerdown', e => mostrar(e.clientX));
   svg.addEventListener('pointerleave', () => { t.esconder(); if (!estreito) cursor.setAttribute('visibility', 'hidden'); });
 }
+
+/**
+ * Várias linhas no mesmo eixo (ex.: entradas e saídas acumuladas). Cada série tem a sua cor (cls: pos | neg).
+ * Do índice previstoDesde em diante as linhas são previsão (tracejadas); sem previsão, ultimoParcial traceja o último trecho.
+ * @param {{rotulos:string[], series:{nome:string, cls:string, valores:(number|null)[]}[], fmtEixo:(v:number)=>string,
+ *   fmtFim:(v:number)=>string, tip:(i:number)=>string, aria:string, previstoDesde?:number|null, ultimoParcial?:boolean, animar?:boolean}} o
+ */
+export function desenharLinhas(el, o) {
+  const W = Math.max(el.clientWidth, 260);
+  const estreito = W < 520;
+  const H = estreito ? 230 : 210, fonte = estreito ? 12 : 11;
+  const padR = estreito ? 16 : 20, padT = 30, padB = 24;
+  const n = o.rotulos.length;
+  const idxDe = s => s.valores.map((v, i) => (v === null || v === undefined ? -1 : i)).filter(i => i >= 0);
+  const todas = o.series.flatMap(s => idxDe(s).map(i => s.valores[i]));
+  if (!todas.length) { el.innerHTML = ''; return; }
+  const { ticks, min, max } = escala(todas, true);
+  const padL = Math.max(estreito ? 48 : 54, Math.ceil(Math.max(...ticks.map(t => o.fmtEixo(t).length)) * fonte * 0.62) + 10);
+  const x = i => padL + (n === 1 ? (W - padL - padR) / 2 : (i / (n - 1)) * (W - padL - padR));
+  const y = v => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+  const { svg, add } = base(el, W, H, o.aria);
+  for (const t of ticks) {
+    if (t !== 0) add('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'graf-grade' });
+    add('text', { x: padL - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'graf-eixo', 'font-size': fonte }).textContent = o.fmtEixo(t);
+  }
+  if (min <= 0 && max >= 0) add('line', { x1: padL, x2: W - padR, y1: y(0), y2: y(0), class: 'graf-zero' });
+  const passoRot = n > 8 && estreito ? 2 : 1;
+  for (let i = 0; i < n; i++) if ((n - 1 - i) % passoRot === 0) {
+    add('text', { x: x(i), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', class: 'graf-eixo', 'font-size': fonte }).textContent = o.rotulos[i];
+  }
+  const caminho = (s, is) => is.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(s.valores[i]).toFixed(1)}`).join('');
+  let prevMostrado = false;
+  const fins = [];
+  const linhas = [];
+  for (const s of o.series) {
+    const idx = idxDe(s);
+    if (!idx.length) continue;
+    const prevD = Number.isInteger(o.previstoDesde) && o.previstoDesde < idx.at(-1) ? o.previstoDesde : null;
+    const cheios = prevD !== null ? idx.filter(i => i <= prevD) : o.ultimoParcial && idx.length > 1 ? idx.slice(0, -1) : idx;
+    if (cheios.length) linhas.push(add('path', { d: caminho(s, cheios), class: `graf-linha db-l-${s.cls}` }));
+    if (cheios !== idx && cheios.length) {
+      add('path', { d: caminho(s, idx.filter(i => i >= cheios.at(-1))), class: `graf-linha pn-tracejado db-l-${s.cls}` });
+      if (prevD !== null && !prevMostrado) {
+        prevMostrado = true;
+        add('line', { x1: x(prevD), x2: x(prevD), y1: padT - 6, y2: H - padB, class: 'pn-ref' });
+        add('text', { x: x(prevD) + 5, y: H - padB - 7, class: 'pn-ref-rot', 'font-size': fonte - 1 }).textContent = 'previsto';
+      }
+    }
+    for (const i of cheios) add('circle', { cx: x(i), cy: y(s.valores[i]), r: 3, class: `graf-ponto db-p-${s.cls}` });
+    const z = idx.at(-1);
+    add('circle', { cx: x(z), cy: y(s.valores[z]), r: 4.5, class: cheios !== idx ? `pn-ponto-vazio db-v-${s.cls}` : `graf-ponto db-p-${s.cls}` });
+    fins.push({ s, z, yv: y(s.valores[z]) });
+  }
+  // rótulos no fim de cada linha: o da linha mais alta fica acima dela, os outros abaixo (longe da linha de cima)
+  fins.sort((a, b) => a.yv - b.yv);
+  fins.forEach((f, k) => {
+    let yt = k === 0 ? f.yv - 11 : f.yv + fonte + 9;
+    if (k > 0 && yt > H - padB - 4) yt = f.yv - 11;
+    if (k > 0 && Math.abs(yt - fins[k - 1].yt) < fonte + 4) yt = fins[k - 1].yt + fonte + 6;
+    f.yt = yt;
+    const t = add('text', { x: x(f.z) - 2, y: yt, 'text-anchor': 'end', class: `graf-fim db-t-${f.s.cls}`, 'font-size': fonte + 1 });
+    t.textContent = o.fmtFim(f.s.valores[f.z]);
+  });
+  if (o.animar && linhas[0]?.getTotalLength) { el.style.setProperty('--len', Math.max(...linhas.map(l => l.getTotalLength()))); el.classList.add('anim'); } else el.classList.remove('anim');
+
+  const cursor = add('line', { y1: padT - 6, y2: H - padB, class: 'graf-cursor', visibility: 'hidden' });
+  const tt = tooltip(el, svg, W, estreito);
+  const comValor = [...new Set(o.series.flatMap(idxDe))].sort((a, b) => a - b);
+  const mostrar = cx => {
+    const r = svg.getBoundingClientRect();
+    const px = (cx - r.left) * (W / r.width);
+    let best = comValor[0];
+    for (const i of comValor) if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i;
+    const ys = o.series.map(s => s.valores[best]).filter(v => v !== null && v !== undefined);
+    cursor.setAttribute('x1', x(best)); cursor.setAttribute('x2', x(best)); cursor.setAttribute('visibility', 'visible');
+    tt.mostrar(o.tip(best), x(best), y(Math.max(...ys)));
+  };
+  svg.addEventListener('pointermove', e => mostrar(e.clientX));
+  svg.addEventListener('pointerdown', e => mostrar(e.clientX));
+  svg.addEventListener('pointerleave', () => { tt.esconder(); if (!estreito) cursor.setAttribute('visibility', 'hidden'); });
+}
