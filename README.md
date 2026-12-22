@@ -122,6 +122,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
     valor informado até o fim do período), balanço mensal (fluxo líquido médio e do ano), taxa de poupança, gasto médio
     por dia (sem investimentos), orçamento usado e compras no crédito (% das saídas). O ano corrente vai até hoje, sem o
     agendado; as médias contam a partir do primeiro mês com lançamento.
+  - *Meta de poupança*: definida no gráfico Taxa de poupança (número inteiro de 1 a 100%; o padrão é 20%). A linha tracejada
+    é a meta; os indicadores do Dashboard e do Painel só mostram o valor e usam a meta na bolinha de estado. Fica salva
+    nas preferências, vai no backup e é separada das metas da regra 50/30/20.
   - *Burn rate*: entradas (linha verde) e saídas (linha vermelha) acumuladas mês a mês no mesmo gráfico; a distância
     entre elas é o que sobrou. Meses que faltam no ano corrente aparecem tracejados, estimados pela média dos meses
     fechados.
