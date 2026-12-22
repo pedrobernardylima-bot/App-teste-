@@ -16,7 +16,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Voltar**: o botão Voltar no topo desfaz a última ação (lançar, editar, excluir, repetir, importar, mudar orçamento,
   regras, categorias ou patrimônio). Toque de novo para desfazer a anterior; no computador, Ctrl+Z (Cmd+Z no Mac) faz
   o mesmo. O histórico vale enquanto o app está aberto.
-- **Importar extrato (OFX, CSV ou PDF)**: na aba Lançamentos, no formulário Lançar ou em Ajustes. Lê o OFX dos bancos
+- **Importar arquivo (PDF, CSV ou OFX)**: um botão só, na aba Lançamentos, no formulário Lançar e em Ajustes, para faturas e
+  extratos, um ou vários de uma vez. O app reconhece qual é qual: extrato sempre abre a janela para conferir; fatura
+  conferida entra direto. Em Ajustes, "Conferir sempre antes de importar" abre a janela em todos. Lê o OFX dos bancos
   (conta e cartão) e CSV de faturas e planilhas (escolha das colunas, lembrada para o próximo arquivo do mesmo banco).
   Mostra uma prévia com categoria sugerida; pagamentos de fatura e lançamentos parecidos vêm desmarcados, e importar
   o mesmo extrato de novo não duplica nada.
@@ -45,8 +47,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   com o total impresso na fatura (sem o pagamento da anterior) e avisa se não bater. PDF sem lançamentos mostra um
   aviso. PDF com senha abre um passo a passo para tirar a senha: abrir no navegador, digitar a senha, Ctrl+P (⌘+P no
   Mac), Salvar como PDF e importar a cópia (com botão para escolher o arquivo salvo e a dica para o celular).
-- **Importar fatura (PDF, CSV ou OFX)**: botão em Lançamentos e em Ajustes, para um ou vários arquivos de uma vez, com
-  ou sem nuvem. O arquivo é lido no aparelho e não é enviado a lugar nenhum. Quando está conferida e não há nada para
+- **Fatura que entra direto**: funciona com ou sem nuvem. O arquivo é lido no aparelho e não é enviado a lugar nenhum. Quando está conferida e não há nada para
   decidir, a fatura entra direto, com Desfazer no aviso; senão abre a janela dizendo o motivo. Conferida quer dizer:
   no PDF, cartão reconhecido pelo final impresso e soma igual ao total; no OFX, conta já importada num cartão ou final
   do número igual ao de um cartão; no CSV, formato já confirmado uma vez e cartão certo (coluna com o final, um só
@@ -87,7 +88,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Conta da entrada**: no lançamento à mão, ao escolher "Entrada" o campo Conta vira uma lista com as contas do filtro
   Dinheiro, "Dinheiro (sem conta)" e "＋ Adicionar conta…"; a entrada vai para a cédula verde da conta escolhida. O app
   sugere a última conta usada numa entrada.
-- **Conferência na importação**: a janela "Importar extrato" mostra o total de despesas que a fatura vai deixar no app
+- **Conferência na importação**: a janela de importação mostra o total de despesas que a fatura vai deixar no app
   (parcelas que já estavam lançadas + o que entra agora) e um campo para digitar o total da fatura no banco: o app diz se
   bate ou qual linha explica a diferença. Ali mesmo aparecem as possíveis duplicidades: linhas do arquivo que parecem já
   estar no app (vêm desmarcadas) e lançamentos repetidos no app naquele mês e cartão, com sugestão de qual excluir

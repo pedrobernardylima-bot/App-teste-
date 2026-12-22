@@ -36,7 +36,9 @@ export function celulas(itens) {
   const out = [];
   for (const g of grupos) {
     let c = null;
-    for (const it of g.itens.sort((a, b) => a.x - b.x)) {
+    // o mesmo texto gravado duas vezes no mesmo lugar (cabeçalho do Mercado Pago) conta uma vez só
+    const unicos = g.itens.filter((it, i) => !g.itens.slice(0, i).some(o => o.str === it.str && Math.abs(o.x - it.x) < 1));
+    for (const it of unicos.sort((a, b) => a.x - b.x)) {
       const fim = it.x + (it.w || 0);
       if (c && it.x - c.x2 < 5) { c.str += (it.x - c.x2 > 0.8 ? ' ' : '') + it.str; c.x2 = Math.max(c.x2, fim); } else {
         if (c) out.push(c);
@@ -72,13 +74,14 @@ function cabecalho(cels) {
  */
 export function lerExtratoPDF(paginas, texto = []) {
   const tudo = texto.join('\n'), nTudo = N(tudo);
-  let geo = null;
+  // páginas antes do primeiro cabeçalho reconhecido usam as colunas dele: nenhuma página com lançamentos é pulada
+  const lidas = paginas.map(itens => { const cels = celulas(itens); return { cels, cab: cabecalho(cels) }; });
+  let geo = lidas.find(p => p.cab)?.cab || null;
+  if (!geo) return null;
   const lanc = [];
   let pend = []; // começo de descrição no pé da página anterior, que continua no primeiro lançamento desta
-  for (const itens of paginas) {
-    const cels = celulas(itens);
-    const cab = cabecalho(cels);
-    if (cab) geo = cab; else if (!geo) continue;
+  for (const { cels, cab } of lidas) {
+    if (cab) geo = cab;
     const topo = cab ? cab.y - 1 : Infinity;
     const corpo = cels.filter(c => c.y < topo);
     const linhas = corpo.filter(c => c.x < geo.descX - 2 && c.x >= geo.dataX - 8 && RE_DATA.test(c.str)).sort((a, b) => b.y - a.y);
@@ -131,7 +134,7 @@ export function lerExtratoPDF(paginas, texto = []) {
       lanc.push({ dd: md[1], mm: md[2], aa: md[3] || '', descricao: partes.join(' ').replace(/\s+/g, ' ').trim(), valor, saldo });
     }
   }
-  if (!geo || !lanc.length) return null;
+  if (!lanc.length) return null;
 
   // ano que falta (dd/mm): pelo fim do período impresso
   const per = [...tudo.matchAll(/(\d{2})[/.-](\d{2})[/.-](\d{4})/g)].map(m => `${m[3]}-${m[2]}-${m[1]}`).sort();

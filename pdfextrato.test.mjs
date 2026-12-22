@@ -107,3 +107,22 @@ test('descrição que começa no pé da página continua no primeiro lançamento
   assert.equal(r.quebras, 0);
   assert.equal(r.titular, 'Fulana de Tal Souza');
 });
+
+// Mercado Pago, às vezes: o cabeçalho da primeira página vem gravado duas vezes no mesmo lugar e a segunda página não tem cabeçalho
+const cabMP = y => [P(41, y, 'Data'), P(89, y, 'Descrição'), P(197, y, 'ID da operação'), P(312, y, 'Valor'), P(384, y, 'Saldo')];
+const linMP = (y, d, desc, v, s) => [P(41, y, d, 38), P(89, y + 0.9, desc), P(197, y, '1000000000404', 55), P(305, y, v, 28), P(361, y, s, 44)];
+const TXT = ['EXTRATO DE CONTA', 'Periodo: De 01-09-2026 al 30-09-2026', 'Saldo inicial: R$ 100,00   Saldo final: R$ 135,00', 'Mercado Pago'];
+
+test('cabeçalho gravado duas vezes no mesmo lugar não faz pular páginas', () => {
+  const pag = [
+    [...cabMP(440), ...cabMP(440), ...linMP(410, '01-09-2026', 'Rendimentos', 'R$ 10,00', 'R$ 110,00'), ...linMP(380, '02-09-2026', 'Pix enviado Fulano', 'R$ -5,00', 'R$ 105,00')],
+    [...linMP(550, '09-09-2026', 'Rendimentos', 'R$ 10,00', 'R$ 115,00'), ...linMP(520, '10-09-2026', 'Rendimentos', 'R$ 10,00', 'R$ 125,00')],
+    [...cabMP(584), ...linMP(550, '17-09-2026', 'Rendimentos', 'R$ 10,00', 'R$ 135,00')],
+  ];
+  const r = lerExtratoPDF(pag, TXT);
+  assert.equal(r.linhas.length - 1, 5);
+  assert.deepEqual([r.quebras, r.saldoInicial, r.impresso.inicial, r.saldoFinal], [0, 100, 100, 135]);
+  // mesmo que o cabeçalho da primeira página não seja reconhecido, ela é lida com as colunas da seguinte
+  pag[0] = pag[0].filter(i => !cabMP(440).some(c => c.str === i.str));
+  assert.equal(lerExtratoPDF(pag, TXT).linhas.length - 1, 5);
+});

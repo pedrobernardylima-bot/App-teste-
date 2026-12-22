@@ -192,6 +192,8 @@ div.pz-item{cursor:default}
 
 /* ---------- importar extrato ---------- */
 .lanc-topo{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin:0 0 10px}
+.imp-chk.imp-sempre{align-items:flex-start;margin:14px 0 10px}.imp-sempre input{margin-top:2px;flex:none}.imp-sempre small{display:block;color:var(--muted);font-size:12px}
+.nota.imp-conferir{margin:0 0 12px}
 .lanc-topo .btn svg,.foto-tx-ext svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-right:6px;vertical-align:-3px}
 .foto-tx-ext{display:block;margin-top:8px;font-size:13px}
 .sheet-larga{width:min(760px,100%)}

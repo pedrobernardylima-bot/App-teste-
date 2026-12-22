@@ -21,7 +21,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.42.0';
+const VERSAO = '2.43.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -444,7 +444,7 @@ function acaoInicio(k) {
   if (k === 'rever') { gravarInicio({ dispensado: false }); abrirInicio(); return; }
   if (d.open) d.close();
   if (k === 'despesa') abrirForm();
-  else if (k === 'fatura') acoes['importar-extrato']();
+  else if (k === 'fatura') acoes['importar-arquivo']();
   else if (k === 'nuvem') {
     irPara('ajustes');
     const c = $('#cardNuvem');
@@ -1842,7 +1842,7 @@ function renderLancamentos() {
   if (nDup || st.filtro === 'duplicados') fs.push(['duplicados', `Duplicados${nDup ? ` (${numero(nDup)})` : ''}`]);
   $('#view').innerHTML = `
     ${nDup && st.filtro !== 'duplicados' ? `<div class="alerta alerta-lim dup-aviso"><span><b>${numero(nDup)} ${nDup === 1 ? 'possível compra em duplicidade' : 'possíveis compras em duplicidade'}</b> em ${esc(nomeMes(st.mes))}: mesmo valor e mesmo lugar em datas próximas, ou a mesma parcela lançada duas vezes. <button class="link" data-acao="filtro" data-f="duplicados">Revisar</button></span></div>` : ''}
-    <div class="lanc-topo"><button class="btn btn-peq btn-prim" data-acao="importar-fatura"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar fatura (PDF, CSV ou OFX)</button><button class="btn btn-peq" data-acao="importar-extrato">Importar extrato (OFX, CSV ou PDF)</button></div>
+    <div class="lanc-topo"><button class="btn btn-peq btn-prim" data-acao="importar-arquivo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar arquivo (PDF, CSV ou OFX)</button></div>
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
       ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
@@ -2127,7 +2127,7 @@ function renderAjustes() {
 
     ${logado && st.token ? `<section class="card meia" id="cardChaveAntiga">
       <h2 class="sec">Chave antiga do Atalho</h2>
-      <p class="texto">O app não usa mais o Atalho do iPhone: a fatura entra pelo botão <b>Importar fatura (PDF, CSV ou OFX)</b>. Apague a chave e, se tiver montado o Atalho ou alguma automação, apague também no app Atalhos.</p>
+      <p class="texto">O app não usa mais o Atalho do iPhone: a fatura entra pelo botão <b>Importar arquivo (PDF, CSV ou OFX)</b>. Apague a chave e, se tiver montado o Atalho ou alguma automação, apague também no app Atalhos.</p>
       <div class="btns"><button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave do Atalho</button></div>
     </section>` : ''}
 
@@ -2163,15 +2163,15 @@ function renderAjustes() {
     <section class="card meia">
       <h2 class="sec">Dados</h2>
       <div class="btns">
-        <button class="btn btn-peq btn-prim" data-acao="importar-fatura">Importar fatura (PDF, CSV ou OFX)</button>
-        <button class="btn btn-peq" data-acao="importar-extrato">Importar extrato (OFX, CSV ou PDF)</button>
+        <button class="btn btn-peq btn-prim" data-acao="importar-arquivo">Importar arquivo (PDF, CSV ou OFX)</button>
         <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
         <button class="btn btn-peq" data-acao="exportar-json">Baixar backup</button>
         <label class="btn btn-peq" style="display:inline-flex;align-items:center">Restaurar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
         ${logado ? botaoMigrar(local._ler()) : ''}
         ${!nuvem ? '<button class="btn btn-peq btn-perigo" data-acao="apagar-local">Apagar dados deste aparelho</button>' : ''}
       </div>
-      <p class="nota">Extrato: baixe no app ou site do banco em OFX (Money/Quicken) ou CSV e importe aqui; você confere tudo antes de gravar. O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
+      <label class="imp-chk imp-sempre"><input type="checkbox" id="impConferir" ${sempreConferir() ? 'checked' : ''}> <span>Conferir sempre antes de importar <small>a janela abre mesmo quando a fatura já está conferida (neste aparelho)</small></span></label>
+      <p class="nota">Importar arquivo: escolha uma ou várias faturas e extratos baixados do banco; o app reconhece qual é qual. Fatura conferida entra direto, com Desfazer; extrato abre a janela para você conferir. O backup leva lançamentos, categorias, regras e orçamento. Restaurar soma ao que já existe; lançamentos com o mesmo identificador são substituídos.</p>
     </section>
 
     <section class="card meia card-plano">
@@ -2980,10 +2980,9 @@ const acoes = {
     r.hidden = !r.hidden;
     for (const it of document.querySelectorAll(`.pz-item[data-alvo="${b.dataset.alvo}"]`)) it.setAttribute('aria-expanded', String(!r.hidden));
   },
-  'importar-fatura': () => { const inp = $('#arqFatura'); inp.value = ''; inp.click(); },
-  'importar-extrato': () => {
+  'importar-arquivo': () => {
     if ($('#dlgTx').open) $('#dlgTx').close();
-    const inp = $('#arqExtrato'); inp.value = ''; inp.click();
+    const inp = $('#arqImportar'); inp.value = ''; inp.click();
   },
   'sel-excluir': () => excluirSelecionados(),
   'sel-repetir': () => repetirProximoMes(st.tx.filter(t => st.sel.has(t.id))),
@@ -3225,13 +3224,13 @@ const acoes = {
   },
 };
 
-// ------------------------------------------------------------ Importar extrato (OFX / CSV / PDF da fatura)
+// ------------------------------------------------------------ Importar arquivo: fatura ou extrato (PDF / CSV / OFX)
 
 let imp = null;
 
 /**
- * Abre o arquivo na janela de importação. Com { direto: true } (botão Importar fatura), importa sem perguntar quando dá para confiar: cartão reconhecido pelo final impresso, total conferido e nada parecido com o que já
- * está no app. Devolve o que aconteceu: importada, repetida (tudo já estava
+ * Abre o arquivo na janela de importação. Com { direto: true } a fatura entra sem perguntar quando dá para confiar: cartão
+ * reconhecido, leitura conferida e nada parecido com o que já está no app. Extrato de conta sempre abre a janela. Devolve o que aconteceu: importada, repetida (tudo já estava
  * no app), aberta (a janela ficou para a pessoa conferir) ou erro.
  */
 async function abrirExtrato(arq, opts = {}) {
@@ -3244,7 +3243,7 @@ async function abrirExtrato(arq, opts = {}) {
   const ehPDF = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' || new TextDecoder().decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-';
   let pdf = null;
   if (ehPDF) {
-    toast(opts.lote ? `Lendo a fatura ${opts.lote}…` : 'Lendo o PDF…');
+    toast(opts.lote ? `Lendo o arquivo ${opts.lote}…` : 'Lendo o PDF…');
     try {
       const { lerPDF } = await import('./leitorpdf.js');
       const lido = await lerPDF(buf);
@@ -3321,42 +3320,48 @@ async function abrirExtrato(arq, opts = {}) {
   return { status: 'aberta' };
 }
 
-let importando = false, impSalvando = null;
+// neste aparelho: abrir a janela sempre, mesmo com a fatura conferida
+const LS_CONFERIR = 'fin:conferir';
+const sempreConferir = () => { try { return localStorage.getItem(LS_CONFERIR) === '1'; } catch { return false; } };
+
+let filaImp = Promise.resolve(), impSalvando = null;
+/** Um lote por vez: arquivo escolhido enquanto o anterior termina espera a vez, nunca é ignorado. */
+const importarArquivos = arqs => (filaImp = filaImp.then(() => importarLote(arqs)).catch(e => toast(e.message || 'Não consegui importar.', true)));
+
 /**
- * Botão "Importar fatura": um ou vários arquivos (PDF, CSV ou OFX), lidos no aparelho. Cada um entra direto quando está conferido; senão abre a
- * janela, e o próximo espera ela fechar. No fim, um aviso só, com Desfazer quando nada passou pela janela.
+ * Botão "Importar arquivo": uma ou várias faturas e extratos (PDF, CSV ou OFX), lidos no aparelho. A fatura conferida entra direto;
+ * o resto abre a janela, e o próximo espera ela fechar. No fim, um aviso só, com Desfazer quando nada passou pela janela.
  */
-async function importarFaturas(arqs) {
-  if (!arqs.length || importando) return;
-  importando = true;
+async function importarLote(arqs) {
+  if (!arqs.length) return;
   const cont = { importada: 0, repetida: 0, n: 0, pulada: 0, erros: [] };
   let janela = false;
   arqs.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true }));
   abrirPasso();
-  try {
-    for (const [i, arq] of arqs.entries()) {
-      hist.ate = Date.now() + 30000; // o lote inteiro é um passo só do Voltar
-      impSalvando = null;
-      let r;
-      try { r = await abrirExtrato(arq, { direto: true, lote: arqs.length > 1 ? `${i + 1} de ${arqs.length}` : '' }); }
-      catch (e) { r = { status: 'erro', motivo: e.message || 'Arquivo inválido' }; }
-      if (document.querySelector('dialog[open]')) {
-        janela = true;
-        while (document.querySelector('dialog[open]')) await new Promise(ok => setTimeout(ok, 150));
-        const n = await impSalvando;
-        if (r.status === 'aberta') r = n ? { status: 'importada', n } : { status: 'pulada' };
-        abrirPasso();
-      }
-      if (r.status === 'erro') cont.erros.push({ nome: arq.name, motivo: r.motivo }); else cont[r.status]++;
-      cont.n += r.n || 0;
+  for (const [i, arq] of arqs.entries()) {
+    hist.ate = Date.now() + 30000; // o lote inteiro é um passo só do Voltar
+    impSalvando = null;
+    let r;
+    try { r = await abrirExtrato(arq, { direto: !sempreConferir(), lote: arqs.length > 1 ? `${i + 1} de ${arqs.length}` : '' }); }
+    catch (e) { r = { status: 'erro', motivo: e.message || 'Arquivo inválido' }; }
+    // só as janelas da importação: abrir o Lançar logo em seguida não prende o próximo arquivo
+    const aberta = () => document.querySelector('#dlgImp[open], #dlgSenhaPdf[open]');
+    if (aberta()) {
+      janela = true;
+      while (aberta()) await new Promise(ok => setTimeout(ok, 150));
+      const n = await impSalvando;
+      if (r.status === 'aberta') r = n ? { status: 'importada', n } : { status: 'pulada' };
+      abrirPasso();
     }
-  } finally { importando = false; }
+    if (r.status === 'erro') cont.erros.push({ nome: arq.name, motivo: r.motivo }); else cont[r.status]++;
+    cont.n += r.n || 0;
+  }
   if (arqs.length === 1) {
     if (cont.erros.length && cont.erros[0].motivo !== 'PDF com senha') toast(cont.erros[0].motivo, true);
     return;
   }
   const f = (n, um, varios) => n && `${numero(n)} ${n === 1 ? um : varios}`;
-  toast([cont.importada && `${f(cont.importada, 'fatura importada', 'faturas importadas')} (${f(cont.n, 'lançamento', 'lançamentos')})`,
+  toast([cont.importada && `${f(cont.importada, 'arquivo importado', 'arquivos importados')} (${f(cont.n, 'lançamento', 'lançamentos')})`,
     f(cont.repetida, 'já estava no app', 'já estavam no app'), f(cont.pulada, 'cancelada', 'canceladas'),
     cont.erros.length && `não consegui ler ${cont.erros.map(e => e.nome).join(', ')}`].filter(Boolean).join('; '),
   cont.erros.length > 0, cont.importada && !janela ? { rot: 'Desfazer', fn: () => desfazer() } : null);
@@ -3402,15 +3407,17 @@ function linhasIlegiveis() {
   }).length;
 }
 
+/** O arquivo é de conta (extrato), não de cartão. */
+const ehExtrato = () => imp.pdf ? imp.pdf.tipo === 'extrato' : imp.pagamento !== 'credito';
+
 /** O que impede a fatura de entrar direto (cartão, leitura ou total); '' quando está conferida. */
 function faltaConferir() {
+  if (ehExtrato()) return 'É um extrato de conta.';
   if (imp.pdf) {
-    if (imp.pdf.tipo !== 'fatura') return 'Ela não parece uma fatura de cartão.';
     if (!imp.cartaoCerto) return imp.finais.length ? `O final do cartão (${imp.finais.join(', ')}) não bate com um único cartão cadastrado: escolha o cartão.` : 'Não achei o final do cartão no PDF: escolha o cartão.';
     return imp.pdf.total === null || Math.abs(imp.pdf.soma - imp.pdf.total) > 0.005 ? 'A soma lida não bateu com o total impresso.' : '';
   }
   // CSV e OFX não trazem o total impresso: só entram direto com formato, cartão, linhas e sinal sem dúvida
-  if (imp.pagamento !== 'credito') return 'O arquivo parece extrato de conta, não fatura de cartão.';
   if (imp.tipo === 'csv' && (!imp.lembrado || imp.sep)) return 'É a primeira vez deste formato de CSV: confira as colunas e o cartão. Na próxima ele já vem lembrado.';
   if (!imp.cartaoCerto && (imp.tipo === 'ofx' || imp.finais.length || !cartaoPelasLinhas())) return imp.finais?.length ? `O final do cartão (${imp.finais.join(', ')}) não bate com um único cartão cadastrado: escolha o cartão.` : 'O arquivo não diz de qual cartão é: confira o cartão.';
   const n = linhasIlegiveis();
@@ -3443,6 +3450,9 @@ function confExtratoHTML(e) {
   if (!e.quebras && fecha && bateImp) {
     return `<p class="imp-pdf-conf ok">Conferido pelo saldo: ${moeda(e.saldoInicial)} de saldo inicial + ${moeda(e.entradas)} de entradas − ${moeda(e.saidas)} de saídas = ${moeda(e.saldoFinal)}, o saldo final do extrato. ${numero(e.linhasOk + 1)} lançamentos lidos, todos fechando com o saldo da linha.</p>`;
   }
+  // o saldo antes do primeiro lançamento lido não é o saldo inicial impresso: falta um pedaço do extrato
+  const falta = !e.quebras && e.impresso.inicial !== null && Math.abs(e.impresso.inicial - e.saldoInicial) >= 0.005;
+  if (falta) return `<p class="imp-pdf-conf dif">Atenção: faltam lançamentos deste extrato. O saldo inicial impresso é ${moeda(e.impresso.inicial)}, mas a leitura começa em ${moeda(e.saldoInicial)}. Não importe assim: use o OFX ou CSV desta conta.</p>`;
   return `<p class="imp-pdf-conf dif">Atenção: ${e.quebras ? `${numero(e.quebras)} ${e.quebras === 1 ? 'linha não fecha' : 'linhas não fecham'} com o saldo do extrato` : 'o saldo lido não bate com o impresso'}${e.impresso.final !== null && !bateImp ? ` (saldo final impresso ${moeda(e.impresso.final)}, lido ${moeda(e.saldoFinal)})` : ''}. Algum lançamento pode ter sido lido errado; confira a lista ou use o OFX/CSV desta conta.</p>`;
 }
 
@@ -3727,9 +3737,9 @@ function renderImp() {
     nAtual && `${numero(nAtual)} ${nAtual === 1 ? 'parcela atualizada' : 'parcelas atualizadas'}`].filter(Boolean);
   const botaoRem = nRem ? ` e excluir ${numero(nRem)} ${nRem === 1 ? 'parcela cancelada' : 'parcelas canceladas'}` : '';
   f.innerHTML = `
-    <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
+    <div class="sheet-cab"><h2 id="impTitulo">${ehExtrato() ? 'Importar extrato' : 'Importar fatura'}</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
     <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : imp.pdf?.tipo === 'extrato' ? `PDF do extrato${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}` : imp.pdf ? `PDF da fatura${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}${imp.pdf.vencimento ? `, vencimento ${dataCurta(imp.pdf.vencimento)}` : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
-    ${imp.direto ? `<div class="alerta alerta-lim imp-conferir"><span>Esta fatura precisa da sua conferência. ${esc(motivoConferir())} Confira e toque em Importar.</span></div>` : ''}
+    ${imp.direto && ehExtrato() ? `<p class="nota imp-conferir">Reconhecido como extrato de conta. Confira a lista e toque em Importar.${imp.pdf ? '' : ' Se for fatura de cartão, mude a forma de pagamento para Crédito.'}</p>` : imp.direto ? `<div class="alerta alerta-lim imp-conferir"><span>Esta fatura precisa da sua conferência. ${esc(motivoConferir())} Confira e toque em Importar.</span></div>` : ''}
     ${imp.pdf?.tipo === 'extrato' ? confExtratoHTML(imp.pdf) : ''}
     ${imp.pdf?.tipo === 'fatura' && imp.pdf.total !== null ? `<p class="imp-pdf-conf ${imp.pdf.soma === imp.pdf.total ? 'ok' : 'dif'}">${imp.pdf.soma === imp.pdf.total ? `Conferido: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, o mesmo total impresso na fatura.` : `Atenção: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, mas o total impresso na fatura é ${moeda(imp.pdf.total)} (diferença de ${moeda(Math.abs(arred(imp.pdf.total - imp.pdf.soma)))}). Confira se falta alguma linha; se puder, use o CSV ou OFX desta fatura.`} Pagamento da fatura anterior não entra na soma.</p>` : ''}
     <div class="imp-mes">
@@ -3911,7 +3921,7 @@ async function salvarImp(btn) {
   }
   btn.disabled = true; btn.textContent = 'Importando…';
   const direto = imp.direto;
-  const totalLido = direto && !imp.pdf ? arred(-imp.rows.filter(r => r.status !== 'fatura').reduce((s, r) => s + r.valor, 0)) : null;
+  const totalLido = direto && !imp.pdf && !ehExtrato() ? arred(-imp.rows.filter(r => r.status !== 'fatura').reduce((s, r) => s + r.valor, 0)) : null;
   try {
     if (lista.length) await store.salvarTransacoes(lista);
     // compra estornada: as parcelas que não vão mais vir saem do app
@@ -3948,7 +3958,7 @@ async function salvarImp(btn) {
     await carregar({ silencioso: true });
     irPara('lancamentos');
     const nN = novos.length;
-    toast((direto ? `Fatura ${conta}: ` : '') + [nN && `${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
+    toast((direto ? `${ehExtrato() ? 'Extrato' : 'Fatura'} ${conta}: ` : '') + [nN && `${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
       futs.length && `${numero(futs.length)} ${futs.length === 1 ? 'parcela agendada' : 'parcelas agendadas'}`,
       atualizadas.length && `${numero(atualizadas.length)} ${atualizadas.length === 1 ? 'parcela já lançada foi atualizada' : 'parcelas já lançadas foram atualizadas'}`,
       remover.length && `${numero(remover.length)} ${remover.length === 1 ? 'parcela de compra cancelada excluída' : 'parcelas de compra cancelada excluídas'}`].filter(Boolean).join(', ') + (totalLido === null ? '' : `. Total do arquivo: ${moeda(totalLido)} (confira com o banco)`), false, direto ? { rot: 'Desfazer', fn: () => desfazer() } : null);
@@ -3960,8 +3970,7 @@ async function salvarImp(btn) {
 }
 
 function ligarImp() {
-  $('#arqExtrato').addEventListener('change', e => abrirExtrato(e.target.files[0]));
-  $('#arqFatura').addEventListener('change', e => importarFaturas([...e.target.files]));
+  $('#arqImportar').addEventListener('change', e => importarArquivos([...e.target.files]));
   const f = $('#formImp');
   // total do banco: confere enquanto digita, sem redesenhar a janela (o campo não perde o foco)
   f.addEventListener('input', e => {
@@ -4035,7 +4044,7 @@ function ligarImp() {
     else if (b.dataset.acao === 'imp-salvar') impSalvando = salvarImp(b);
     else if (acoes[b.dataset.acao]) acoes[b.dataset.acao](b);
   });
-  $('#dlgTx').addEventListener('click', e => { if (e.target.closest('[data-acao="importar-extrato"]')) acoes['importar-extrato'](); });
+  $('#dlgTx').addEventListener('click', e => { if (e.target.closest('[data-acao="importar-arquivo"]')) acoes['importar-arquivo'](); });
   // Consultor: abre por cima do Painel só quando a pessoa pede
   $('#dlgConsultor').addEventListener('click', e => {
     if (e.target.closest('[data-fechar-cs]') || e.target === $('#dlgConsultor')) $('#dlgConsultor').close();
@@ -4044,7 +4053,7 @@ function ligarImp() {
   // PDF com senha: passo a passo para salvar uma cópia sem senha pelo navegador
   $('#dlgSenhaPdf').addEventListener('click', e => {
     if (e.target.closest('[data-fechar-senha]') || e.target === $('#dlgSenhaPdf')) $('#dlgSenhaPdf').close();
-    else if (e.target.closest('#spEscolher')) { $('#dlgSenhaPdf').close(); acoes['importar-extrato'](); }
+    else if (e.target.closest('#spEscolher')) { $('#dlgSenhaPdf').close(); acoes['importar-arquivo'](); }
   });
 }
 
@@ -4225,6 +4234,7 @@ function iniciar() {
   view.addEventListener('toggle', e => { if (e.target.id === 'dobraRegras') st.regrasAbertas = e.target.open; }, true);
   // aparência: troca na hora e redesenha (os gráficos usam tons próprios no escuro)
   view.addEventListener('change', e => {
+    if (e.target.id === 'impConferir') { try { if (e.target.checked) localStorage.setItem(LS_CONFERIR, '1'); else localStorage.removeItem(LS_CONFERIR); } catch { /* sem armazenamento */ } return; }
     if (e.target.name !== 'tema') return;
     try { localStorage.setItem(LS_TEMA, e.target.value); } catch { /* ignora */ }
     aplicarTema(); render();
