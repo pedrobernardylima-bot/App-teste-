@@ -16,12 +16,12 @@ import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
 } from './patrimonio.js';
-import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
+import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, META_POUPANCA_PADRAO, metaPoupancaValida, normalizarMetaPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.41.0';
+const VERSAO = '2.41.1';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -125,6 +125,7 @@ async function carregar({ silencioso = false } = {}) {
       cartoes: Array.isArray(prefs.cartoes) ? prefs.cartoes.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim(), final: /^\d{4}$/.test(c.final || '') ? c.final : '' })) : [],
       contas: Array.isArray(prefs.contas) ? prefs.contas.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim().slice(0, 60) })) : [],
       regra503020: normalizarRegra(prefs.regra503020),
+      ...(metaPoupancaValida(prefs.metaPoupanca) ? { metaPoupanca: prefs.metaPoupanca } : {}),
       // nomes do titular das contas: Pix entre contas da mesma pessoa não é receita nem despesa
       titulares: juntarTitulares(Array.isArray(prefs.titulares) ? prefs.titulares : []),
     };
@@ -158,6 +159,9 @@ async function carregar({ silencioso = false } = {}) {
   if (st.estado === 'ok') talvezInicio();
 }
 
+/** Meta de poupança em %: só se edita no gráfico Taxa de poupança (Dashboard); os indicadores apenas a mostram. */
+const metaPoupanca = () => normalizarMetaPoupanca(st.prefs.metaPoupanca);
+
 async function salvarPrefs() {
   definirTitulares(st.prefs.titulares);
   try { await store.salvarPrefs(st.prefs); } catch (e) { toast(e.message, true); }
@@ -183,7 +187,7 @@ function descreverPasso(p) {
     const a = JSON.parse(p.prefs), b = JSON.parse(hist.prefs);
     const mudou = k => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
     partes.push(mudou('orcamento') || mudou('orcamentoMes') ? 'mudança no orçamento' : mudou('patrimonio') ? 'mudança no patrimônio'
-      : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : 'mudança nos ajustes');
+      : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : mudou('metaPoupanca') ? 'mudança na meta de poupança' : 'mudança nos ajustes');
   }
   return partes.join(' e ') || 'última ação';
 }
@@ -666,7 +670,7 @@ function renderPainel() {
     { id: 'resultado', rot: futuro ? 'Resultado previsto' : 'Resultado do mês', val: moedaSinal(T.saldo), cls: clsValor(T.saldo),
       sub: `entradas ${moeda(T.ent)} · saídas ${moeda(T.sai)}`, est: !T.n ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
     { id: 'poupanca', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
-      sub: T.taxaPoupanca === null ? 'sem entradas no mês' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
+      sub: T.taxaPoupanca === null ? 'sem entradas no mês' : `guardou ${moedaSinal(T.poupanca)} · meta: ${numero(metaPoupanca())}%`, est: estadoPoupanca(T.taxaPoupanca, metaPoupanca()) },
     { id: 'dia', rot: 'Gasto médio por dia', val: T.consumo ? moeda(T.consumo / dias) : '—',
       sub: proj !== null ? `no ritmo atual, o mês fecha com ${moeda(proj)} de gastos <span class="etq etq-agend">estimado</span>` : `${moeda(T.consumo)} em ${numero(dias)} dias, sem investimentos` },
     { id: 'orcamento', rot: 'Orçamento usado', val: totOrc ? pctTxt(T.sai / totOrc) : '—', cls: estOrc === 'crit' ? 'neg' : '',
@@ -763,7 +767,7 @@ function renderPainel() {
       ${heroResultado(kpiPor('resultado'), T, { futuro, passado: m < atual })}
       ${formasHTML(ts, m, { futuro, passado: m < atual })}
       <div class="pn-cards">${grupoMes.slice(1).map(k => kpiPainel({ ...k, card: true })).join('')}</div>
-      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
+      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar ${numero(metaPoupanca())}% ou mais das entradas (a sua meta, definida no gráfico Taxa de poupança do Dashboard); parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
     </section>
 
     <button type="button" class="cs-abrir" data-acao="consultor-abrir" aria-haspopup="dialog" title="Consultor financeiro: previsão do mês, cortes e próximos meses">
@@ -856,7 +860,7 @@ function ganhosAno(ano, hoje) {
       <div class="pn-kpis pn-kpis-5">${[
         { id: 'g-ent', rot: 'Ganhos no ano', val: moeda(gA.ent), cls: 'pos', sub: `soma de ${numero(gA.meses)} ${gA.meses === 1 ? 'mês' : 'meses'} · média ${moeda(gA.meses ? gA.ent / gA.meses : 0)} por mês` },
         { id: 'g-sobra', rot: 'Sobra acumulada', val: moedaSinal(gA.saldo), cls: clsValor(gA.saldo), sub: gA.ent ? `${pctTxt(gA.saldo / gA.ent)} dos ganhos ficaram` : 'sem entradas no ano', est: gA.saldo < 0 ? 'crit' : gA.ent && gA.saldo / gA.ent < 0.1 ? 'lim' : 'ok' },
-        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca) },
+        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca, metaPoupanca()) },
         { id: 'g-rend', rot: 'Rendimento no ano', val: rendAno === null ? '—' : moedaSinal(rendAno), cls: rendAno === null ? '' : clsValor(rendAno), sub: rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
         { id: 'g-total', rot: 'Ganhos desde o início', val: moeda(totGeral.ent), sub: `${anos.length === 1 ? `só ${anos[0].ano}` : `${anos[0].ano} a ${anos.at(-1).ano}`} · sobra total ${moedaSinal(totGeral.saldo)}` },
       ].map(kpiPainel).join('')}</div>
@@ -926,7 +930,7 @@ function renderDashboard() {
     { id: 'd-fluxo', rot: 'Sobra do ano', val: moedaSinal(T.saldo), cls: clsValor(T.saldo),
       sub: `${R.medias ? `média ${moedaSinal(R.medias.saldo)}/mês` : periodo}${T.ent ? ` · ${pctTxt(T.saldo / T.ent)} das entradas ficaram` : ''}`, est: !nM ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
     { id: 'd-poup', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
-      sub: T.taxaPoupanca === null ? 'sem entradas no ano' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
+      sub: T.taxaPoupanca === null ? 'sem entradas no ano' : `guardou ${moedaSinal(T.poupanca)} · meta: ${numero(metaPoupanca())}%`, est: estadoPoupanca(T.taxaPoupanca, metaPoupanca()) },
     { id: 'd-inv', rot: 'Investido no ano', val: gA ? moeda(gA.aportes) : '—', sub: 'aplicado na categoria Investimentos' },
     { id: 'd-rend', rot: 'Rendimento no ano', val: ganhos.rendAno === null ? '—' : moedaSinal(ganhos.rendAno), cls: ganhos.rendAno === null ? '' : clsValor(ganhos.rendAno),
       sub: ganhos.rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
@@ -995,9 +999,11 @@ function renderDashboard() {
     </section>
 
     ${serieP.length ? `<section class="card meia db-par">
-      <div class="sec-linha"><h2 class="sec">Taxa de poupança</h2><span class="nota sec-tot">${ano}</span></div>
+      <div class="sec-linha"><h2 class="sec">Taxa de poupança · ${ano}</h2>
+        <label class="db-meta"><i class="db-leg-meta" aria-hidden="true"></i>meta <input type="number" inputmode="numeric" min="1" max="100" step="1" value="${metaPoupanca()}" id="dbMetaPoup" aria-label="Meta de poupança em % das entradas" aria-describedby="dbMetaPoupErro">%</label></div>
+      <p class="db-erro" id="dbMetaPoupErro" role="alert" hidden></p>
       <div class="graf" id="dbGrafPoup"></div>
-      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês de ${ano}. A linha tracejada marca a referência de 20%.${serieP.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
+      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês de ${ano}. A linha tracejada é a sua meta: mude o número acima e os indicadores acompanham.${serieP.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}${metaPoupanca() !== META_POUPANCA_PADRAO ? ` <button class="link" id="dbMetaPoupPadrao">Voltar para ${numero(META_POUPANCA_PADRAO)}%</button>` : ''}</p>
     </section>` : ''}
 
     <div class="meia db-par db-coluna">
@@ -1065,13 +1071,26 @@ function renderDashboard() {
     if (g3) desenharLinha(g3, {
       rotulos: serieP.map(x => NOMES_MES[Number(x.m.slice(5)) - 1]),
       valores: serieP.map(x => (x.taxaPoupanca === null ? null : Math.round(x.taxaPoupanca * 1000) / 10)),
-      ref: { valor: 20, rotulo: 'referência 20%' }, ultimoParcial: serieP.at(-1).parcial, animar: anim,
+      ref: { valor: metaPoupanca() }, ultimoParcial: serieP.at(-1).parcial, animar: anim,
       fmtEixo: v => `${numero(v)}%`, fmtFim: v => `${v > 0 ? '+' : ''}${numero(v, 1)}%`,
-      aria: `Taxa de poupança por mês em ${ano}`,
+      aria: `Taxa de poupança por mês em ${ano}; meta de ${numero(metaPoupanca())}%`,
       tip: i => { const x = serieP[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Poupou <span class="${clsValor(x.poupanca)}">${moedaSinal(x.poupanca)}</span> de ${moeda(x.ent)} que entraram`; },
     });
   };
   st.dbDesenhar(animar);
+
+  // meta de poupança: definida aqui, no gráfico; os indicadores só mostram o valor
+  const salvarMetaPoupanca = async v => {
+    st.prefs.metaPoupanca = v; await salvarPrefs(); renderDashboard();
+    $('#dbMetaPoup')?.focus({ preventScroll: true });
+  };
+  $('#dbMetaPoup')?.addEventListener('change', e => {
+    const v = e.target.value.trim() === '' ? NaN : Number(e.target.value), err = $('#dbMetaPoupErro');
+    err.hidden = metaPoupancaValida(v);
+    if (!err.hidden) { err.textContent = `Use um número inteiro de 1 a 100. A meta continua em ${numero(metaPoupanca())}%.`; return; }
+    if (v !== metaPoupanca()) salvarMetaPoupanca(v);
+  });
+  $('#dbMetaPoupPadrao')?.addEventListener('click', () => salvarMetaPoupanca(META_POUPANCA_PADRAO));
 
   // edição na própria tela: metas (somam 100) e grupo de cada categoria
   const salvarRegra = async regra => { st.prefs.regra503020 = normalizarRegra(regra); await salvarPrefs(); renderDashboard(); };
@@ -2815,6 +2834,7 @@ function mesclarPrefs(o) {
     const ids = new Set(st.prefs.importacoes.map(x => x.id));
     st.prefs.importacoes = [...st.prefs.importacoes, ...o.importacoes.filter(x => x && x.id && Array.isArray(x.ids) && !ids.has(x.id))];
   }
+  if (!metaPoupancaValida(st.prefs.metaPoupanca) && metaPoupancaValida(o.metaPoupanca)) st.prefs.metaPoupanca = o.metaPoupanca;
   if (!st.prefs.nome && typeof o.nome === 'string' && o.nome.trim()) st.prefs.nome = o.nome.trim().slice(0, 30);
   if (Array.isArray(o.cartoes)) {
     const ks = new Set((st.prefs.cartoes || []).map(c => chaveCartao(contaDoCartao(c))));
