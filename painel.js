@@ -114,10 +114,15 @@ export function projecaoMes(consumo, m, hoje) {
   return arred(consumo / dia * diasNoMes(m));
 }
 
-/** Três estados: ok | lim | crit, ou neutro quando não há como avaliar. */
-export function estadoPoupanca(taxa) {
+/** Meta de poupança (% das entradas) definida pela pessoa: inteiro de 1 a 100; sem valor válido, o padrão. */
+export const META_POUPANCA_PADRAO = 20;
+export const metaPoupancaValida = v => Number.isInteger(v) && v >= 1 && v <= 100;
+export const normalizarMetaPoupanca = v => (metaPoupancaValida(v) ? v : META_POUPANCA_PADRAO);
+
+/** Três estados: ok | lim | crit, ou neutro quando não há como avaliar. metaPct: a meta em % (ex.: 20). */
+export function estadoPoupanca(taxa, metaPct = META_POUPANCA_PADRAO) {
   if (taxa === null) return 'neutro';
-  return taxa >= 0.2 ? 'ok' : taxa >= 0 ? 'lim' : 'crit';
+  return taxa >= metaPct / 100 ? 'ok' : taxa >= 0 ? 'lim' : 'crit';
 }
 export function estadoEndividamento(pct) {
   if (pct === null) return 'neutro';

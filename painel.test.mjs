@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento } from './painel.js';
+import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, normalizarMetaPoupanca } from './painel.js';
 
 const tx = [
   { data: '2026-11-05', valor: 5000, categoria: 'Salário' },
@@ -81,4 +81,10 @@ test('porCategoria separa entradas e saídas', async () => {
   const tx = [{ valor: 100, categoria: 'Salário' }, { valor: 50, categoria: 'Extra' }, { valor: 30, categoria: 'Extra' }, { valor: -20, categoria: 'Mercado' }];
   assert.deepEqual(porCategoria(tx, 1), [['Salário', 100], ['Extra', 80]]);
   assert.deepEqual(porCategoria(tx, -1), [['Mercado', 20]]);
+});
+
+test('meta de poupança: definida pela pessoa, muda o estado; inválida volta ao padrão', () => {
+  assert.equal(estadoPoupanca(0.25, 30), 'lim'); assert.equal(estadoPoupanca(0.3, 30), 'ok'); assert.equal(estadoPoupanca(0.15, 10), 'ok');
+  assert.equal(normalizarMetaPoupanca(35), 35);
+  for (const v of [undefined, null, 0, 101, 12.5, '30', NaN]) assert.equal(normalizarMetaPoupanca(v), 20);
 });

@@ -109,7 +109,7 @@ export function desenharBarras(el, o) {
 
 /**
  * Linha por período, com linha de referência opcional (meta) e o último ponto parcial (vazado, tracejado).
- * @param {{rotulos:string[], valores:(number|null)[], ref?:{valor:number, rotulo:string}, fmtEixo:(v:number)=>string,
+ * @param {{rotulos:string[], valores:(number|null)[], ref?:{valor:number, rotulo?:string}, fmtEixo:(v:number)=>string,
  *   fmtFim:(v:number)=>string, tip:(i:number)=>string, aria:string, ultimoParcial?:boolean, incluirZero?:boolean, animar?:boolean}} o
  */
 export function desenharLinha(el, o) {
@@ -141,7 +141,7 @@ export function desenharLinha(el, o) {
   if (min <= 0 && max >= 0) add('line', { x1: padL, x2: W - padR, y1: y(0), y2: y(0), class: 'graf-zero' });
   if (o.ref) {
     add('line', { x1: padL, x2: W - padR, y1: y(o.ref.valor), y2: y(o.ref.valor), class: 'pn-ref' });
-    add('text', { x: padL + 4, y: y(o.ref.valor) - 5, class: 'pn-ref-rot', 'font-size': fonte - 1 }).textContent = o.ref.rotulo;
+    if (o.ref.rotulo) add('text', { x: padL + 4, y: y(o.ref.valor) - 5, class: 'pn-ref-rot', 'font-size': fonte - 1 }).textContent = o.ref.rotulo;
   }
   const passoRot = n > 20 && estreito ? 5 : n > 8 && estreito ? 2 : 1;
   for (let i = 0; i < n; i++) if ((n - 1 - i) % passoRot === 0) {
