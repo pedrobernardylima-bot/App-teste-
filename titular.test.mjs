@@ -51,3 +51,9 @@ test('totais deixam de fora as transferências entre contas do titular', () => {
   assert.equal(ehEntreContas(tx[3]), false);
   definirTitulares([]);
 });
+
+test('mesma titularidade dita pelo banco vale sem nome; "entre contas" sozinho não', async () => {
+  const { ehMesmaTitularidade } = await import('./titular.js');
+  for (const d of ['TED mesma titularidade', 'Transferência entre minhas contas', 'TRANSF CONTA PRÓPRIA']) assert.ok(ehMesmaTitularidade(d), d);
+  for (const d of ['Transferência entre contas Joana', 'Pix enviado Carla']) assert.ok(!ehMesmaTitularidade(d), d);
+});

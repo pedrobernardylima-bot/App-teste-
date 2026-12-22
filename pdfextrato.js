@@ -4,6 +4,7 @@
 // data, como no Mercado Pago) vão para o lançamento mais próximo. O saldo de cada linha confere a leitura.
 import { semAcento } from './format.js';
 import { titularDoCabecalho } from './titular.js';
+import { ehLinhaDeSaldo } from './importar.js';
 
 export const CAB_EXTRATO = ['Data', 'Descrição', 'Valor', 'Saldo'];
 
@@ -140,7 +141,7 @@ export function lerExtratoPDF(paginas, texto = []) {
     if (!x.aa && fim && Number(x.mm) > Number(fim.slice(5, 7))) a = String(Number(a) - 1);
     return `${a}-${x.mm}-${x.dd}`;
   };
-  const itens = lanc.filter(x => x.valor !== 0 && !/^saldo\b|saldo (anterior|do dia|final|inicial|em conta)/.test(N(x.descricao)))
+  const itens = lanc.filter(x => x.valor !== 0 && !ehLinhaDeSaldo(x.descricao))
     .map(x => ({ ...x, data: iso(x) }));
 
   // ordem do extrato e conferência pelo saldo de cada linha

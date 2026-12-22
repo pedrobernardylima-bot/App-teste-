@@ -103,12 +103,12 @@ const N = s => semAcento(String(s || '')).toLowerCase().trim();
  */
 export function adivinharMapa(cab) {
   const h = cab.map(N);
-  const acha = (...res) => { for (const re of res) { const i = h.findIndex(x => re.test(x)); if (i >= 0) return i; } return -1; };
+  // a coluna de saldo nunca é o valor do lançamento
+  const acha = (...res) => { for (const re of res) { const i = h.findIndex(x => !/\b(saldo|balance)\b/.test(x) && re.test(x)); if (i >= 0) return i; } return -1; };
   const data = acha(/^data( (do )?lancamento| da compra| mov)?$/, /^date$/, /\bdata\b/, /date/);
-  let valor = acha(/^valor( \(r\$\))?( em r\$)?$/, /^amount$/, /^valor (da )?(transacao|compra|lancamento)/, /^valor\b(?!.*(usd|dolar|us\$))/, /amount|value/);
-  const entrada = acha(/^(entrada|credito|creditos)( \(r\$\))?$/);
-  const saida = acha(/^(saida|debito|debitos)( \(r\$\))?$/);
-  if (entrada >= 0 && saida >= 0 && valor >= 0 && /saldo/.test(h[valor])) valor = -1;
+  const valor = acha(/^valor( \(r\$\))?( em r\$)?$/, /^amount$/, /^valor (da )?(transacao|compra|lancamento)/, /^valor\b(?!.*(usd|dolar|us\$))/, /amount|value/);
+  const entrada = acha(/^(entradas?|creditos?)( \(r\$\))?$/);
+  const saida = acha(/^(saidas?|debitos?)( \(r\$\))?$/);
   const descricao = acha(/^(descricao|historico|title|estabelecimento|lancamento|detalhe|memo)$/, /descri|histor|estabelec|title|lancamento|detalhe/);
   // fatura de cartão: compras vêm positivas (Nubank: date,title,amount; outros: estabelecimento, portador, parcela)
   const inverter = (h.includes('title') && h.includes('amount'))
@@ -191,6 +191,26 @@ export function converterLinhas(linhas, mapa) {
 export function ehPagamentoFatura(descricao) {
   const d = N(descricao);
   return /pagamentos? (recebido|efetuado|de fatura|fatura)|pagamentos? validos?|pagto\.? recebido|pagto\.? (de )?fatura|pag(amento)? fat\b|fatura (do )?cart|^pagamento$|pagamento cartao|deb(ito)? aut(omatico)?.*(cartao|fatura)/.test(d);
+}
+
+/**
+ * Linha que só informa o saldo da conta (saldo anterior, do dia, "S A L D O" do BB, "SDO"): não é entrada nem saída.
+ * Rendimento do saldo e pagamento de saldo devedor são dinheiro de verdade e continuam.
+ */
+export function ehLinhaDeSaldo(descricao) {
+  const d = N(descricao);
+  if (/^s a l d o\b/.test(d)) return true;
+  if (/saldo (devedor|rotativo|em atraso|parcelado|financiado)/.test(d)) return false;
+  if (/^(saldo|sdo)\b/.test(d)) return true;
+  return /\b(saldo|sdo) (anterior|do dia|final|inicial|atual|disponivel|em conta)\b/.test(d)
+    && !/\b(rend\w*|juros|remunera\w*|iof|tarifa|pix|ted|doc|transf\w*|pag\w*|resgate|aplic\w*)\b/.test(d);
+}
+
+/** Boleto ou conta paga a um banco ou emissor de cartão: pode ser a fatura, mas a descrição sozinha não garante. */
+export function pagoAoBanco(descricao) {
+  const d = N(descricao);
+  return /^(pagamento|pagto|pgto|pag|boleto|deb(ito)?)\b/.test(d) && !/\b(qr|pix|divida|emprestimos?|financiamento|consorcio|seguro|tarifa)\b/.test(d)
+    && /\b(nu pagamentos|nubank|banco|itau|itaucard|bradesco|santander|mercado pago|c6 bank|picpay|pagseguro|pagbank|xp s\.?a|caixa economica|cartoes|bradescard|credicard)\b/.test(d);
 }
 
 /**

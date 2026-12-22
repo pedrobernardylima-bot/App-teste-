@@ -13,8 +13,8 @@ export const partesNome = nome => palavras(nome).filter(p => !PARTICULAS.has(p) 
 
 /**
  * A descrição traz o nome do titular? Pede o primeiro nome e, logo em seguida, ao menos mais uma parte do nome
- * na mesma ordem (pode pular as do meio): "JOÃO PEREIRA" e "João Carlos Pereira De" valem para
- * "João Carlos Pereira de Souza"; "Maria Alves de Souza" e "João Marcos" não.
+ * na mesma ordem (pode pular as do meio): "ANA MOREIRA" e "Ana Beatriz Moreira Da" valem para
+ * "Ana Beatriz Moreira da Costa"; "Teresa Moreira da Costa" e "Ana Paula" não.
  */
 export function ehDoTitular(descricao, titulares = []) {
   const d = palavras(descricao).filter(p => !PARTICULAS.has(p));
@@ -29,6 +29,13 @@ export function ehDoTitular(descricao, titulares = []) {
   }
   return false;
 }
+
+// o próprio banco diz que a transferência é entre contas da mesma pessoa ("entre contas" sozinho não garante)
+const PROPRIA = /mesma titularidade|mesmo titular|\bcontas? proprias?\b|entre (as )?(minhas|suas) contas|entre contas (do mesmo|da mesma)/;
+
+/** Transferência para a própria pessoa: pelo nome do titular ou porque a descrição do banco diz. */
+export const ehMesmaTitularidade = (descricao, titulares = []) =>
+  PROPRIA.test(semAcento(String(descricao || '')).toLowerCase()) || ehDoTitular(descricao, titulares);
 
 /** Lista de nomes sem repetidos (pela forma normalizada), na ordem em que vieram. */
 export function juntarTitulares(...listas) {
@@ -70,4 +77,4 @@ export function definirTitulares(lista) { atuais = juntarTitulares(lista || []);
 export const titularesAtuais = () => atuais.slice();
 
 /** Transferência entre contas da própria pessoa: fica fora de receitas e despesas. */
-export const ehEntreContas = (t, titulares = atuais) => t.categoria === CAT_TRANSF && ehDoTitular(t.descricao, titulares);
+export const ehEntreContas = (t, titulares = atuais) => t.categoria === CAT_TRANSF && ehMesmaTitularidade(t.descricao, titulares);

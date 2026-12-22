@@ -29,10 +29,14 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Mesma titularidade**: Pix, TED e transferências entre contas da própria pessoa não são receita nem despesa. O
   importador lê o nome do titular no cabeçalho do extrato em PDF (o OFX não traz; vale o nome já guardado) e mostra o
   campo "Titular das contas" para conferir ou digitar. Linha com o primeiro nome seguido de outra parte do nome
-  ("PEDRO SILVA", "Pedro Augusto Silva De") vai para Transferências com a etiqueta "mesma titularidade" e continua marcada,
-  para o saldo de cada conta bater com o banco; parentes com o mesmo sobrenome e outro primeiro nome não entram. Resumo e
-  Dashboard deixam esses lançamentos fora de entradas, saídas e taxa de poupança, e o Dashboard diz quanto ficou de fora.
+  ("PEDRO SILVA", "Pedro Augusto Silva De") leva a etiqueta "mesma titularidade" e, no extrato, vem desmarcada: é
+  mostrada, mas não é lançada. Vale também quando o banco escreve "mesma titularidade" ou "contas próprias"; parentes com o mesmo sobrenome e outro primeiro nome não entram. Resumo e
+  Dashboard deixam os que já estavam no app (em Transferências) fora de entradas, saídas e taxa de poupança, e o Dashboard diz quanto ficou de fora.
   Trocar a categoria de um deles para outra faz ele voltar a contar. Os nomes ficam nas preferências (`titulares`).
+- **O que o extrato lança**: só entradas e saídas. Linhas de saldo (anterior, do dia, "SDO", "S A L D O") são ignoradas em
+  PDF, OFX e CSV; pagamento de fatura vem desmarcado. Boleto pago a um banco é tratado como fatura quando o valor é o
+  total de uma fatura importada no app; sem isso, continua marcado com o aviso "pode ser fatura: confira" e
+  um botão que deixa todos esses fora de uma vez.
   No PDF, a descrição que começa no pé de uma página e continua na seguinte é juntada.
 - **Fatura em PDF**: o PDF que o banco gera (com texto; foto ou digitalização não serve) é lido no próprio aparelho
   (pdf.js em `vendor/pdfjs`, baixado só na primeira vez) e vira as mesmas linhas do CSV da fatura (Data, Estabelecimento,

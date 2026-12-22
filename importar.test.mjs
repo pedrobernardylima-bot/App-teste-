@@ -179,3 +179,18 @@ test('pagamento de fatura em outros formatos', async () => {
   for (const d of ['Pagamentos Validos Normais', 'Pagamento recebido', 'PAGTO RECEBIDO', 'Pagamento de fatura']) assert.ok(ehPagamentoFatura(d), d);
   for (const d of ['Pagto Loja', 'RENTCARS*MOVIDA', 'Estorno de "Renner"']) assert.ok(!ehPagamentoFatura(d), d);
 });
+
+test('extrato: linha de saldo não é entrada nem saída; rendimento e dívida continuam', async () => {
+  const { ehLinhaDeSaldo, pagoAoBanco } = await import('./importar.js');
+  for (const d of ['SALDO ANTERIOR', 'Saldo do dia', 'S A L D O', 'SDO CTA/APL AUTOMATICAS', 'Saldo', 'SALDO TOTAL DISPONÍVEL DIA', 'Extrato - saldo final']) assert.ok(ehLinhaDeSaldo(d), d);
+  for (const d of ['Rendimento do saldo em conta', 'REND PAGO SALDO ATUAL', 'Saldo devedor do cheque especial', 'Pix recebido Ana', 'Pagamento saldo final obra', 'Saldao de Moveis', 'Mercado Saldoso', '']) assert.ok(!ehLinhaDeSaldo(d), d);
+  for (const d of ['Pagamento para NU PAGAMENTOS SA', 'PAGTO BOLETO ITAU UNIBANCO', 'Boleto BANCO FICTICIO']) assert.ok(pagoAoBanco(d), d);
+  for (const d of ['Pagamento com QR Pix MERCADO PAGO', 'Pagamento de conta COPEL', 'Pix enviado NUBANK', 'Compra Banco do Livro', 'Débito por dívida Empréstimos Mercado Pago']) assert.ok(!pagoAoBanco(d), d);
+});
+
+test('CSV: a coluna de saldo nunca vira o valor; colunas "Entradas" e "Saídas" no plural', () => {
+  let m = adivinharMapa(['Data', 'Histórico', 'Valor do Saldo', 'Entradas (R$)', 'Saídas (R$)']);
+  assert.deepEqual([m.valor, m.entrada, m.saida], [-1, 3, 4]);
+  m = adivinharMapa(['Data', 'Lançamento', 'Saldo (R$)', 'Valor (R$)']);
+  assert.deepEqual([m.data, m.descricao, m.valor], [0, 1, 3]);
+});
