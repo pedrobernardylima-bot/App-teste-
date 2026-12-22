@@ -21,7 +21,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.39.0';
+const VERSAO = '2.40.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -155,7 +155,7 @@ async function carregar({ silencioso = false } = {}) {
   }
   st.carregou = true;
   render();
-  if (st.estado === 'ok') talvezInicio();
+  if (st.estado === 'ok') { talvezInicio(); receberFaturas(); }
 }
 
 async function salvarPrefs() {
@@ -2104,11 +2104,33 @@ function renderAjustes() {
         <div class="btns"><button class="btn btn-prim" data-acao="entrar">Entrar</button><button class="btn" data-acao="cadastrar">Criar conta</button></div>`) : ''}`}
     </section>
 
-    ${logado && st.token ? `<section class="card meia">
-      <h2 class="sec">Captura por SMS, e-mail e Apple Pay</h2>
-      <div class="alerta alerta-lim" style="margin-top:0"><span>Esta captura foi desativada no app. Os avisos que o Atalho ainda mandar ficam guardados como ignorados, sem virar lançamento.</span></div>
-      <p class="texto">Para parar de vez, apague a chave do Atalho e remova as automações no app Atalhos do iPhone.</p>
-      <div class="btns"><button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave do Atalho</button></div>
+    ${logado ? `<section class="card meia" id="cardAtalho">
+      <h2 class="sec">Fatura pelo Atalho do iPhone</h2>
+      <p class="texto">Com a fatura em PDF aberta no Mail ou no app do banco, toque em <b>Compartilhar</b> e escolha <b>Importar fatura</b>. O PDF vai para a sua nuvem e o app importa quando abrir, no cartão certo pelo final impresso na fatura. Se o total não conferir, o cartão não for reconhecido ou algo parecer repetido, a janela de importação abre para você conferir. Depois de lido, o PDF é apagado da nuvem.</p>
+      ${st.faturasSemTabela ? '<div class="alerta alerta-lim"><span>Falta atualizar o Supabase: rode de novo o arquivo <b>schema.sql</b> no SQL Editor do projeto. Ele só acrescenta a tabela das faturas; nada do que já existe é apagado.</span></div>' : ''}
+      ${st.token ? `
+        <label class="campo"><span>URL</span><code class="cod">${esc(urlFatura())}</code></label>
+        <label class="campo"><span>Cabeçalho apikey</span><code class="cod">${esc(store.chave)}</code></label>
+        <label class="campo"><span>Chave do Atalho (p_token)</span><code class="cod">${esc(st.token)}</code></label>
+        <p class="nota">A chave do Atalho é secreta: quem tiver ela consegue mandar faturas para a sua conta (não consegue ler nada).</p>
+        <div class="btns">
+          <button class="btn btn-prim btn-peq" data-acao="copiar-atalho">Copiar os três</button>
+          <button class="btn btn-peq" data-acao="gerar-token">Trocar chave</button>
+          <button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave</button>
+        </div>
+        <details class="dobra-atalho"><summary>Como montar o Atalho (5 minutos)</summary>
+          <ol class="passos">
+            <li>No iPhone, abra o app <b>Atalhos</b>, toque em <b>+</b> e dê o nome <b>Importar fatura</b>.</li>
+            <li>Toque em <b>ⓘ</b> e ligue <b>Mostrar na Folha de Compartilhamento</b>. Em tipos de entrada, deixe só <b>PDFs</b> (ou <b>Arquivos</b>).</li>
+            <li>Adicione a ação <b>Codificar com Base64</b>, com a <b>Entrada do Atalho</b>, e em <b>Quebras de linha</b> escolha <b>Nenhuma</b>.</li>
+            <li>Adicione <b>Obter Conteúdo do URL</b>: cole a <b>URL</b> acima e, em <b>Mostrar Mais</b>, escolha o método <b>POST</b>.</li>
+            <li>Em <b>Cabeçalhos</b>, adicione <b>apikey</b> com a chave acima e <b>Content-Type</b> com <b>application/json</b>.</li>
+            <li>Em <b>Corpo da Solicitação</b>, escolha <b>JSON</b> e adicione três campos de texto: <b>p_token</b> com a chave do Atalho, <b>p_pdf</b> com a variável <b>Texto Codificado</b> e <b>p_nome</b> com o <b>Nome</b> da Entrada do Atalho.</li>
+            <li>Se quiser, termine com <b>Mostrar Notificação</b>: "Fatura enviada".</li>
+          </ol>
+          <p class="nota">Para testar: abra um PDF de fatura, toque em Compartilhar e escolha Importar fatura. Na próxima vez que abrir este app, ele importa sozinho ou abre a janela para conferir.</p>
+        </details>` : `
+        <div class="btns"><button class="btn btn-prim" data-acao="gerar-token">Gerar chave do Atalho</button></div>`}
     </section>` : ''}
 
     <section class="card meia card-dobra">
@@ -2763,6 +2785,13 @@ async function excluirForm() {
 
 // ------------------------------------------------------------ ações
 
+/** Chave secreta do Atalho: 32 bytes aleatórios em hexadecimal. */
+function gerarToken() {
+  const b = new Uint8Array(32); crypto.getRandomValues(b);
+  return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const urlFatura = () => `${store.url}/rest/v1/rpc/receber_fatura`;
+
 async function copiar(txt, msg = 'Copiado') {
   try { await navigator.clipboard.writeText(txt); toast(msg); }
   catch { prompt('Copie o texto:', txt); }
@@ -3137,6 +3166,15 @@ const acoes = {
   },
   sair: () => { store.sair(); st.token = ''; carregar(); },
 
+  'gerar-token': async () => {
+    if (st.token && !confirmar('Trocar a chave? O Atalho com a chave antiga para de funcionar até você colar a nova.')) return;
+    try {
+      const tk = gerarToken();
+      await store.salvarToken(tk);
+      st.token = tk; toast('Chave do Atalho criada'); render();
+    } catch (ex) { toast(ex.message, true); }
+  },
+  'copiar-atalho': () => copiar(`URL: ${urlFatura()}\napikey: ${store.chave}\np_token: ${st.token}`, 'Dados do Atalho copiados'),
   'apagar-token': async () => {
     if (!confirmar('Apagar a chave do Atalho? Os Atalhos que ainda usam essa chave param de funcionar.')) return;
     try {
@@ -3205,16 +3243,22 @@ const acoes = {
 
 let imp = null;
 
-async function abrirExtrato(arq) {
-  if (!arq) return;
-  if (arq.size > 8 * 1024 * 1024) { toast('Arquivo grande demais (mais de 8 MB).', true); return; }
+/**
+ * Abre o arquivo na janela de importação. Com { atalho: true } (fatura que chegou pelo Atalho do iPhone), importa sem
+ * perguntar quando dá para confiar: cartão reconhecido pelo final impresso, total conferido e nada parecido com o que já
+ * está no app. Devolve o que aconteceu: importada, aberta (a janela ficou para a pessoa conferir) ou erro.
+ */
+async function abrirExtrato(arq, opts = {}) {
+  const falha = m => { toast(m, true); return { status: 'erro', motivo: m }; };
+  if (!arq) return { status: 'erro', motivo: 'sem arquivo' };
+  if (arq.size > 8 * 1024 * 1024) return falha('Arquivo grande demais (mais de 8 MB).');
   let texto, buf;
-  try { buf = await arq.arrayBuffer(); } catch { toast('Não consegui abrir o arquivo.', true); return; }
+  try { buf = await arq.arrayBuffer(); } catch { return falha('Não consegui abrir o arquivo.'); }
   // fatura em PDF: vira as mesmas linhas do CSV da fatura (Data;Estabelecimento;Portador;Valor;Parcela) e segue o caminho do CSV
   const ehPDF = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' || new TextDecoder().decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-';
   let pdf = null;
   if (ehPDF) {
-    toast('Lendo o PDF…');
+    toast(opts.atalho ? 'Fatura recebida pelo Atalho: lendo o PDF…' : 'Lendo o PDF…');
     try {
       const { lerPDF } = await import('./leitorpdf.js');
       const lido = await lerPDF(buf);
@@ -3222,18 +3266,18 @@ async function abrirExtrato(arq) {
       const ext = lerExtratoPDF(lido.paginas, lido.linhas);
       pdf = ext ? { ...ext, tipo: 'extrato' } : { ...lerFaturaPDF(lido.linhas), tipo: 'fatura' };
     } catch (ex) {
-      if (ex.code === 'senha') { $('#toast').classList.remove('on'); $('#dlgSenhaPdf').showModal(); return; }
-      toast(ex.message || 'Não consegui ler este PDF.', true); return;
+      if (ex.code === 'senha') { $('#toast').classList.remove('on'); $('#dlgSenhaPdf').showModal(); return { status: 'erro', motivo: 'PDF com senha' }; }
+      return falha(ex.message || 'Não consegui ler este PDF.');
     }
-    if (pdf.linhas.length < 2) { toast('Não encontrei lançamentos neste PDF. Ele precisa ser o extrato ou a fatura gerada pelo banco (com texto), não uma foto ou digitalização. Se não der, use o CSV ou OFX.', true); return; }
+    if (pdf.linhas.length < 2) return falha('Não encontrei lançamentos neste PDF. Ele precisa ser o extrato ou a fatura gerada pelo banco (com texto), não uma foto ou digitalização. Se não der, use o CSV ou OFX.');
     if (pdf.tipo === 'fatura') pdf.soma = somaLida(pdf.linhas, ehPagamentoFatura);
   } else {
-    try { texto = decodificar(buf); } catch { toast('Não consegui abrir o arquivo.', true); return; }
+    try { texto = decodificar(buf); } catch { return falha('Não consegui abrir o arquivo.'); }
   }
   const memoria = st.prefs.importacao || {};
   if (!pdf && ehOFX(texto)) {
     const r = lerOFX(texto);
-    if (!r.itens.length) { toast('Nenhum lançamento encontrado neste OFX.', true); return; }
+    if (!r.itens.length) return falha('Nenhum lançamento encontrado neste OFX.');
     const lembr = memoria[`ofx|${r.banco}|${r.conta}`] || {};
     const contaArq = [r.banco, r.conta && `final ${r.conta.replace(/\D/g, '').slice(-4)}`].filter(Boolean).join(' ');
     imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados, contaArq,
@@ -3241,7 +3285,7 @@ async function abrirExtrato(arq) {
       pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
   } else {
     const linhas = pdf ? pdf.linhas : lerCSV(texto);
-    if (linhas.length < 2) { toast('Não encontrei linhas neste arquivo. Use um CSV, OFX ou a fatura em PDF do banco.', true); return; }
+    if (linhas.length < 2) return falha('Não encontrei linhas neste arquivo. Use um CSV, OFX ou a fatura em PDF do banco.');
     const iCab = linhaCabecalho(linhas);
     const cab = linhas[iCab];
     // extrato em PDF: lembra por banco e conta (o cabeçalho é o mesmo para todos os bancos)
@@ -3258,14 +3302,74 @@ async function abrirExtrato(arq) {
     // fatura de cartão em CSV na primeira vez: o nome do arquivo não diz qual é o cartão; a pessoa escolhe
     imp.contaArq = imp.conta;
     if (imp.pagamento === 'credito' && (lembr.conta == null || !cartaoPorChave(chaveCartao(lembr.conta)))) imp.conta = '';
+    // fatura em PDF: o final do cartão impresso nela diz qual é, quando bate com um só cartão cadastrado
+    const doFinal = pdf?.tipo === 'fatura' ? cartaoPeloFinal(pdf.finais) : null;
+    if (doFinal) { imp.conta = doFinal.conta; imp.pagamento = 'credito'; imp.cartaoFinal = doFinal.final; }
   }
+  imp.atalho = !!opts.atalho;
   // titular: o que já está guardado mais o nome do cabeçalho do extrato em PDF
   imp.titulares = juntarTitulares(st.prefs.titulares || [], pdf?.titular || []);
   imp.titularNovo = !!pdf?.titular && !(st.prefs.titulares || []).length;
   await montarImp();
   renderImp();
+  if (opts.atalho && importaSozinho() && await salvarImp($('#formImp [data-acao=imp-salvar]'))) return { status: 'importada' };
   const dlg = $('#dlgImp');
   if (!dlg.open) dlg.showModal();
+  return { status: 'aberta' };
+}
+
+// ------------------------------------------------------------ Faturas recebidas pelo Atalho "Importar fatura"
+
+let recebendo = false;
+/**
+ * Lê as faturas em PDF que o Atalho mandou para a nuvem, uma por vez: importa sozinha quando dá, senão abre a janela
+ * para conferir (a próxima espera essa janela fechar). Depois de ler, o PDF é apagado da nuvem.
+ */
+async function receberFaturas() {
+  // nada por cima de outra janela aberta (lançamento sendo digitado, consultor…): fica para a próxima verificação
+  if (recebendo || !(store instanceof NuvemStore) || !store.pronto() || document.querySelector('dialog[open]')) return;
+  recebendo = true;
+  try {
+    const lista = await store.listarFaturasRecebidas().catch(() => []);
+    if (st.faturasSemTabela !== (lista === null)) { st.faturasSemTabela = lista === null; if (st.aba === 'ajustes') render(); }
+    for (const f of lista || []) {
+      if (document.querySelector('dialog[open]')) break;
+      let r;
+      try {
+        const b64 = (await store.lerFaturaRecebida(f.id)).replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+        const bin = atob(b64), bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const nome = /\.pdf$/i.test(f.nome || '') ? f.nome : `${f.nome || 'fatura'}.pdf`;
+        r = await abrirExtrato(new File([bytes], nome, { type: 'application/pdf' }), { atalho: true });
+      } catch (e) { r = { status: 'erro', motivo: e.message || 'PDF inválido' }; toast('Não consegui ler a fatura que chegou pelo Atalho.', true); }
+      await store.marcarFaturaRecebida(f.id, r.status, r.motivo).catch(() => {});
+      if (r.status === 'aberta') break;
+    }
+  } finally { recebendo = false; }
+}
+
+/** Cartão cadastrado com um dos finais impressos na fatura; só quando é um único cartão. */
+function cartaoPeloFinal(finais) {
+  if (!finais?.length) return null;
+  const achados = cartoesAtivos().filter(c => c.final && finais.includes(c.final));
+  return achados.length === 1 ? { conta: achados[0].conta, final: achados[0].final } : null;
+}
+
+/** Por que a fatura do Atalho não entrou sozinha. */
+function motivoConferir() {
+  if (imp.pdf?.tipo !== 'fatura') return 'Ela não parece uma fatura de cartão.';
+  if (!imp.cartaoFinal) return imp.pdf.finais?.length ? `O final do cartão (${imp.pdf.finais.join(', ')}) não bate com um único cartão cadastrado: escolha o cartão.` : 'Não achei o final do cartão no PDF: escolha o cartão.';
+  if (imp.pdf.total === null || Math.abs(imp.pdf.soma - imp.pdf.total) > 0.005) return 'A soma lida não bateu com o total impresso.';
+  if (imp.rows.some(r => r.status === 'parecido' || r.status === 'repetido' || r.dupArq)) return 'Há lançamentos parecidos com os que já estão no app.';
+  if (imp.rows.some(r => r.estorno)) return 'Há estorno de compra parcelada para decidir.';
+  return 'Nada novo para importar.';
+}
+
+/** Fatura do Atalho que pode entrar sem a pessoa conferir: cartão certo, soma igual ao total e nada parecido no app. */
+function importaSozinho() {
+  if (imp.pdf?.tipo !== 'fatura' || !imp.cartaoFinal || imp.pdf.total === null || Math.abs(imp.pdf.soma - imp.pdf.total) > 0.005) return false;
+  if (imp.rows.some(r => r.status === 'parecido' || r.status === 'repetido' || r.dupArq || r.estorno)) return false;
+  return imp.rows.some(r => r.marcado && r.status !== 'existe');
 }
 
 /** Conferência do extrato em PDF pelo saldo: linha a linha e saldo inicial + entradas − saídas = saldo final impresso. */
@@ -3543,6 +3647,7 @@ function renderImp() {
   f.innerHTML = `
     <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
     <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : imp.pdf?.tipo === 'extrato' ? `PDF do extrato${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}` : imp.pdf ? `PDF da fatura${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}${imp.pdf.vencimento ? `, vencimento ${dataCurta(imp.pdf.vencimento)}` : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
+    ${imp.atalho ? `<div class="alerta alerta-lim imp-atalho"><span>Esta fatura chegou pelo Atalho do iPhone. ${motivoConferir()} Confira e toque em Importar.</span></div>` : ''}
     ${imp.pdf?.tipo === 'extrato' ? confExtratoHTML(imp.pdf) : ''}
     ${imp.pdf?.tipo === 'fatura' && imp.pdf.total !== null ? `<p class="imp-pdf-conf ${imp.pdf.soma === imp.pdf.total ? 'ok' : 'dif'}">${imp.pdf.soma === imp.pdf.total ? `Conferido: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, o mesmo total impresso na fatura.` : `Atenção: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, mas o total impresso na fatura é ${moeda(imp.pdf.total)} (diferença de ${moeda(Math.abs(arred(imp.pdf.total - imp.pdf.soma)))}). Confira se falta alguma linha; se puder, use o CSV ou OFX desta fatura.`} Pagamento da fatura anterior não entra na soma.</p>` : ''}
     <div class="imp-mes">
@@ -3722,6 +3827,7 @@ async function salvarImp(btn) {
     }
   }
   btn.disabled = true; btn.textContent = 'Importando…';
+  const viaAtalho = imp.atalho;
   try {
     if (lista.length) await store.salvarTransacoes(lista);
     // compra estornada: as parcelas que não vão mais vir saem do app
@@ -3756,10 +3862,11 @@ async function salvarImp(btn) {
     await carregar({ silencioso: true });
     irPara('lancamentos');
     const nN = novos.length;
-    toast([nN && `${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
+    toast((viaAtalho ? `Fatura ${conta} recebida pelo Atalho: ` : '') + [nN && `${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
       futs.length && `${numero(futs.length)} ${futs.length === 1 ? 'parcela agendada' : 'parcelas agendadas'}`,
       atualizadas.length && `${numero(atualizadas.length)} ${atualizadas.length === 1 ? 'parcela já lançada foi atualizada' : 'parcelas já lançadas foram atualizadas'}`,
       remover.length && `${numero(remover.length)} ${remover.length === 1 ? 'parcela de compra cancelada excluída' : 'parcelas de compra cancelada excluídas'}`].filter(Boolean).join(', '));
+    return true;
   } catch (e) {
     btn.disabled = false; btn.textContent = 'Importar';
     toast(e.message, true);
@@ -3768,6 +3875,8 @@ async function salvarImp(btn) {
 
 function ligarImp() {
   $('#arqExtrato').addEventListener('change', e => abrirExtrato(e.target.files[0]));
+  // fatura do Atalho que ficou na janela: ao fechar, vem a próxima que estiver esperando
+  $('#dlgImp').addEventListener('close', () => setTimeout(receberFaturas, 300));
   const f = $('#formImp');
   // total do banco: confere enquanto digita, sem redesenhar a janela (o campo não perde o foco)
   f.addEventListener('input', e => {

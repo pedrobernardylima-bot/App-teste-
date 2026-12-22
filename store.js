@@ -245,6 +245,24 @@ export class NuvemStore {
   async apagarToken() {
     await this._req(`tokens_captura?user_id=eq.${encodeURIComponent(this.userId)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
   }
+  /**
+   * Faturas em PDF que o Atalho "Importar fatura" mandou e o app ainda não leu (só id e nome; o PDF vem à parte).
+   * Sem a tabela no Supabase (schema.sql antigo), devolve null: o app avisa em Ajustes, sem erro a cada abertura.
+   */
+  async listarFaturasRecebidas() {
+    try { return await this._req('faturas_recebidas?select=id,nome,recebido_em&status=eq.pendente&order=recebido_em.asc&limit=10') || []; }
+    catch (e) { if (/tabelas não existem|faturas_recebidas/i.test(e.message)) return null; throw e; }
+  }
+  async lerFaturaRecebida(id) {
+    const l = await this._req(`faturas_recebidas?select=pdf&id=eq.${encodeURIComponent(id)}`);
+    return l?.[0]?.pdf || '';
+  }
+  /** Depois de ler: guarda o que aconteceu e apaga o PDF da nuvem. */
+  async marcarFaturaRecebida(id, status, motivo = null) {
+    await this._req(`faturas_recebidas?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: { status, motivo: motivo ? String(motivo).slice(0, 300) : null, pdf: '' }, headers: { Prefer: 'return=minimal' },
+    });
+  }
   async salvarToken(token) {
     await this._req('tokens_captura?on_conflict=user_id', {
       method: 'POST', body: { user_id: this.userId, token },

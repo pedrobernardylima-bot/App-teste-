@@ -93,7 +93,15 @@ export function lerFaturaPDF(texto) {
     if (pp && Number(pp[1]) >= 1 && Number(pp[1]) <= Number(pp[2])) { parcela = `${Number(pp[1])} de ${Number(pp[2])}`; desc = desc.slice(0, pp.index).trim(); }
     linhas.push([dataCompleta(m[1]), desc, portador, fmtValor(v), parcela]);
   }
-  return { linhas, vencimento, total, banco, portadores: [...portadores], ignoradas };
+  // finais do cartão impressos na fatura ("NOME - 5428 **** 4417", "cartão final 4417"): dizem de qual cartão ela é
+  const finais = new Set();
+  for (const l of texto) {
+    const mp = l.match(RE_PORTADOR);
+    if (mp) finais.add(l.trim().slice(-4));
+    for (const m of N(l).matchAll(/\bfinal\s*(?:n[o.º°]?\s*)?(\d{4})\b/g)) finais.add(m[1]);
+    for (const m of l.matchAll(/(?:[*•xX]{4}[\s.]*|\d{4}[\s.]+[*•xX]{2,}[\s*•xX.]*)(\d{4})\b/g)) finais.add(m[1]);
+  }
+  return { linhas, vencimento, total, banco, portadores: [...portadores], ignoradas, finais: [...finais].filter(x => /^\d{4}$/.test(x)) };
 }
 
 /** Soma das despesas e créditos lidos (sem os pagamentos da fatura anterior), para conferir com o total impresso. */

@@ -54,16 +54,31 @@ create table if not exists public.tokens_captura (
   token    text not null unique check (length(token) >= 32)
 );
 
+-- Faturas em PDF enviadas pelo Atalho "Importar fatura" (Compartilhar no iPhone). O app lê e importa quando abre,
+-- e apaga o PDF daqui depois de ler.
+create table if not exists public.faturas_recebidas (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  nome         text not null default 'fatura.pdf',
+  pdf          text not null default '' check (length(pdf) <= 12000000),
+  hash         text not null,
+  recebido_em  timestamptz not null default now(),
+  status       text not null default 'pendente' check (status in ('pendente', 'aberta', 'importada', 'erro')),
+  motivo       text
+);
+create unique index if not exists faturas_recebidas_hash on public.faturas_recebidas (user_id, hash);
+
 -- Cada pessoa só vê e altera o que é seu
 alter table public.transacoes     enable row level security;
 alter table public.capturas       enable row level security;
 alter table public.preferencias   enable row level security;
 alter table public.tokens_captura enable row level security;
+alter table public.faturas_recebidas enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['transacoes', 'capturas', 'preferencias', 'tokens_captura'] loop
+  foreach t in array array['transacoes', 'capturas', 'preferencias', 'tokens_captura', 'faturas_recebidas'] loop
     execute format('drop policy if exists "dono" on public.%I', t);
     execute format(
       'create policy "dono" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
@@ -118,7 +133,53 @@ $$;
 revoke all on function public.capturar(text, text, text, text) from public;
 grant execute on function public.capturar(text, text, text, text) to anon, authenticated;
 
-grant select, insert, update, delete on public.transacoes, public.capturas, public.preferencias, public.tokens_captura to authenticated;
+-- Porta de entrada do Atalho "Importar fatura": recebe o PDF em base64 com a chave do Atalho, sem login.
+-- O mesmo PDF mandado de novo não entra duas vezes.
+create or replace function public.receber_fatura(
+  p_token text,
+  p_pdf   text,
+  p_nome  text default null
+) returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid;
+  v_id   uuid;
+  v_pdf  text := regexp_replace(regexp_replace(coalesce(p_pdf, ''), '^data:[^,]*,', ''), '\s+', '', 'g');
+  v_hash text;
+begin
+  select user_id into v_user from public.tokens_captura where token = p_token;
+  if v_user is null then
+    raise exception 'chave do Atalho inválida' using errcode = '28000';
+  end if;
+  if left(v_pdf, 7) <> 'JVBERi0' then
+    raise exception 'o arquivo não é um PDF' using errcode = '22023';
+  end if;
+  if length(v_pdf) > 12000000 then
+    raise exception 'PDF grande demais (mais de 8 MB)' using errcode = '54000';
+  end if;
+  v_hash := md5(v_pdf);
+  select id into v_id from public.faturas_recebidas where user_id = v_user and hash = v_hash;
+  if v_id is not null then
+    return v_id;
+  end if;
+  -- limite simples contra abuso caso a chave vaze
+  if (select count(*) from public.faturas_recebidas where user_id = v_user and recebido_em > now() - interval '1 hour') >= 30 then
+    raise exception 'limite de faturas por hora atingido' using errcode = '54000';
+  end if;
+  insert into public.faturas_recebidas (user_id, nome, pdf, hash)
+  values (v_user, left(coalesce(nullif(btrim(p_nome), ''), 'fatura.pdf'), 120), v_pdf, v_hash)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+revoke all on function public.receber_fatura(text, text, text) from public;
+grant execute on function public.receber_fatura(text, text, text) to anon, authenticated;
+
+grant select, insert, update, delete on public.transacoes, public.capturas, public.preferencias, public.tokens_captura, public.faturas_recebidas to authenticated;
 
 -- Faz o Supabase enxergar as tabelas novas na hora (sem isso, às vezes o app diz que elas não existem)
 notify pgrst, 'reload schema';

@@ -708,7 +708,7 @@ i.pn-pos,.pn-fatia.pn-pos{background:var(--pos)} i.pn-neg,.pn-fatia.pn-neg{backg
 .pn-cat-sub{display:block;font-size:10.5px;color:var(--faint)}
 .pn-orc-ok{background:var(--pos)} .pn-orc-lim{background:var(--amb)} .pn-orc-crit{background:var(--neg)} .pn-orc-sem{background:var(--faint)}
 i.pn-orc-ok{background:var(--pos)} i.pn-orc-lim{background:var(--amb)} i.pn-orc-crit{background:var(--neg)}
-@media (max-width:400px){ .pn-cat{grid-template-columns:minmax(70px,28%) 1fr auto;gap:8px} }
+@media (max-width:400px){ .pn-cat{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'nome val' 'barra barra';gap:5px 10px} .pn-cat-nome{grid-area:nome} .pn-cat-val{grid-area:val} .pn-cat-trilha{grid-area:barra} }
 .pn-leg-ref{width:14px!important;height:0!important;border-radius:0!important;border-top:1.5px dashed var(--fg);vertical-align:3px!important;opacity:.6}
 
 /* ---------- Lançamento: preencher com foto ou print ---------- */
@@ -988,3 +988,9 @@ kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-b
   .db-coluna>.db-isolados{flex:1}
 }
 @media (min-width:1024px){ .view>.card.db-par{display:flex;flex-direction:column} .view>.card.db-par>.nota:last-child{margin-top:auto;padding-top:14px} }
+/* Ajustes: passo a passo do Atalho "Importar fatura" */
+.dobra-atalho{margin-top:14px}
+.dobra-atalho summary{cursor:pointer;font-weight:600;font-size:14px}
+.passos{margin:10px 0 0 20px;padding:0;font-size:13.5px;line-height:1.5}
+.passos li{margin:5px 0}
+.imp-atalho{margin:8px 0 4px}

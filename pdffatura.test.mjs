@@ -71,3 +71,10 @@ test('junta os pedaços de texto do PDF em linhas, da esquerda para a direita', 
   ];
   assert.deepEqual(linhasDaPagina(itens), ['Data   Descrição', '03/06/25   ACADEMIA EXEMPLO   270,00']);
 });
+
+test('finais do cartão impressos na fatura', () => {
+  assert.deepEqual(lerFaturaPDF(TEXTO).finais.sort(), ['0001', '0002']);
+  assert.deepEqual(lerFaturaPDF(['Cartão Visa final 4417', 'Vencimento 10/01/2026', 'Data Descrição Valor', '28/12 LOJA A 10,00']).finais, ['4417']);
+  assert.deepEqual(lerFaturaPDF(['Cartão 5428 **** **** 7741', 'Data Descrição Valor', '28/12 LOJA A 10,00']).finais, ['7741']);
+  assert.deepEqual(lerFaturaPDF(['Vencimento 10/01/2026', 'Data Descrição Valor', '28/12 LOJA 1234 10,00']).finais, []);
+});
