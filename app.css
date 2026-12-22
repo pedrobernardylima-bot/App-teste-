@@ -191,7 +191,7 @@ div.pz-item{cursor:default}
 @media (max-width:400px){ .pn-tab{font-size:11px} .pn-tab td,.pn-tab th{padding:7px 2px} }
 
 /* ---------- importar extrato ---------- */
-.lanc-topo{display:flex;justify-content:flex-end;margin:0 0 10px}
+.lanc-topo{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin:0 0 10px}
 .lanc-topo .btn svg,.foto-tx-ext svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-right:6px;vertical-align:-3px}
 .foto-tx-ext{display:block;margin-top:8px;font-size:13px}
 .sheet-larga{width:min(760px,100%)}
@@ -538,7 +538,7 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .toast.erro{background:var(--neg)}
-.toast.com-acao{pointer-events:auto;display:flex;align-items:center;gap:14px}
+.toast.com-acao{pointer-events:auto;display:flex;align-items:center;gap:14px;width:max-content;max-width:min(92vw,460px)}
 .toast-acao{border:0;background:none;color:var(--ouro);font-weight:700;padding:2px 0;cursor:pointer}
 
 /* entrada em cascata (classe só existe se movimento permitido) */
@@ -943,8 +943,6 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
 .db-balde-cab{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .db-balde-nome{font-weight:700;color:var(--titulo);font-size:14px}
 .db-meta{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)}
-.db-leg-meta{width:18px;border-top:1.5px dashed var(--muted)}
-#dbGrafPoup .graf-fim{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round} /* a linha da meta pode passar atrás do valor */
 .db-meta input{width:54px;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);text-align:right;font-family:var(--m);font-size:14px}
 .db-meta input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .db-balde-val{font:700 24px/1.2 var(--m);margin:8px 0 6px;color:var(--titulo)}
@@ -990,9 +988,4 @@ kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-b
   .db-coluna>.db-isolados{flex:1}
 }
 @media (min-width:1024px){ .view>.card.db-par{display:flex;flex-direction:column} .view>.card.db-par>.nota:last-child{margin-top:auto;padding-top:14px} }
-/* Ajustes: passo a passo do Atalho "Importar fatura" */
-.dobra-atalho{margin-top:14px}
-.dobra-atalho summary{cursor:pointer;font-weight:600;font-size:14px}
-.passos{margin:10px 0 0 20px;padding:0;font-size:13.5px;line-height:1.5}
-.passos li{margin:5px 0}
-.imp-atalho{margin:8px 0 4px}
+.imp-conferir{margin:8px 0 4px}

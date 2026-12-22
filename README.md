@@ -41,13 +41,13 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   com o total impresso na fatura (sem o pagamento da anterior) e avisa se não bater. PDF sem lançamentos mostra um
   aviso. PDF com senha abre um passo a passo para tirar a senha: abrir no navegador, digitar a senha, Ctrl+P (⌘+P no
   Mac), Salvar como PDF e importar a cópia (com botão para escolher o arquivo salvo e a dica para o celular).
-- **Fatura pelo Atalho do iPhone** (modo nuvem): em Ajustes, "Gerar chave do Atalho" mostra a URL, a apikey e a chave
-  e o passo a passo do Atalho "Importar fatura". Com a fatura aberta no Mail ou no app do banco, Compartilhar →
-  Importar fatura manda o PDF (em base64) para a função `receber_fatura` do Supabase. Quando o app abre (ou a cada
-  30 s aberto), lê as faturas que chegaram: com o cartão reconhecido pelo final impresso na fatura (um só cartão
-  cadastrado com aquele final), a soma igual ao total impresso e nada parecido com o que já está no app, importa
-  sozinho e avisa; senão abre a janela de importação com uma faixa dizendo o que conferir. O mesmo PDF mandado de novo
-  não entra duas vezes, e o PDF é apagado da nuvem depois de lido.
+- **Importar fatura (PDF, CSV ou OFX)**: botão em Lançamentos e em Ajustes, para um ou vários arquivos de uma vez, com
+  ou sem nuvem. O arquivo é lido no aparelho e não é enviado a lugar nenhum. Quando está conferida e não há nada para
+  decidir, a fatura entra direto, com Desfazer no aviso; senão abre a janela dizendo o motivo. Conferida quer dizer:
+  no PDF, cartão reconhecido pelo final impresso e soma igual ao total; no OFX, conta já importada num cartão ou final
+  do número igual ao de um cartão; no CSV, formato já confirmado uma vez e cartão certo (coluna com o final, um só
+  cartão no app ou parcelas já lançadas nele). CSV e OFX não trazem o total: o aviso mostra a soma para conferir com o
+  banco. O cartão escolhido na janela fica lembrado, e fatura que já está no app não entra de novo.
 - **Compras parceladas na importação**: ao importar uma parcela (por exemplo 2/6), o app já agenda as próximas
   (3/6 a 6/6) na mesma série. Cada parcela tem identidade fixa (conta, loja, valor e número), então a fatura do mês
   seguinte, um arquivo importado duas vezes ou uma parcela já lançada à mão não viram lançamento duplicado. Mudar a
@@ -122,9 +122,6 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
     valor informado até o fim do período), balanço mensal (fluxo líquido médio e do ano), taxa de poupança, gasto médio
     por dia (sem investimentos), orçamento usado e compras no crédito (% das saídas). O ano corrente vai até hoje, sem o
     agendado; as médias contam a partir do primeiro mês com lançamento.
-  - *Meta de poupança*: definida no gráfico Taxa de poupança (número inteiro de 1 a 100%; o padrão é 20%). A linha tracejada
-    é a meta; os indicadores do Dashboard e do Painel só mostram o valor e usam a meta na bolinha de estado. Fica salva
-    nas preferências, vai no backup e é separada das metas da regra 50/30/20.
   - *Burn rate*: entradas (linha verde) e saídas (linha vermelha) acumuladas mês a mês no mesmo gráfico; a distância
     entre elas é o que sobrou. Meses que faltam no ano corrente aparecem tracejados, estimados pela média dos meses
     fechados.
@@ -223,11 +220,6 @@ Campos do formulário preenchidos → a pessoa confere e salva
 Na primeira leitura o app baixa o leitor de texto (cerca de 5 MB). Depois ele fica em cache e funciona sem internet.
 A captura automática por SMS, e-mail e Apple Pay (Atalhos do iPhone), a opção de colar avisos e a aba Capturas foram
 removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como ignorados, sem virar lançamento.
-A chave do Atalho agora serve para o Atalho "Importar fatura" (veja "Fatura pelo Atalho do iPhone" acima).
-
-Quem já usa a nuvem precisa rodar de novo o `schema.sql` no SQL Editor do Supabase para criar a tabela
-`faturas_recebidas` e a função `receber_fatura`; o arquivo só acrescenta, nada do que já existe é apagado. Até lá,
-Ajustes avisa que falta atualizar.
 
 ## Estrutura
 

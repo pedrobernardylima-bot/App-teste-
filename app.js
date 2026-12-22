@@ -10,13 +10,13 @@ import { acharDuplicado, gruposDuplicados, chavePar, semelhanca, difCentavos, fo
 import { lerFaturaPDF, somaLida } from './pdffatura.js';
 import { lerExtratoPDF } from './pdfextrato.js';
 import { CAT_TRANSF, ehDoTitular, juntarTitulares, definirTitulares, ehEntreContas } from './titular.js';
-import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes } from './importar.js';
+import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes, numeroLivre, dataLivre } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
 } from './patrimonio.js';
-import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, META_POUPANCA_PADRAO, metaPoupancaValida, normalizarMetaPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
+import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria } from './painel.js';
 import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
@@ -125,7 +125,6 @@ async function carregar({ silencioso = false } = {}) {
       cartoes: Array.isArray(prefs.cartoes) ? prefs.cartoes.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim(), final: /^\d{4}$/.test(c.final || '') ? c.final : '' })) : [],
       contas: Array.isArray(prefs.contas) ? prefs.contas.filter(c => c && typeof c.nome === 'string' && c.nome.trim()).map(c => ({ nome: c.nome.trim().slice(0, 60) })) : [],
       regra503020: normalizarRegra(prefs.regra503020),
-      ...(metaPoupancaValida(prefs.metaPoupanca) ? { metaPoupanca: prefs.metaPoupanca } : {}),
       // nomes do titular das contas: Pix entre contas da mesma pessoa não é receita nem despesa
       titulares: juntarTitulares(Array.isArray(prefs.titulares) ? prefs.titulares : []),
     };
@@ -156,11 +155,8 @@ async function carregar({ silencioso = false } = {}) {
   }
   st.carregou = true;
   render();
-  if (st.estado === 'ok') { talvezInicio(); receberFaturas(); }
+  if (st.estado === 'ok') talvezInicio();
 }
-
-/** Meta de poupança em %: só se edita no gráfico Taxa de poupança (Dashboard); os indicadores apenas a mostram. */
-const metaPoupanca = () => normalizarMetaPoupanca(st.prefs.metaPoupanca);
 
 async function salvarPrefs() {
   definirTitulares(st.prefs.titulares);
@@ -187,7 +183,7 @@ function descreverPasso(p) {
     const a = JSON.parse(p.prefs), b = JSON.parse(hist.prefs);
     const mudou = k => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
     partes.push(mudou('orcamento') || mudou('orcamentoMes') ? 'mudança no orçamento' : mudou('patrimonio') ? 'mudança no patrimônio'
-      : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : mudou('metaPoupanca') ? 'mudança na meta de poupança' : 'mudança nos ajustes');
+      : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : 'mudança nos ajustes');
   }
   return partes.join(' e ') || 'última ação';
 }
@@ -670,7 +666,7 @@ function renderPainel() {
     { id: 'resultado', rot: futuro ? 'Resultado previsto' : 'Resultado do mês', val: moedaSinal(T.saldo), cls: clsValor(T.saldo),
       sub: `entradas ${moeda(T.ent)} · saídas ${moeda(T.sai)}`, est: !T.n ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
     { id: 'poupanca', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
-      sub: T.taxaPoupanca === null ? 'sem entradas no mês' : `guardou ${moedaSinal(T.poupanca)} · meta: ${numero(metaPoupanca())}%`, est: estadoPoupanca(T.taxaPoupanca, metaPoupanca()) },
+      sub: T.taxaPoupanca === null ? 'sem entradas no mês' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
     { id: 'dia', rot: 'Gasto médio por dia', val: T.consumo ? moeda(T.consumo / dias) : '—',
       sub: proj !== null ? `no ritmo atual, o mês fecha com ${moeda(proj)} de gastos <span class="etq etq-agend">estimado</span>` : `${moeda(T.consumo)} em ${numero(dias)} dias, sem investimentos` },
     { id: 'orcamento', rot: 'Orçamento usado', val: totOrc ? pctTxt(T.sai / totOrc) : '—', cls: estOrc === 'crit' ? 'neg' : '',
@@ -767,7 +763,7 @@ function renderPainel() {
       ${heroResultado(kpiPor('resultado'), T, { futuro, passado: m < atual })}
       ${formasHTML(ts, m, { futuro, passado: m < atual })}
       <div class="pn-cards">${grupoMes.slice(1).map(k => kpiPainel({ ...k, card: true })).join('')}</div>
-      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar ${numero(metaPoupanca())}% ou mais das entradas (a sua meta, definida no gráfico Taxa de poupança do Dashboard); parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
+      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar 20% ou mais das entradas; parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
     </section>
 
     <button type="button" class="cs-abrir" data-acao="consultor-abrir" aria-haspopup="dialog" title="Consultor financeiro: previsão do mês, cortes e próximos meses">
@@ -860,7 +856,7 @@ function ganhosAno(ano, hoje) {
       <div class="pn-kpis pn-kpis-5">${[
         { id: 'g-ent', rot: 'Ganhos no ano', val: moeda(gA.ent), cls: 'pos', sub: `soma de ${numero(gA.meses)} ${gA.meses === 1 ? 'mês' : 'meses'} · média ${moeda(gA.meses ? gA.ent / gA.meses : 0)} por mês` },
         { id: 'g-sobra', rot: 'Sobra acumulada', val: moedaSinal(gA.saldo), cls: clsValor(gA.saldo), sub: gA.ent ? `${pctTxt(gA.saldo / gA.ent)} dos ganhos ficaram` : 'sem entradas no ano', est: gA.saldo < 0 ? 'crit' : gA.ent && gA.saldo / gA.ent < 0.1 ? 'lim' : 'ok' },
-        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca, metaPoupanca()) },
+        { id: 'g-inv', rot: 'Investido no ano', val: moeda(gA.aportes), sub: `taxa de poupança do ano: ${gA.taxaPoupanca === null ? '—' : pctTxt(gA.taxaPoupanca)}`, est: estadoPoupanca(gA.taxaPoupanca) },
         { id: 'g-rend', rot: 'Rendimento no ano', val: rendAno === null ? '—' : moedaSinal(rendAno), cls: rendAno === null ? '' : clsValor(rendAno), sub: rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
         { id: 'g-total', rot: 'Ganhos desde o início', val: moeda(totGeral.ent), sub: `${anos.length === 1 ? `só ${anos[0].ano}` : `${anos[0].ano} a ${anos.at(-1).ano}`} · sobra total ${moedaSinal(totGeral.saldo)}` },
       ].map(kpiPainel).join('')}</div>
@@ -930,7 +926,7 @@ function renderDashboard() {
     { id: 'd-fluxo', rot: 'Sobra do ano', val: moedaSinal(T.saldo), cls: clsValor(T.saldo),
       sub: `${R.medias ? `média ${moedaSinal(R.medias.saldo)}/mês` : periodo}${T.ent ? ` · ${pctTxt(T.saldo / T.ent)} das entradas ficaram` : ''}`, est: !nM ? 'neutro' : T.saldo < 0 ? 'crit' : T.ent && T.sai / T.ent >= 0.85 ? 'lim' : 'ok' },
     { id: 'd-poup', rot: 'Taxa de poupança', val: T.taxaPoupanca === null ? '—' : pctSinal(T.taxaPoupanca), cls: T.taxaPoupanca === null ? '' : clsValor(T.taxaPoupanca),
-      sub: T.taxaPoupanca === null ? 'sem entradas no ano' : `guardou ${moedaSinal(T.poupanca)} · meta: ${numero(metaPoupanca())}%`, est: estadoPoupanca(T.taxaPoupanca, metaPoupanca()) },
+      sub: T.taxaPoupanca === null ? 'sem entradas no ano' : `guardou ${moedaSinal(T.poupanca)} · referência: 20%`, est: estadoPoupanca(T.taxaPoupanca) },
     { id: 'd-inv', rot: 'Investido no ano', val: gA ? moeda(gA.aportes) : '—', sub: 'aplicado na categoria Investimentos' },
     { id: 'd-rend', rot: 'Rendimento no ano', val: ganhos.rendAno === null ? '—' : moedaSinal(ganhos.rendAno), cls: ganhos.rendAno === null ? '' : clsValor(ganhos.rendAno),
       sub: ganhos.rendAno === null ? 'atualize os investimentos no Patrimônio' : 'investimentos, pelo valor informado <span class="etq etq-agend">estimado</span>' },
@@ -999,11 +995,9 @@ function renderDashboard() {
     </section>
 
     ${serieP.length ? `<section class="card meia db-par">
-      <div class="sec-linha"><h2 class="sec">Taxa de poupança · ${ano}</h2>
-        <label class="db-meta"><i class="db-leg-meta" aria-hidden="true"></i>meta <input type="number" inputmode="numeric" min="1" max="100" step="1" value="${metaPoupanca()}" id="dbMetaPoup" aria-label="Meta de poupança em % das entradas" aria-describedby="dbMetaPoupErro">%</label></div>
-      <p class="db-erro" id="dbMetaPoupErro" role="alert" hidden></p>
+      <div class="sec-linha"><h2 class="sec">Taxa de poupança</h2><span class="nota sec-tot">${ano}</span></div>
       <div class="graf" id="dbGrafPoup"></div>
-      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês de ${ano}. A linha tracejada é a sua meta: mude o número acima e os indicadores acompanham.${serieP.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}${metaPoupanca() !== META_POUPANCA_PADRAO ? ` <button class="link" id="dbMetaPoupPadrao">Voltar para ${numero(META_POUPANCA_PADRAO)}%</button>` : ''}</p>
+      <p class="nota">Quanto das entradas sobrou ou foi investido em cada mês de ${ano}. A linha tracejada marca a referência de 20%.${serieP.at(-1).parcial ? ' O último ponto, vazado, é o mês em curso.' : ''}</p>
     </section>` : ''}
 
     <div class="meia db-par db-coluna">
@@ -1071,26 +1065,13 @@ function renderDashboard() {
     if (g3) desenharLinha(g3, {
       rotulos: serieP.map(x => NOMES_MES[Number(x.m.slice(5)) - 1]),
       valores: serieP.map(x => (x.taxaPoupanca === null ? null : Math.round(x.taxaPoupanca * 1000) / 10)),
-      ref: { valor: metaPoupanca() }, ultimoParcial: serieP.at(-1).parcial, animar: anim,
+      ref: { valor: 20, rotulo: 'referência 20%' }, ultimoParcial: serieP.at(-1).parcial, animar: anim,
       fmtEixo: v => `${numero(v)}%`, fmtFim: v => `${v > 0 ? '+' : ''}${numero(v, 1)}%`,
-      aria: `Taxa de poupança por mês em ${ano}; meta de ${numero(metaPoupanca())}%`,
+      aria: `Taxa de poupança por mês em ${ano}`,
       tip: i => { const x = serieP[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Poupou <span class="${clsValor(x.poupanca)}">${moedaSinal(x.poupanca)}</span> de ${moeda(x.ent)} que entraram`; },
     });
   };
   st.dbDesenhar(animar);
-
-  // meta de poupança: definida aqui, no gráfico; os indicadores só mostram o valor
-  const salvarMetaPoupanca = async v => {
-    st.prefs.metaPoupanca = v; await salvarPrefs(); renderDashboard();
-    $('#dbMetaPoup')?.focus({ preventScroll: true });
-  };
-  $('#dbMetaPoup')?.addEventListener('change', e => {
-    const v = e.target.value.trim() === '' ? NaN : Number(e.target.value), err = $('#dbMetaPoupErro');
-    err.hidden = metaPoupancaValida(v);
-    if (!err.hidden) { err.textContent = `Use um número inteiro de 1 a 100. A meta continua em ${numero(metaPoupanca())}%.`; return; }
-    if (v !== metaPoupanca()) salvarMetaPoupanca(v);
-  });
-  $('#dbMetaPoupPadrao')?.addEventListener('click', () => salvarMetaPoupanca(META_POUPANCA_PADRAO));
 
   // edição na própria tela: metas (somam 100) e grupo de cada categoria
   const salvarRegra = async regra => { st.prefs.regra503020 = normalizarRegra(regra); await salvarPrefs(); renderDashboard(); };
@@ -1842,7 +1823,7 @@ function renderLancamentos() {
   if (nDup || st.filtro === 'duplicados') fs.push(['duplicados', `Duplicados${nDup ? ` (${numero(nDup)})` : ''}`]);
   $('#view').innerHTML = `
     ${nDup && st.filtro !== 'duplicados' ? `<div class="alerta alerta-lim dup-aviso"><span><b>${numero(nDup)} ${nDup === 1 ? 'possível compra em duplicidade' : 'possíveis compras em duplicidade'}</b> em ${esc(nomeMes(st.mes))}: mesmo valor e mesmo lugar em datas próximas, ou a mesma parcela lançada duas vezes. <button class="link" data-acao="filtro" data-f="duplicados">Revisar</button></span></div>` : ''}
-    <div class="lanc-topo"><button class="btn btn-peq" data-acao="importar-extrato"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar extrato (OFX, CSV ou PDF)</button></div>
+    <div class="lanc-topo"><button class="btn btn-peq btn-prim" data-acao="importar-fatura"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar fatura (PDF, CSV ou OFX)</button><button class="btn btn-peq" data-acao="importar-extrato">Importar extrato (OFX, CSV ou PDF)</button></div>
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
       ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
@@ -2123,33 +2104,10 @@ function renderAjustes() {
         <div class="btns"><button class="btn btn-prim" data-acao="entrar">Entrar</button><button class="btn" data-acao="cadastrar">Criar conta</button></div>`) : ''}`}
     </section>
 
-    ${logado ? `<section class="card meia" id="cardAtalho">
-      <h2 class="sec">Fatura pelo Atalho do iPhone</h2>
-      <p class="texto">Com a fatura em PDF aberta no Mail ou no app do banco, toque em <b>Compartilhar</b> e escolha <b>Importar fatura</b>. O PDF vai para a sua nuvem e o app importa quando abrir, no cartão certo pelo final impresso na fatura. Se o total não conferir, o cartão não for reconhecido ou algo parecer repetido, a janela de importação abre para você conferir. Depois de lido, o PDF é apagado da nuvem.</p>
-      ${st.faturasSemTabela ? '<div class="alerta alerta-lim"><span>Falta atualizar o Supabase: rode de novo o arquivo <b>schema.sql</b> no SQL Editor do projeto. Ele só acrescenta a tabela das faturas; nada do que já existe é apagado.</span></div>' : ''}
-      ${st.token ? `
-        <label class="campo"><span>URL</span><code class="cod">${esc(urlFatura())}</code></label>
-        <label class="campo"><span>Cabeçalho apikey</span><code class="cod">${esc(store.chave)}</code></label>
-        <label class="campo"><span>Chave do Atalho (p_token)</span><code class="cod">${esc(st.token)}</code></label>
-        <p class="nota">A chave do Atalho é secreta: quem tiver ela consegue mandar faturas para a sua conta (não consegue ler nada).</p>
-        <div class="btns">
-          <button class="btn btn-prim btn-peq" data-acao="copiar-atalho">Copiar os três</button>
-          <button class="btn btn-peq" data-acao="gerar-token">Trocar chave</button>
-          <button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave</button>
-        </div>
-        <details class="dobra-atalho"><summary>Como montar o Atalho (5 minutos)</summary>
-          <ol class="passos">
-            <li>No iPhone, abra o app <b>Atalhos</b>, toque em <b>+</b> e dê o nome <b>Importar fatura</b>.</li>
-            <li>Toque em <b>ⓘ</b> e ligue <b>Mostrar na Folha de Compartilhamento</b>. Em tipos de entrada, deixe só <b>PDFs</b> (ou <b>Arquivos</b>).</li>
-            <li>Adicione a ação <b>Codificar com Base64</b>, com a <b>Entrada do Atalho</b>, e em <b>Quebras de linha</b> escolha <b>Nenhuma</b>.</li>
-            <li>Adicione <b>Obter Conteúdo do URL</b>: cole a <b>URL</b> acima e, em <b>Mostrar Mais</b>, escolha o método <b>POST</b>.</li>
-            <li>Em <b>Cabeçalhos</b>, adicione <b>apikey</b> com a chave acima e <b>Content-Type</b> com <b>application/json</b>.</li>
-            <li>Em <b>Corpo da Solicitação</b>, escolha <b>JSON</b> e adicione três campos de texto: <b>p_token</b> com a chave do Atalho, <b>p_pdf</b> com a variável <b>Texto Codificado</b> e <b>p_nome</b> com o <b>Nome</b> da Entrada do Atalho.</li>
-            <li>Se quiser, termine com <b>Mostrar Notificação</b>: "Fatura enviada".</li>
-          </ol>
-          <p class="nota">Para testar: abra um PDF de fatura, toque em Compartilhar e escolha Importar fatura. Na próxima vez que abrir este app, ele importa sozinho ou abre a janela para conferir.</p>
-        </details>` : `
-        <div class="btns"><button class="btn btn-prim" data-acao="gerar-token">Gerar chave do Atalho</button></div>`}
+    ${logado && st.token ? `<section class="card meia" id="cardChaveAntiga">
+      <h2 class="sec">Chave antiga do Atalho</h2>
+      <p class="texto">O app não usa mais o Atalho do iPhone: a fatura entra pelo botão <b>Importar fatura (PDF, CSV ou OFX)</b>. Apague a chave e, se tiver montado o Atalho ou alguma automação, apague também no app Atalhos.</p>
+      <div class="btns"><button class="btn btn-perigo btn-peq" data-acao="apagar-token">Apagar a chave do Atalho</button></div>
     </section>` : ''}
 
     <section class="card meia card-dobra">
@@ -2184,7 +2142,8 @@ function renderAjustes() {
     <section class="card meia">
       <h2 class="sec">Dados</h2>
       <div class="btns">
-        <button class="btn btn-peq btn-prim" data-acao="importar-extrato">Importar extrato (OFX, CSV ou PDF)</button>
+        <button class="btn btn-peq btn-prim" data-acao="importar-fatura">Importar fatura (PDF, CSV ou OFX)</button>
+        <button class="btn btn-peq" data-acao="importar-extrato">Importar extrato (OFX, CSV ou PDF)</button>
         <button class="btn btn-peq" data-acao="exportar-csv">Exportar planilha (CSV)</button>
         <button class="btn btn-peq" data-acao="exportar-json">Baixar backup</button>
         <label class="btn btn-peq" style="display:inline-flex;align-items:center">Restaurar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
@@ -2804,13 +2763,6 @@ async function excluirForm() {
 
 // ------------------------------------------------------------ ações
 
-/** Chave secreta do Atalho: 32 bytes aleatórios em hexadecimal. */
-function gerarToken() {
-  const b = new Uint8Array(32); crypto.getRandomValues(b);
-  return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
-}
-const urlFatura = () => `${store.url}/rest/v1/rpc/receber_fatura`;
-
 async function copiar(txt, msg = 'Copiado') {
   try { await navigator.clipboard.writeText(txt); toast(msg); }
   catch { prompt('Copie o texto:', txt); }
@@ -2863,7 +2815,6 @@ function mesclarPrefs(o) {
     const ids = new Set(st.prefs.importacoes.map(x => x.id));
     st.prefs.importacoes = [...st.prefs.importacoes, ...o.importacoes.filter(x => x && x.id && Array.isArray(x.ids) && !ids.has(x.id))];
   }
-  if (!metaPoupancaValida(st.prefs.metaPoupanca) && metaPoupancaValida(o.metaPoupanca)) st.prefs.metaPoupanca = o.metaPoupanca;
   if (!st.prefs.nome && typeof o.nome === 'string' && o.nome.trim()) st.prefs.nome = o.nome.trim().slice(0, 30);
   if (Array.isArray(o.cartoes)) {
     const ks = new Set((st.prefs.cartoes || []).map(c => chaveCartao(contaDoCartao(c))));
@@ -3007,6 +2958,7 @@ const acoes = {
     r.hidden = !r.hidden;
     for (const it of document.querySelectorAll(`.pz-item[data-alvo="${b.dataset.alvo}"]`)) it.setAttribute('aria-expanded', String(!r.hidden));
   },
+  'importar-fatura': () => { const inp = $('#arqFatura'); inp.value = ''; inp.click(); },
   'importar-extrato': () => {
     if ($('#dlgTx').open) $('#dlgTx').close();
     const inp = $('#arqExtrato'); inp.value = ''; inp.click();
@@ -3186,15 +3138,6 @@ const acoes = {
   },
   sair: () => { store.sair(); st.token = ''; carregar(); },
 
-  'gerar-token': async () => {
-    if (st.token && !confirmar('Trocar a chave? O Atalho com a chave antiga para de funcionar até você colar a nova.')) return;
-    try {
-      const tk = gerarToken();
-      await store.salvarToken(tk);
-      st.token = tk; toast('Chave do Atalho criada'); render();
-    } catch (ex) { toast(ex.message, true); }
-  },
-  'copiar-atalho': () => copiar(`URL: ${urlFatura()}\napikey: ${store.chave}\np_token: ${st.token}`, 'Dados do Atalho copiados'),
   'apagar-token': async () => {
     if (!confirmar('Apagar a chave do Atalho? Os Atalhos que ainda usam essa chave param de funcionar.')) return;
     try {
@@ -3264,9 +3207,9 @@ const acoes = {
 let imp = null;
 
 /**
- * Abre o arquivo na janela de importação. Com { atalho: true } (fatura que chegou pelo Atalho do iPhone), importa sem
- * perguntar quando dá para confiar: cartão reconhecido pelo final impresso, total conferido e nada parecido com o que já
- * está no app. Devolve o que aconteceu: importada, aberta (a janela ficou para a pessoa conferir) ou erro.
+ * Abre o arquivo na janela de importação. Com { direto: true } (botão Importar fatura), importa sem perguntar quando dá para confiar: cartão reconhecido pelo final impresso, total conferido e nada parecido com o que já
+ * está no app. Devolve o que aconteceu: importada, repetida (tudo já estava
+ * no app), aberta (a janela ficou para a pessoa conferir) ou erro.
  */
 async function abrirExtrato(arq, opts = {}) {
   const falha = m => { toast(m, true); return { status: 'erro', motivo: m }; };
@@ -3278,7 +3221,7 @@ async function abrirExtrato(arq, opts = {}) {
   const ehPDF = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' || new TextDecoder().decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-';
   let pdf = null;
   if (ehPDF) {
-    toast(opts.atalho ? 'Fatura recebida pelo Atalho: lendo o PDF…' : 'Lendo o PDF…');
+    toast(opts.lote ? `Lendo a fatura ${opts.lote}…` : 'Lendo o PDF…');
     try {
       const { lerPDF } = await import('./leitorpdf.js');
       const lido = await lerPDF(buf);
@@ -3303,6 +3246,13 @@ async function abrirExtrato(arq, opts = {}) {
     imp = { nome: arq.name, tipo: 'ofx', ofx: r, chave: `ofx|${r.banco}|${r.conta}`, ignoradas: r.ignorados, contaArq,
       conta: lembr.conta ?? contaArq,
       pagamento: lembr.pagamento ?? (r.cartao ? 'credito' : 'dinheiro'), semParceladas: !!lembr.semParceladas, lancarFuturas: lembr.lancarFuturas !== false };
+    // cartão certo: a mesma conta do OFX já importada num cartão, ou o final do número dela
+    if (r.cartao) {
+      const num = r.conta.replace(/\D/g, '');
+      if (num.length >= 4) imp.finais = [num.slice(-4)];
+      const c = (r.conta && lembr.pagamento === 'credito' && cartaoPorChave(chaveCartao(lembr.conta || ''))) || cartaoPeloFinal(imp.finais);
+      if (c) { imp.conta = c.conta; imp.pagamento = 'credito'; imp.cartaoCerto = true; }
+    }
   } else {
     const linhas = pdf ? pdf.linhas : lerCSV(texto);
     if (linhas.length < 2) return falha('Não encontrei linhas neste arquivo. Use um CSV, OFX ou a fatura em PDF do banco.');
@@ -3322,75 +3272,144 @@ async function abrirExtrato(arq, opts = {}) {
     // fatura de cartão em CSV na primeira vez: o nome do arquivo não diz qual é o cartão; a pessoa escolhe
     imp.contaArq = imp.conta;
     if (imp.pagamento === 'credito' && (lembr.conta == null || !cartaoPorChave(chaveCartao(lembr.conta)))) imp.conta = '';
-    // fatura em PDF: o final do cartão impresso nela diz qual é, quando bate com um só cartão cadastrado
-    const doFinal = pdf?.tipo === 'fatura' ? cartaoPeloFinal(pdf.finais) : null;
-    if (doFinal) { imp.conta = doFinal.conta; imp.pagamento = 'credito'; imp.cartaoFinal = doFinal.final; }
+    imp.lembrado = !!lembr.mapa;
+    // o final do cartão impresso na fatura em PDF (ou numa coluna do CSV) diz qual é, quando bate com um só cartão
+    imp.finais = pdf ? (pdf.tipo === 'fatura' ? pdf.finais : []) : imp.pagamento === 'credito' ? finaisDoCSV(cab, linhas.slice(iCab + 1)) : [];
+    const doFinal = cartaoPeloFinal(imp.finais);
+    if (doFinal) { imp.conta = doFinal.conta; imp.pagamento = 'credito'; imp.cartaoCerto = true; }
   }
-  imp.atalho = !!opts.atalho;
+  imp.direto = !!opts.direto;
   // titular: o que já está guardado mais o nome do cabeçalho do extrato em PDF
   imp.titulares = juntarTitulares(st.prefs.titulares || [], pdf?.titular || []);
   imp.titularNovo = !!pdf?.titular && !(st.prefs.titulares || []).length;
   await montarImp();
   renderImp();
-  if (opts.atalho && importaSozinho() && await salvarImp($('#formImp [data-acao=imp-salvar]'))) return { status: 'importada' };
+  if (opts.direto && !faltaConferir()) {
+    if (importaSozinho()) {
+      const n = await salvarImp($('#formImp [data-acao=imp-salvar]'));
+      if (n) return { status: 'importada', n };
+    } else if (jaEstaNoApp()) {
+      toast(`Fatura ${imp.conta}: tudo já estava no app, nada a importar.`);
+      return { status: 'repetida' };
+    }
+  }
   const dlg = $('#dlgImp');
   if (!dlg.open) dlg.showModal();
   return { status: 'aberta' };
 }
 
-// ------------------------------------------------------------ Faturas recebidas pelo Atalho "Importar fatura"
-
-let recebendo = false;
+let importando = false, impSalvando = null;
 /**
- * Lê as faturas em PDF que o Atalho mandou para a nuvem, uma por vez: importa sozinha quando dá, senão abre a janela
- * para conferir (a próxima espera essa janela fechar). Depois de ler, o PDF é apagado da nuvem.
+ * Botão "Importar fatura": um ou vários arquivos (PDF, CSV ou OFX), lidos no aparelho. Cada um entra direto quando está conferido; senão abre a
+ * janela, e o próximo espera ela fechar. No fim, um aviso só, com Desfazer quando nada passou pela janela.
  */
-async function receberFaturas() {
-  // nada por cima de outra janela aberta (lançamento sendo digitado, consultor…): fica para a próxima verificação
-  if (recebendo || !(store instanceof NuvemStore) || !store.pronto() || document.querySelector('dialog[open]')) return;
-  recebendo = true;
+async function importarFaturas(arqs) {
+  if (!arqs.length || importando) return;
+  importando = true;
+  const cont = { importada: 0, repetida: 0, n: 0, pulada: 0, erros: [] };
+  let janela = false;
+  arqs.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true }));
+  abrirPasso();
   try {
-    const lista = await store.listarFaturasRecebidas().catch(() => []);
-    if (st.faturasSemTabela !== (lista === null)) { st.faturasSemTabela = lista === null; if (st.aba === 'ajustes') render(); }
-    for (const f of lista || []) {
-      if (document.querySelector('dialog[open]')) break;
+    for (const [i, arq] of arqs.entries()) {
+      hist.ate = Date.now() + 30000; // o lote inteiro é um passo só do Voltar
+      impSalvando = null;
       let r;
-      try {
-        const b64 = (await store.lerFaturaRecebida(f.id)).replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
-        const bin = atob(b64), bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const nome = /\.pdf$/i.test(f.nome || '') ? f.nome : `${f.nome || 'fatura'}.pdf`;
-        r = await abrirExtrato(new File([bytes], nome, { type: 'application/pdf' }), { atalho: true });
-      } catch (e) { r = { status: 'erro', motivo: e.message || 'PDF inválido' }; toast('Não consegui ler a fatura que chegou pelo Atalho.', true); }
-      await store.marcarFaturaRecebida(f.id, r.status, r.motivo).catch(() => {});
-      if (r.status === 'aberta') break;
+      try { r = await abrirExtrato(arq, { direto: true, lote: arqs.length > 1 ? `${i + 1} de ${arqs.length}` : '' }); }
+      catch (e) { r = { status: 'erro', motivo: e.message || 'Arquivo inválido' }; }
+      if (document.querySelector('dialog[open]')) {
+        janela = true;
+        while (document.querySelector('dialog[open]')) await new Promise(ok => setTimeout(ok, 150));
+        const n = await impSalvando;
+        if (r.status === 'aberta') r = n ? { status: 'importada', n } : { status: 'pulada' };
+        abrirPasso();
+      }
+      if (r.status === 'erro') cont.erros.push({ nome: arq.name, motivo: r.motivo }); else cont[r.status]++;
+      cont.n += r.n || 0;
     }
-  } finally { recebendo = false; }
+  } finally { importando = false; }
+  if (arqs.length === 1) {
+    if (cont.erros.length && cont.erros[0].motivo !== 'PDF com senha') toast(cont.erros[0].motivo, true);
+    return;
+  }
+  const f = (n, um, varios) => n && `${numero(n)} ${n === 1 ? um : varios}`;
+  toast([cont.importada && `${f(cont.importada, 'fatura importada', 'faturas importadas')} (${f(cont.n, 'lançamento', 'lançamentos')})`,
+    f(cont.repetida, 'já estava no app', 'já estavam no app'), f(cont.pulada, 'cancelada', 'canceladas'),
+    cont.erros.length && `não consegui ler ${cont.erros.map(e => e.nome).join(', ')}`].filter(Boolean).join('; '),
+  cont.erros.length > 0, cont.importada && !janela ? { rot: 'Desfazer', fn: () => desfazer() } : null);
 }
 
-/** Cartão cadastrado com um dos finais impressos na fatura; só quando é um único cartão. */
+/**
+ * Cartão da fatura pelos finais impressos nela: um único cartão cadastrado com um deles; ou o cartão que a pessoa já
+ * escolheu antes para todos esses finais (se algum final é novo ou eles apontam para cartões diferentes, pergunta).
+ */
 function cartaoPeloFinal(finais) {
   if (!finais?.length) return null;
   const achados = cartoesAtivos().filter(c => c.final && finais.includes(c.final));
-  return achados.length === 1 ? { conta: achados[0].conta, final: achados[0].final } : null;
+  if (achados.length === 1) return { conta: achados[0].conta, final: achados[0].final };
+  if (achados.length) return null;
+  const lembrados = finais.map(x => cartaoPorChave(chaveCartao(st.prefs.importacao?.[`final|${x}`]?.conta || '')));
+  return lembrados.every(c => c && c.k === lembrados[0].k) ? { conta: lembrados[0].conta, final: finais[0] } : null;
 }
 
-/** Por que a fatura do Atalho não entrou sozinha. */
+/** Finais de cartão numa coluna própria do CSV ("Final do Cartão", "Cartão"). */
+function finaisDoCSV(cab, linhas) {
+  const i = cab.findIndex(c => /^((n[uú]mero|final) d[oe] )?cart[aã]o$/i.test(String(c).trim()));
+  if (i < 0) return [];
+  return [...new Set(linhas.map(l => String(l[i] ?? '').trim().match(/(?:^|\D)(\d{4})$/)?.[1]).filter(Boolean))];
+}
+
+/** CSV sem o final do cartão: é do cartão escolhido se só existe um, ou se as linhas e parcelas já lançadas são dele. */
+function cartaoPelasLinhas() {
+  const k = chaveCartao(imp.conta || '');
+  if (!cartaoPorChave(k)) return false;
+  if (cartoesAtivos().length === 1) return true;
+  if (imp.rows.some(r => r.status === 'existe' && !r.alvo)) return true; // a mesma linha já importada neste cartão
+  const alvos = imp.rows.filter(r => r.alvo && r.parc).map(r => chaveCartao(r.alvo.conta || ''));
+  return alvos.length > 0 && alvos.every(x => x === k);
+}
+
+/** Linhas do arquivo que têm cara de lançamento e não foram lidas (data sem valor legível, valor sem data). */
+function linhasIlegiveis() {
+  if (imp.tipo === 'ofx') return imp.ignoradas;
+  const m = imp.mapa;
+  return imp.linhas.slice(imp.iCab + 1).filter(l => {
+    const txt = String(l[m.valor] ?? '').trim(), v = numeroLivre(txt);
+    return dataLivre(l[m.data]) ? !Number.isFinite(v) && !!txt : Number.isFinite(v) && v !== 0 && !/total|saldo/i.test(l.join(' '));
+  }).length;
+}
+
+/** O que impede a fatura de entrar direto (cartão, leitura ou total); '' quando está conferida. */
+function faltaConferir() {
+  if (imp.pdf) {
+    if (imp.pdf.tipo !== 'fatura') return 'Ela não parece uma fatura de cartão.';
+    if (!imp.cartaoCerto) return imp.finais.length ? `O final do cartão (${imp.finais.join(', ')}) não bate com um único cartão cadastrado: escolha o cartão.` : 'Não achei o final do cartão no PDF: escolha o cartão.';
+    return imp.pdf.total === null || Math.abs(imp.pdf.soma - imp.pdf.total) > 0.005 ? 'A soma lida não bateu com o total impresso.' : '';
+  }
+  // CSV e OFX não trazem o total impresso: só entram direto com formato, cartão, linhas e sinal sem dúvida
+  if (imp.pagamento !== 'credito') return 'O arquivo parece extrato de conta, não fatura de cartão.';
+  if (imp.tipo === 'csv' && (!imp.lembrado || imp.sep)) return 'É a primeira vez deste formato de CSV: confira as colunas e o cartão. Na próxima ele já vem lembrado.';
+  if (!imp.cartaoCerto && (imp.tipo === 'ofx' || imp.finais.length || !cartaoPelasLinhas())) return imp.finais?.length ? `O final do cartão (${imp.finais.join(', ')}) não bate com um único cartão cadastrado: escolha o cartão.` : 'O arquivo não diz de qual cartão é: confira o cartão.';
+  const n = linhasIlegiveis();
+  if (n) return `${numero(n)} ${n === 1 ? 'linha do arquivo não foi lida' : 'linhas do arquivo não foram lidas'}.`;
+  const compras = imp.rows.filter(r => r.status !== 'fatura');
+  if (compras.filter(r => r.valor < 0).length * 2 <= compras.length) return 'A maior parte das linhas entrou como crédito, não como gasto: confira o sinal dos valores.';
+  return '';
+}
+
+/** Por que a fatura não entrou direto. */
 function motivoConferir() {
-  if (imp.pdf?.tipo !== 'fatura') return 'Ela não parece uma fatura de cartão.';
-  if (!imp.cartaoFinal) return imp.pdf.finais?.length ? `O final do cartão (${imp.pdf.finais.join(', ')}) não bate com um único cartão cadastrado: escolha o cartão.` : 'Não achei o final do cartão no PDF: escolha o cartão.';
-  if (imp.pdf.total === null || Math.abs(imp.pdf.soma - imp.pdf.total) > 0.005) return 'A soma lida não bateu com o total impresso.';
+  const falta = faltaConferir();
+  if (falta) return falta;
   if (imp.rows.some(r => r.status === 'parecido' || r.status === 'repetido' || r.dupArq)) return 'Há lançamentos parecidos com os que já estão no app.';
   if (imp.rows.some(r => r.estorno)) return 'Há estorno de compra parcelada para decidir.';
   return 'Nada novo para importar.';
 }
 
-/** Fatura do Atalho que pode entrar sem a pessoa conferir: cartão certo, soma igual ao total e nada parecido no app. */
-function importaSozinho() {
-  if (imp.pdf?.tipo !== 'fatura' || !imp.cartaoFinal || imp.pdf.total === null || Math.abs(imp.pdf.soma - imp.pdf.total) > 0.005) return false;
-  if (imp.rows.some(r => r.status === 'parecido' || r.status === 'repetido' || r.dupArq || r.estorno)) return false;
-  return imp.rows.some(r => r.marcado && r.status !== 'existe');
-}
+/** Conferida e sem nada para a pessoa decidir: pode entrar direto. */
+const importaSozinho = () => !imp.rows.some(r => r.status === 'parecido' || r.status === 'repetido' || r.dupArq || r.estorno) && imp.rows.some(r => r.marcado && r.status !== 'existe');
+/** A mesma fatura de novo: todas as linhas (fora o pagamento da anterior) já estão no app. */
+const jaEstaNoApp = () => imp.rows.some(r => r.status === 'existe') && imp.rows.every(r => r.status === 'existe' || r.status === 'fatura') && !futurasImp().length && !removerImp().length;
 
 /** Conferência do extrato em PDF pelo saldo: linha a linha e saldo inicial + entradas − saídas = saldo final impresso. */
 function confExtratoHTML(e) {
@@ -3667,7 +3686,7 @@ function renderImp() {
   f.innerHTML = `
     <div class="sheet-cab"><h2 id="impTitulo">Importar extrato</h2><button type="button" class="btn-icone" data-acao="imp-fechar" aria-label="Fechar">×</button></div>
     <p class="imp-arq"><b>${esc(imp.nome)}</b> · ${imp.tipo === 'ofx' ? `OFX${imp.ofx.cartao ? ' de cartão' : ''}` : imp.pdf?.tipo === 'extrato' ? `PDF do extrato${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}` : imp.pdf ? `PDF da fatura${imp.pdf.banco ? ` ${esc(imp.pdf.banco)}` : ''}${imp.pdf.vencimento ? `, vencimento ${dataCurta(imp.pdf.vencimento)}` : ''}` : 'CSV'}${rows.length ? ` · ${numero(rows.length)} ${rows.length === 1 ? 'lançamento' : 'lançamentos'} de ${dataCurta(datas[0])} a ${dataCurta(datas.at(-1))}${datas.at(-1).slice(0, 4) !== hojeISO().slice(0, 4) ? ` de ${datas.at(-1).slice(0, 4)}` : ''}` : ''}</p>
-    ${imp.atalho ? `<div class="alerta alerta-lim imp-atalho"><span>Esta fatura chegou pelo Atalho do iPhone. ${motivoConferir()} Confira e toque em Importar.</span></div>` : ''}
+    ${imp.direto ? `<div class="alerta alerta-lim imp-conferir"><span>Esta fatura precisa da sua conferência. ${esc(motivoConferir())} Confira e toque em Importar.</span></div>` : ''}
     ${imp.pdf?.tipo === 'extrato' ? confExtratoHTML(imp.pdf) : ''}
     ${imp.pdf?.tipo === 'fatura' && imp.pdf.total !== null ? `<p class="imp-pdf-conf ${imp.pdf.soma === imp.pdf.total ? 'ok' : 'dif'}">${imp.pdf.soma === imp.pdf.total ? `Conferido: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, o mesmo total impresso na fatura.` : `Atenção: os lançamentos lidos somam ${moeda(imp.pdf.soma)}, mas o total impresso na fatura é ${moeda(imp.pdf.total)} (diferença de ${moeda(Math.abs(arred(imp.pdf.total - imp.pdf.soma)))}). Confira se falta alguma linha; se puder, use o CSV ou OFX desta fatura.`} Pagamento da fatura anterior não entra na soma.</p>` : ''}
     <div class="imp-mes">
@@ -3847,7 +3866,8 @@ async function salvarImp(btn) {
     }
   }
   btn.disabled = true; btn.textContent = 'Importando…';
-  const viaAtalho = imp.atalho;
+  const direto = imp.direto;
+  const totalLido = direto && !imp.pdf ? arred(-imp.rows.filter(r => r.status !== 'fatura').reduce((s, r) => s + r.valor, 0)) : null;
   try {
     if (lista.length) await store.salvarTransacoes(lista);
     // compra estornada: as parcelas que não vão mais vir saem do app
@@ -3875,6 +3895,8 @@ async function salvarImp(btn) {
     st.prefs.importacoes = [registro, ...(st.prefs.importacoes || [])].slice(0, 30);
     if (imp.titulares && JSON.stringify(imp.titulares) !== JSON.stringify(st.prefs.titulares || [])) st.prefs.titulares = imp.titulares;
     st.prefs.importacao = { ...(st.prefs.importacao || {}), [imp.chave]: { conta, pagamento: imp.pagamento, semParceladas: !!imp.semParceladas, lancarFuturas: imp.lancarFuturas !== false, ...(imp.mapa ? { mapa: imp.mapa } : {}) } };
+    // cartão escolhido para os finais desta fatura: a próxima já vem com ele
+    if (noCartao) for (const x of imp.finais || []) st.prefs.importacao[`final|${x}`] = { conta };
     await salvarPrefs();
     $('#dlgImp').close();
     st.mes = imp.mes;
@@ -3882,11 +3904,11 @@ async function salvarImp(btn) {
     await carregar({ silencioso: true });
     irPara('lancamentos');
     const nN = novos.length;
-    toast((viaAtalho ? `Fatura ${conta} recebida pelo Atalho: ` : '') + [nN && `${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
+    toast((direto ? `Fatura ${conta}: ` : '') + [nN && `${numero(nN)} ${nN === 1 ? 'lançamento importado' : 'lançamentos importados'}`,
       futs.length && `${numero(futs.length)} ${futs.length === 1 ? 'parcela agendada' : 'parcelas agendadas'}`,
       atualizadas.length && `${numero(atualizadas.length)} ${atualizadas.length === 1 ? 'parcela já lançada foi atualizada' : 'parcelas já lançadas foram atualizadas'}`,
-      remover.length && `${numero(remover.length)} ${remover.length === 1 ? 'parcela de compra cancelada excluída' : 'parcelas de compra cancelada excluídas'}`].filter(Boolean).join(', '));
-    return true;
+      remover.length && `${numero(remover.length)} ${remover.length === 1 ? 'parcela de compra cancelada excluída' : 'parcelas de compra cancelada excluídas'}`].filter(Boolean).join(', ') + (totalLido === null ? '' : `. Total do arquivo: ${moeda(totalLido)} (confira com o banco)`), false, direto ? { rot: 'Desfazer', fn: () => desfazer() } : null);
+    return nN + atualizadas.length + futs.length + remover.length;
   } catch (e) {
     btn.disabled = false; btn.textContent = 'Importar';
     toast(e.message, true);
@@ -3895,8 +3917,7 @@ async function salvarImp(btn) {
 
 function ligarImp() {
   $('#arqExtrato').addEventListener('change', e => abrirExtrato(e.target.files[0]));
-  // fatura do Atalho que ficou na janela: ao fechar, vem a próxima que estiver esperando
-  $('#dlgImp').addEventListener('close', () => setTimeout(receberFaturas, 300));
+  $('#arqFatura').addEventListener('change', e => importarFaturas([...e.target.files]));
   const f = $('#formImp');
   // total do banco: confere enquanto digita, sem redesenhar a janela (o campo não perde o foco)
   f.addEventListener('input', e => {
@@ -3967,7 +3988,7 @@ function ligarImp() {
     const b = e.target.closest('[data-acao]');
     if (!b) return;
     if (b.dataset.acao === 'imp-fechar') $('#dlgImp').close();
-    else if (b.dataset.acao === 'imp-salvar') salvarImp(b);
+    else if (b.dataset.acao === 'imp-salvar') impSalvando = salvarImp(b);
     else if (acoes[b.dataset.acao]) acoes[b.dataset.acao](b);
   });
   $('#dlgTx').addEventListener('click', e => { if (e.target.closest('[data-acao="importar-extrato"]')) acoes['importar-extrato'](); });
