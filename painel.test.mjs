@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, normalizarMetaPoupanca } from './painel.js';
+import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, normalizarMetaPoupanca, porCategoria, definirEstorno } from './painel.js';
 
 const tx = [
   { data: '2026-11-05', valor: 5000, categoria: 'Salário' },
@@ -87,4 +87,25 @@ test('meta de poupança: definida pela pessoa, muda o estado; inválida volta ao
   assert.equal(estadoPoupanca(0.25, 30), 'lim'); assert.equal(estadoPoupanca(0.3, 30), 'ok'); assert.equal(estadoPoupanca(0.15, 10), 'ok');
   assert.equal(normalizarMetaPoupanca(35), 35);
   for (const v of [undefined, null, 0, 101, 12.5, '30', NaN]) assert.equal(normalizarMetaPoupanca(v), 20);
+});
+
+test('estorno de cartão abate as saídas e a categoria, não vira entrada', () => {
+  const l = [
+    { data: '2026-12-01', valor: 1000, categoria: 'Salário' },
+    { data: '2026-12-02', valor: -300, categoria: 'Compras', pagamento: 'credito', conta: 'X' },
+    { data: '2026-12-03', valor: 100, categoria: 'Compras', conta: 'X' },
+    { data: '2026-12-04', valor: -50, categoria: 'Lazer', pagamento: 'credito', conta: 'X' },
+    { data: '2026-12-05', valor: 50, categoria: 'Lazer', conta: 'X' },
+  ];
+  const antes = totais(l);
+  try {
+    definirEstorno(t => t.conta === 'X');
+    const T = totais(l);
+    assert.equal(T.ent, 1000); assert.equal(T.sai, 200); assert.equal(T.cred, 200);
+    assert.equal(T.saldo, antes.saldo); // o saldo não muda
+    assert.deepEqual(porCategoria(l, 1), [['Salário', 1000]]);
+    assert.deepEqual(porCategoria(l, -1), [['Compras', 200]]); // Lazer: compra e estorno se anulam
+    assert.equal(rendaMedia(l, '2027-01').valor, 1000);
+    assert.equal(calendario(l, '2026-12', '2026-12-31').saldoFinal, 800);
+  } finally { definirEstorno(null); }
 });

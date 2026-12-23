@@ -157,3 +157,21 @@ export function formatarValorCampo(n) {
   const [i, d] = Math.abs(n).toFixed(2).split('.');
   return `${n < 0 ? '-' : ''}${i.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${d}`;
 }
+
+/**
+ * O lançamento combina com o que foi digitado na busca? Procura na descrição, categoria, conta e valor.
+ * O valor vale escrito de qualquer jeito: 1000, 1.000, 1000,00, 1000.00, R$ 1.000,00 ou -1000.
+ */
+export function combinaBusca(t, busca) {
+  const lisa = s => semAcento(s).replace(/\s+/g, ' ').trim();
+  const q = lisa(busca);
+  if (!q) return true;
+  if (lisa(`${t.descricao || ''} ${t.categoria || ''} ${t.conta || ''} ${moeda(t.valor)}`).includes(q)) return true;
+  let n = q.replace(/r\$|\s/g, '');
+  if (/^-/.test(n) && t.valor >= 0 || /^\+/.test(n) && t.valor <= 0) return false;
+  n = n.replace(/^[-+]/, '');
+  if (!/^\d[\d.,]*$/.test(n)) return false;
+  if (/^\d+\.\d{1,2}$/.test(n)) n = n.replace('.', ','); // 1000.5 e 1000.00: ponto decimal
+  n = n.replace(/\./g, '');
+  return Math.abs(arred(t.valor)).toFixed(2).replace('.', ',').startsWith(n);
+}

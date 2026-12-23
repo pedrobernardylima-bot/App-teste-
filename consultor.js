@@ -46,6 +46,8 @@ function classificador(op = {}) {
   return {
     receita: t => t.valor > 0 && !estorno(t) && !NAO_RECEITA.has(t.categoria),
     estorno: t => t.valor > 0 && estorno(t),
+    // consumo por categoria: gastos e, abatendo, os estornos de cartão
+    porCategoria: t => ehConsumo(t) || (t.valor > 0 && estorno(t) && !NAO_CONSUMO.has(t.categoria)),
     consumoCaixa: t => ehConsumo(t) && !ehCredito(t),
     consumoCartao: t => ehConsumo(t) && ehCredito(t),
   };
@@ -60,12 +62,13 @@ export function mesesFechados(tx, m, n = 6) {
 }
 
 /** Normal por categoria (consumo, todas as formas de pagamento): mediana dos meses fechados anteriores. */
-export function normalPorCategoria(tx, m) {
+export function normalPorCategoria(tx, m, op = {}) {
+  const C = classificador(op);
   const meses = mesesFechados(tx, m);
   const por = new Map();
   for (const t of tx) {
     const mm = t.data.slice(0, 7);
-    if (!meses.includes(mm) || !ehConsumo(t)) continue;
+    if (!meses.includes(mm) || !C.porCategoria(t)) continue;
     const c = t.categoria || 'Outros';
     if (!por.has(c)) por.set(c, new Map());
     por.get(c).set(mm, (por.get(c).get(mm) || 0) - t.valor);
@@ -129,7 +132,7 @@ export function preverMes(tx, m, hoje, op = {}) {
   const corteISO = diaISO(m, Math.max(corte, 0));
   const doMes = tx.filter(t => t.data.startsWith(m));
   const ate = t => corte > 0 && t.data <= corteISO;
-  const { normal, meses } = normalPorCategoria(tx, m);
+  const { normal, meses } = normalPorCategoria(tx, m, op);
   const recs = recorrentes(tx, m, op);
 
   // ---- cartão: a fatura do mês (compras menos estornos lançados no cartão)
@@ -208,7 +211,7 @@ export function preverMes(tx, m, hoje, op = {}) {
   const cats = new Map();
   const cat = c => { if (!cats.has(c)) cats.set(c, { categoria: c, normal: normal.get(c) || 0, real: 0, previsto: 0 }); return cats.get(c); };
   for (const t of doMes) {
-    if (!ehConsumo(t)) continue;
+    if (!C.porCategoria(t)) continue;
     const x = cat(t.categoria || 'Outros');
     if (ehCredito(t)) { x.previsto -= t.valor; if (corte >= dm || ate(t)) x.real -= t.valor; continue; }
     x.previsto -= t.valor;
@@ -297,7 +300,7 @@ export function proximosMeses(tx, m, prev, { cortados = 0, n = 3, ...op } = {}) 
   const entrada = arred(mediana(meses.map(x => ent.get(x) || 0)));
   // variável: o que o mês atual deve fechar de variável no caixa + o cartão fora das parcelas (normal)
   const cartaoSemParc = new Map();
-  for (const t of tx) { const mm = t.data.slice(0, 7); if (meses.includes(mm) && C.consumoCartao(t) && !ehParcela(t)) cartaoSemParc.set(mm, (cartaoSemParc.get(mm) || 0) - t.valor); }
+  for (const t of tx) { const mm = t.data.slice(0, 7); if (meses.includes(mm) && (C.consumoCartao(t) || C.estorno(t)) && !ehParcela(t)) cartaoSemParc.set(mm, (cartaoSemParc.get(mm) || 0) - t.valor); }
   const varCaixa = arred(-prev.itens.filter(i => i.valor < 0 && i.natureza === 'Variavel').reduce((s, i) => s + i.valor, 0) + prev.saidas.ritmo);
   const variavel = arred(varCaixa + mediana(meses.map(x => cartaoSemParc.get(x) || 0)));
   const fixosRec = prev.recorrentes.filter(r => !r.entrada && !r.credito); // as do cartão já estão no variável do cartão

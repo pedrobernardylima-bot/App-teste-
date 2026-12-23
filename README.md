@@ -70,23 +70,24 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   a escolha volta para "Todas as importações do mês".
 - **Cartões no filtro Crédito**: na aba Lançamentos, com o filtro Crédito, aparece uma fileira de cartões entre os
   filtros e "Selecionar todos", um para cada cartão importado (pela conta do arquivo, como "Nubank •••• 3356"), com o
-  total do mês como na fatura (compras menos estornos e créditos lançados no cartão, que também aparecem na lista) e
+  total do mês como na fatura (compras menos estornos e créditos lançados no cartão, mostrados no próprio cartão quando
+  existem; em todo o app o estorno abate as saídas e a categoria, não conta como entrada) e
   quantos lançamentos. Todos os cartões aparecem em todos os meses, sempre na mesma ordem: ao trocar de mês só mudam os
   valores (mês sem compras mostra R$ 0,00). Tocar num cartão mostra só os lançamentos dele (a escolha continua ao trocar
   de mês); tocar de novo volta a mostrar todos. O último quadro, "+ Adicionar cartão", cadastra um cartão à mão (nome e,
   se quiser, os 4 últimos números).
-- **Resumo no filtro Todos**: com o filtro Todos, a fileira "Cartões e dinheiro" mostra os cartões (total do mês como
-  na fatura) e as cédulas de cada conta (verde com as entradas, vermelha com as saídas) do mês. Tocar num cartão abre o
-  filtro Crédito com ele escolhido; tocar numa cédula abre o filtro Dinheiro com ela escolhida.
-- **Cédulas no filtro Dinheiro**: o filtro Dinheiro mostra as entradas e as saídas em dinheiro, débito e Pix (os
-  estornos de cartão ficam no Crédito). A mesma fileira aparece em forma de cédulas, duas para cada conta (como "Itaú
-  conta corrente") e duas "Dinheiro" para os lançamentos sem conta: a verde com as entradas do mês e a vermelha com as
-  saídas, sempre as mesmas em todos os meses. Tocar numa cédula mostra só as entradas ou só as saídas daquela conta.
-  "+ Adicionar conta" cadastra uma conta; tocar numa cédula permite passar as entradas ou saídas sem conta (de todos os
-  meses) para uma conta, juntar duas contas ou remover uma conta cadastrada sem lançamentos. As contas cadastradas
-  aparecem no campo Conta do lançamento e vão no backup e na nuvem.
+- **Resumo no filtro Todos**: a fileira de cartões (total do mês como na fatura) e, embaixo, um quadro por conta. Tocar num
+  cartão abre o filtro Crédito com ele escolhido; tocar nas entradas ou saídas de uma conta abre o filtro Dinheiro nelas.
+- **Contas no filtro Dinheiro**: um quadro por conta, com as entradas e as saídas do mês em dinheiro, débito e Pix (os
+  estornos de cartão ficam no Crédito). Os lançamentos sem conta ficam em "Sem conta informada", e as contas sem movimento
+  no mês numa linha embaixo. Tocar num lado mostra só aqueles lançamentos e permite passá-los (de todos os meses) para
+  outra conta. "+ Adicionar conta" cadastra uma conta; uma conta cadastrada sem lançamentos pode ser removida. As contas
+  cadastradas aparecem no campo Conta do lançamento e vão no backup e na nuvem.
+- **Cores dos bancos**: 18 bancos aparecem nas duas cores da marca (`bancos.js`), reconhecidos pelo nome do cartão ou da
+  conta; a cor do texto é escolhida pelo contraste. Banco sem paleta usa um dos quatro tons do app, sempre o mesmo para o
+  mesmo nome. Para incluir um banco, acrescente uma linha em `BANCOS`.
 - **Conta da entrada**: no lançamento à mão, ao escolher "Entrada" o campo Conta vira uma lista com as contas do filtro
-  Dinheiro, "Dinheiro (sem conta)" e "＋ Adicionar conta…"; a entrada vai para a cédula verde da conta escolhida. O app
+  Dinheiro, "Sem conta informada" e "＋ Adicionar conta…"; a entrada vai para a conta escolhida. O app
   sugere a última conta usada numa entrada.
 - **Conferência na importação**: a janela de importação mostra o total de despesas que a fatura vai deixar no app
   (parcelas que já estavam lançadas + o que entra agora) e um campo para digitar o total da fatura no banco: o app diz se

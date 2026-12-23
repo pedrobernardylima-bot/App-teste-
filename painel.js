@@ -6,20 +6,30 @@ import { ehEntreContas } from './titular.js';
 /** Categoria que é dinheiro guardado, não gasto de consumo. */
 export const CAT_INVEST = 'Investimentos';
 
+// Estorno ou crédito numa fatura de cartão: não é renda, é compra devolvida. Desconta das saídas em todo o app.
+// Quem conhece os cartões é o app.js, que registra aqui como reconhecer um estorno.
+let reconhece = () => false;
+export function definirEstorno(fn) { reconhece = fn || (() => false); }
+export const ehEstorno = t => t.valor > 0 && reconhece(t);
+/** Conta nas saídas: gasto ou estorno de cartão (que entra negativo, abatendo). */
+export const contaNasSaidas = t => t.valor < 0 || ehEstorno(t);
+
 /**
  * Totais de uma lista de lançamentos.
  * Transferências entre contas da própria pessoa (titular.js) ficam de fora e vão para entreContas.
  * consumo = saídas sem as aplicações em investimentos; poupanca = entradas − consumo (o que foi aplicado conta como guardado).
+ * Estorno de cartão abate as saídas (e o crédito), não soma nas entradas.
  */
 export function totais(txs) {
   let ent = 0, sai = 0, aportes = 0, cred = 0, din = 0, entreEnt = 0, entreSai = 0;
   for (const t of txs) {
     // Pix entre contas da mesma pessoa: o dinheiro só muda de conta, não é receita nem despesa
     if (ehEntreContas(t)) { if (t.valor > 0) entreEnt += t.valor; else entreSai -= t.valor; continue; }
-    if (t.valor > 0) { ent += t.valor; continue; }
+    const est = ehEstorno(t);
+    if (t.valor > 0 && !est) { ent += t.valor; continue; }
     sai -= t.valor;
     if (t.categoria === CAT_INVEST) aportes -= t.valor;
-    if (t.pagamento === 'credito') cred -= t.valor;
+    if (est || t.pagamento === 'credito') cred -= t.valor;
     else if (t.pagamento === 'dinheiro') din -= t.valor;
   }
   ent = arred(ent); sai = arred(sai); aportes = arred(aportes);
@@ -68,7 +78,7 @@ export function calendario(tx, m, hoje, saldoInicial = 0) {
   const porDia = new Map();
   for (const t of tx) if (t.data.startsWith(m)) {
     const d = porDia.get(t.data) || { ent: 0, sai: 0, n: 0 };
-    if (t.valor > 0) d.ent += t.valor; else d.sai -= t.valor;
+    if (!contaNasSaidas(t)) d.ent += t.valor; else d.sai -= t.valor;
     d.n++;
     porDia.set(t.data, d);
   }
@@ -89,7 +99,7 @@ export function compromissos(tx, m, n = 6) {
   const out = [];
   for (let i = 1; i <= n; i++) {
     const k = somarMes(m, i);
-    const ts = tx.filter(t => t.data.startsWith(k) && t.valor < 0);
+    const ts = tx.filter(t => t.data.startsWith(k) && contaNasSaidas(t));
     out.push({ m: k, tot: arred(-ts.reduce((s, t) => s + t.valor, 0)), n: ts.length });
   }
   return out;
@@ -100,7 +110,7 @@ export function rendaMedia(tx, m) {
   const vals = [];
   for (let i = 1; i <= 6 && vals.length < 3; i++) {
     const k = somarMes(m, -i);
-    const ent = tx.filter(t => t.data.startsWith(k) && t.valor > 0).reduce((s, t) => s + t.valor, 0);
+    const ent = tx.filter(t => t.data.startsWith(k) && !contaNasSaidas(t)).reduce((s, t) => s + t.valor, 0);
     if (ent > 0) vals.push(ent);
   }
   return vals.length ? { valor: arred(vals.reduce((s, v) => s + v, 0) / vals.length), n: vals.length } : { valor: 0, n: 0 };
@@ -161,13 +171,13 @@ export function ganhosPorAno(tx, hoje) {
   });
 }
 
-/** Soma por categoria (entradas: valor > 0; saídas: valor < 0), do maior para o menor. */
+/** Soma por categoria (entradas, ou saídas já sem os estornos de cartão), do maior para o menor. */
 export function porCategoria(txs, sinal) {
   const m = new Map();
   for (const t of txs) {
-    if (sinal > 0 ? t.valor <= 0 : t.valor >= 0) continue;
+    if (!t.valor || contaNasSaidas(t) !== (sinal < 0)) continue;
     const c = t.categoria || 'Outros';
-    m.set(c, arred((m.get(c) || 0) + Math.abs(t.valor)));
+    m.set(c, arred((m.get(c) || 0) + (sinal > 0 ? t.valor : -t.valor)));
   }
-  return [...m].sort((a, b) => b[1] - a[1]);
+  return [...m].filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
 }

@@ -9,7 +9,7 @@
 //   Necessidades, Desejos e Objetivos financeiros (investimentos + o que sobrou). Transferências ficam fora.
 
 import { arred, somarMes, diasNoMes, semAcento } from './format.js';
-import { totais, doMes, CAT_INVEST } from './painel.js';
+import { totais, doMes, CAT_INVEST, contaNasSaidas } from './painel.js';
 
 export const BALDES = { nec: 'Necessidades', des: 'Desejos', obj: 'Objetivos financeiros' };
 export const PCT_PADRAO = { nec: 50, des: 30, obj: 20 };
@@ -116,10 +116,10 @@ export function analiseVertical(R, tx, hoje, regraBruta) {
   const regra = normalizarRegra(regraBruta);
   const doAno = R.decorridos.flatMap(m => doMes(tx, m, hoje));
   const porCat = new Map();
-  for (const t of doAno) if (t.valor < 0) porCat.set(t.categoria || 'Outros', (porCat.get(t.categoria || 'Outros') || 0) - t.valor);
+  for (const t of doAno) if (contaNasSaidas(t)) porCat.set(t.categoria || 'Outros', (porCat.get(t.categoria || 'Outros') || 0) - t.valor);
   const desp = [...porCat.values()].reduce((s, v) => s + v, 0);
   const renda = R.T.ent;
-  const cats = [...porCat.entries()].map(([c, v]) => ({
+  const cats = [...porCat.entries()].filter(([, v]) => arred(v)).map(([c, v]) => ({
     categoria: c, valor: arred(v), pctDesp: desp ? v / desp : 0, pctRenda: renda ? v / renda : null, balde: baldeDe(c, regra),
     escolhido: !!regra.cats[c],
   })).sort((a, b) => b.valor - a.valor);
