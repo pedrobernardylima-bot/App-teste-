@@ -122,7 +122,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Painel** (Painel financeiro e Resumo mensal numa aba só): indicadores do mês (taxa de poupança, orçamento usado,
   reserva, endividamento…), o Consultor financeiro, o resumo do mês (saldo, entradas, saídas, comparação com o mês
   anterior, saldo dia a dia e gastos por categoria) e as análises do mês e do ano (calendário com o saldo de cada dia,
-  gráficos de entradas e saídas, poupança, patrimônio e compromissos futuros). Links antigos para o Resumo abrem o Painel.
+  gráficos de entradas e saídas, poupança, patrimônio e compromissos futuros). O **Ritmo dos gastos** compara o mês
+  com o anterior até o mesmo dia, e o calendário **Gastos por dia** abre os lançamentos do dia tocado. Links antigos para o Resumo abrem o Painel.
 - **Dashboard**: o ano inteiro numa tela, com filtro de ano (o atual e os anos com lançamentos).
   - Totais e médias por mês: entradas, saídas, saldo atual consolidado (contas + investimentos do Patrimônio, último
     valor informado até o fim do período), balanço mensal (fluxo líquido médio e do ano), taxa de poupança, gasto médio
@@ -177,7 +178,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)
   e quantos meses de gastos a reserva de emergência cobre. Fica salvo junto das preferências: na nuvem, não precisa
   rodar nada novo no Supabase.
-- **Consultor de investimentos** (aba Patrimônio): compara cada investimento com o CDI, a poupança e a inflação do mesmo
+- **Consultor de investimentos** (aba Patrimônio, botão **Consultor**, que mostra quantas sugestões há): compara cada investimento com o CDI, a poupança e a inflação do mesmo
   período, dá sugestões por regras fixas e projeta CDB, LCI/LCA, Tesouro e poupança já com imposto. Para comparar, informe
   em cada investimento o valor inicial, a data de início, os aportes e resgates e o saldo.
   - **Saldo bruto é a referência**, porque o CDI também é bruto e o imposto diminui com o tempo. Quem só tem o líquido marca

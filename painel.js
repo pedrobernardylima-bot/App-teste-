@@ -181,3 +181,32 @@ export function porCategoria(txs, sinal) {
   }
   return [...m].filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
 }
+
+/** Gasto de consumo: saídas (com estorno abatendo), sem investimentos nem transferências próprias. A soma bate com totais().consumo. */
+export const ehConsumo = t => contaNasSaidas(t) && !ehEntreContas(t) && t.categoria !== CAT_INVEST;
+
+/**
+ * Gastos de consumo por dia do mês, para o calendário e o ritmo.
+ * nivel 0 a 4: compara o dia com os outros dias já vividos do mês (por quartos), para um único dia muito caro não apagar os demais.
+ * @returns {{offset:number, dias:{iso, dia, valor, n, acum, nivel, previsto, hoje}[], total:number}} previsto: depois de hoje (só o agendado)
+ */
+export function gastosPorDia(tx, m, hoje) {
+  const [a, mm] = m.split('-').map(Number);
+  const porDia = new Map();
+  for (const t of tx) if (t.data.startsWith(m) && ehConsumo(t)) {
+    const d = porDia.get(t.data) || { v: 0, n: 0 };
+    d.v -= t.valor; d.n++;
+    porDia.set(t.data, d);
+  }
+  const dias = [];
+  let acum = 0;
+  for (let d = 1; d <= diasNoMes(m); d++) {
+    const iso = `${m}-${String(d).padStart(2, '0')}`, x = porDia.get(iso) || { v: 0, n: 0 };
+    acum = arred(acum + x.v);
+    dias.push({ iso, dia: d, valor: arred(x.v), n: x.n, acum, nivel: 0, previsto: iso > hoje, hoje: iso === hoje });
+  }
+  const vividos = dias.filter(d => !d.previsto);
+  const ord = vividos.map(d => d.valor).filter(v => v > 0).sort((x, y) => x - y);
+  for (const d of vividos) if (d.valor > 0) d.nivel = Math.min(4, 1 + Math.floor(ord.filter(v => v < d.valor).length / ord.length * 4));
+  return { offset: new Date(Date.UTC(a, mm - 1, 1)).getUTCDay(), dias, total: vividos.at(-1)?.acum ?? 0 };
+}

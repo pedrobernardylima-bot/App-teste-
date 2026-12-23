@@ -10,7 +10,7 @@
   --b:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
   --m:'JetBrains Mono',ui-monospace,'SF Mono',monospace;
   --gut:max(16px, env(safe-area-inset-left));
-  --tabs-h:62px;
+  --tabs-h:74px;
   color-scheme:light;
 }
 /* modo escuro (Ajustes → Aparência): os mesmos papéis de cor, com tons próprios para fundo escuro */
@@ -504,16 +504,17 @@ details.guia[open] summary::before{transform:rotate(90deg)}
   background:var(--nav);color:var(--fg);box-shadow:0 -6px 16px -10px rgba(11,11,13,.18);
   border-top:1px solid var(--line);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .tab{position:relative;flex:1 1 0;min-width:0;padding:0;white-space:nowrap;overflow:hidden;max-width:160px;height:var(--tabs-h);border:0;background:none;color:var(--faint);
-  font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
-.tab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  font-size:12.5px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.tab svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tab.on{color:var(--acc-t)}
 .tab.on::before{content:"";position:absolute;top:0;left:32%;right:32%;height:3px;border-radius:0 0 3px 3px;background:var(--accent)}
-@media (max-width:400px){ .tab{font-size:10px} .tab svg{width:21px;height:21px} }
+/* celular: a largura acompanha o nome da aba, para a letra poder ser maior */
+@media (max-width:460px){ .tab{flex:1 1 auto;min-width:44px;font-size:12.5px;letter-spacing:-.02em} }
 .rot-curto{display:none}
 @media (max-width:460px){ .tab .rot-longo{display:none} .tab .rot-curto{display:inline} }
-@media (max-width:380px){ .tab{font-size:9.5px;letter-spacing:-.025em} }
-@media (max-width:340px){ .tab{font-size:8.8px;letter-spacing:-.035em} }
-.tab-badge{position:absolute;top:7px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
+@media (max-width:380px){ .tab{font-size:11.8px;letter-spacing:-.03em} .tab svg{width:26px;height:26px} }
+@media (max-width:340px){ .tab{font-size:10.6px;letter-spacing:-.035em} .tab svg{width:25px;height:25px} }
+.tab-badge{position:absolute;top:8px;left:calc(50% + 8px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
   background:var(--amb);color:var(--on-amb,#fff);font-size:10.5px;line-height:18px;text-align:center}
 .fab{position:fixed;z-index:25;right:max(16px, env(safe-area-inset-right));bottom:calc(var(--tabs-h) + 14px + env(safe-area-inset-bottom));
   border:0;border-radius:16px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:15px;padding:13px 18px;
@@ -557,17 +558,6 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .orc-campo-in .valor-rs{font-size:14px}
 .orc-campo-in input{border:0;outline:none;background:none;width:100%;min-width:0;min-height:42px;font-size:16px;font-variant-numeric:tabular-nums;text-align:right}
 
-/* topo em tela estreita: o nome do mês cabe inteiro; o chip vira só a bolinha de estado */
-@media (max-width:440px){
-  .top-in{gap:6px}
-  .top-mes h1{font-size:16px}
-  .top-seta{width:30px;height:30px;font-size:18px}
-  .top-modo{padding:5px 8px;font-size:11px;gap:5px}
-}
-@media (max-width:370px){
-  .top-modo{font-size:0;gap:0;padding:0;width:30px;height:30px;justify-content:center}
-  .top-modo::before{width:9px;height:9px}
-}
 .toast{position:fixed;left:50%;bottom:calc(var(--tabs-h) + 80px + env(safe-area-inset-bottom));transform:translate(-50%,20px);
   background:var(--ink);color:#F1F5F9;border-radius:12px;padding:10px 14px;font-size:14px;max-width:calc(100% - 32px);
   opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50}
@@ -896,9 +886,6 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
 @media (min-width:620px){.so-largo{display:inline}}
 @media (max-width:440px){
   .top-dir{gap:6px}
-  .top-voltar{padding:5px 10px 5px 7px;font-size:12px}
-  /* com o Voltar à vista, o chip de onde os dados estão vira só a bolinha */
-  .top-dir:has(.top-voltar:not([hidden])) .top-modo{font-size:0;gap:0;padding:0;width:30px;height:30px;justify-content:center}
   .sel-barra.ativa{flex-wrap:wrap;row-gap:6px}
   .sel-barra.ativa .sel-acoes{margin-left:auto}
 }
@@ -1093,3 +1080,83 @@ kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-b
   .aporte [data-ap=tirar]{grid-column:3;grid-row:1/3}
   .aporte input,.aporte select{font-size:16px}
 }
+
+/* ---------- barra de cima no celular: mês, setas e nuvem maiores ---------- */
+@media (max-width:460px){
+  .top-in{gap:6px}
+  .top-mes{gap:5px}
+  .top-mes h1{font-size:19px;letter-spacing:-.03em}
+  .top-seta{width:42px;height:42px;border-radius:12px;font-size:24px;padding:0 0 4px}
+  .top-modo,.top-dir:has(.top-voltar:not([hidden])) .top-modo{font-size:0;gap:0;width:auto;height:42px;padding:0 10px;display:flex;align-items:center;justify-content:center}
+  .top-modo::before{width:9px;height:9px;flex:none}
+  .top-modo::after{content:attr(data-curto);font-size:13px;font-weight:600;margin-left:6px}
+  .top-voltar{height:42px;padding:0 12px 0 9px;font-size:13.5px}
+  .top-voltar svg{width:18px;height:18px}
+  /* com Voltar na tela, a nuvem só fica se houver problema de conexão */
+  .top-dir:has(.top-voltar:not([hidden])) .top-modo:not(.erro){display:none}
+  .top-dir:has(.top-voltar:not([hidden])) .top-modo.erro{width:42px;padding:0}
+  .top-dir:has(.top-voltar:not([hidden])) .top-modo.erro::after{content:none}
+  .top-dir:has(.top-modo.erro) .top-voltar{width:42px;padding:0;justify-content:center}
+  .top-dir:has(.top-modo.erro) .top-voltar span{display:none}
+}
+@media (max-width:388px){
+  .top-mes{gap:4px}
+  .top-mes h1{font-size:17.5px}
+  .top-seta{width:40px;height:40px}
+  .top-modo,.top-dir:has(.top-voltar:not([hidden])) .top-modo,.top-dir:has(.top-voltar:not([hidden])) .top-modo.erro{width:40px;height:40px;padding:0}
+  .top-modo::after{content:none}
+  .top-voltar{height:40px;padding:0 9px 0 7px;font-size:12.5px;gap:3px}
+  .top-voltar svg{width:16px;height:16px}
+}
+@media (max-width:350px){
+  .top-mes h1{font-size:16.5px}
+  .top-voltar{width:40px;padding:0;justify-content:center}
+  .top-voltar span{display:none}
+}
+/* tela estreita com Voltar e problema de conexão juntos: aperta para o mês não ser cortado */
+@media (max-width:388px){
+  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-mes h1{font-size:16px}
+  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-seta{width:36px;height:36px}
+}
+@media (max-width:350px){
+  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-mes{gap:3px}
+  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-mes h1{font-size:13.8px}
+  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-seta{width:32px;height:32px}
+}
+
+/* ---------- consultor de investimentos: janela aberta pelo botão da aba Patrimônio ---------- */
+#consultorInv>.card{box-shadow:none;margin-bottom:12px}
+.cs-n{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:12px;line-height:20px;text-align:center}
+.cs-n[hidden]{display:none}
+
+/* ---------- Painel: ritmo dos gastos e calendário de gastos por dia ---------- */
+.pn-frase{margin:4px 0 0;font-size:14.5px;line-height:1.4;color:var(--muted)} .pn-frase b{color:var(--fg)} .pn-frase b.neg{color:var(--neg)} .pn-frase b.pos{color:var(--pos)}
+#pnGrafRitmo{height:210px}
+.ritmo-area{fill:var(--c-neg);fill-opacity:.07}
+.graf-linha.ritmo-ant{stroke:var(--faint);stroke-width:2} .graf-ponto.ritmo-p-ant,.graf-ponto.ritmo-p-ant:hover{fill:var(--faint)} i.ritmo-i-ant{background:var(--faint)}
+.ritmo-rot{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round} .ritmo-t{fill:var(--fg)} .ritmo-t-ant{fill:var(--muted);font-weight:600}
+.gdia-grade{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.gdia-sem{margin:10px 0 4px;font-size:11.5px;color:var(--muted);text-align:center}
+.gdia{--g:0%;font:inherit;display:flex;flex-direction:column;justify-content:space-between;min-width:0;min-height:46px;padding:5px 6px;border:1px solid transparent;border-radius:9px;
+  background:var(--tile);background:color-mix(in srgb,var(--c-neg) var(--g),var(--surface));color:var(--fg);text-align:left}
+.gdia.n0{background:var(--tile);border-color:var(--line2)}
+.gdia.n1{--g:11%} .gdia.n2{--g:24%} .gdia.n3{--g:42%}
+.gdia.n4{background:#A81028;color:#fff}
+.gdia-d{font-size:11.5px;line-height:1.2} .gdia-v{font-size:12px;font-weight:700;line-height:1.2;text-align:right;white-space:nowrap;letter-spacing:-.02em}
+.gdia.prev{background:none;border:1px dashed var(--line);color:var(--muted)}
+.gdia.hoje{border-color:var(--fg);box-shadow:0 0 0 1px var(--fg)} .gdia.hoje .gdia-d{font-weight:700}
+button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outline-offset:1px} button.gdia:focus-visible{outline:3px solid var(--acc-t);outline-offset:1px}
+.gdia-leg{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:10px;font-size:11.5px;color:var(--muted)}
+.gdia-leg i{width:16px;height:12px;min-height:0;padding:0;border-radius:3px} .gdia-leg-t{margin-left:auto}
+@media (max-width:400px){ .gdia-grade{gap:3px} .gdia{padding:4px 2px} .gdia-d{padding-left:2px} .gdia-v{font-size:10.5px;letter-spacing:-.05em} }
+@media (min-width:1024px){
+  .pn-col>.card{margin-bottom:15px}
+  .pn-col>.pn-ritmo{flex:1;display:flex;flex-direction:column}
+  .pn-col>.pn-ritmo>.graf{flex:1;height:auto;min-height:180px} .pn-col>.pn-ritmo svg{position:absolute;inset:0;height:100%}
+  .pn-col>.db-isolados{flex:none;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pn-col>.card:has(.pn-cats){flex:1;display:flex;flex-direction:column}
+  #pnCats{flex:1;display:flex;flex-direction:column} #pnCats>.pn-cat{flex:1 1 auto;max-height:84px}
+  .pn-col .pn-kpi.pn-card{padding:12px} .pn-col .pn-kpi-val{font-size:18px}
+  .pn-kpis-larg .db-isolados{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (min-width:1024px) and (max-width:1199px){ .pn-col>.db-isolados{grid-template-columns:repeat(2,minmax(0,1fr))} .pn-col .gdia{padding:5px 2px} .pn-col .gdia-d{padding-left:2px} .pn-col .gdia-v{font-size:10.5px;letter-spacing:-.05em} }

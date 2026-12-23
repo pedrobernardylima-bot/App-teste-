@@ -57,7 +57,7 @@ export const IMPOSTOS = {
   r5: '5% (LCI ou LCA emitida com imposto)',
   nao: 'Não estimar (fundos, ações, FIIs, previdência)',
 };
-export const INDEXADORES = { cdi: '% do CDI', selic: 'Selic +', pre: 'Prefixado (% ao ano)', ipca: 'IPCA +' };
+export const INDEXADORES = { cdi: '% do CDI', cdimais: 'CDI + (% ao ano)', selic: 'Selic +', pre: 'Prefixado (% ao ano)', ipca: 'IPCA +' };
 /** Classes que oscilam: comparar com o CDI vale como referência, não como cobrança. */
 export const RENDA_VARIAVEL = new Set(['Ações', 'Fundos imobiliários', 'Previdência', 'Cripto', 'Exterior', 'Outros investimentos']);
 

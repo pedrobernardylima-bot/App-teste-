@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, normalizarMetaPoupanca, porCategoria, definirEstorno } from './painel.js';
+import { totais, doMes, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, estadoEndividamento, normalizarMetaPoupanca, porCategoria, definirEstorno, gastosPorDia } from './painel.js';
 
 const tx = [
   { data: '2026-11-05', valor: 5000, categoria: 'Salário' },
@@ -108,4 +108,24 @@ test('estorno de cartão abate as saídas e a categoria, não vira entrada', () 
     assert.equal(rendaMedia(l, '2027-01').valor, 1000);
     assert.equal(calendario(l, '2026-12', '2026-12-31').saldoFinal, 800);
   } finally { definirEstorno(null); }
+});
+
+test('gastosPorDia: sem investimento, soma bate com o consumo, agendado à parte e níveis por quartos', () => {
+  const g = gastosPorDia(tx, '2026-12', HOJE);
+  assert.equal(g.offset, 2); assert.equal(g.dias.length, 31); // 1/12/2026 é terça
+  assert.equal(g.total, totais(doMes(tx, '2026-12', HOJE)).consumo);
+  assert.equal(g.dias[6].n, 0); // dia 7 só teve investimento
+  assert.ok(g.dias[19].previsto && g.dias[19].valor === 400 && g.dias[19].nivel === 0);
+  assert.ok(g.dias[15].hoje);
+  const v = [10, 20, 30, 9000].map((x, i) => ({ data: `2026-11-0${i + 1}`, valor: -x, categoria: 'Mercado' }));
+  assert.deepEqual(gastosPorDia(v, '2026-11', HOJE).dias.slice(0, 5).map(d => d.nivel), [1, 2, 3, 4, 0]);
+  assert.equal(gastosPorDia([], '2027-01', HOJE).total, 0);
+});
+
+test('gastosPorDia: estorno abate no dia', () => {
+  definirEstorno(t => t.estorno);
+  const l = [{ data: '2026-11-03', valor: -100, categoria: 'Lazer' }, { data: '2026-11-03', valor: 40, categoria: 'Lazer', estorno: true }];
+  const d = gastosPorDia(l, '2026-11', HOJE).dias[2];
+  definirEstorno(null);
+  assert.equal(d.valor, 60); assert.equal(d.nivel, 4 - 3);
 });

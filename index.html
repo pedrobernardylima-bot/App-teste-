@@ -191,6 +191,16 @@
     </div>
   </dialog>
 
+  <dialog id="dlgInv" class="sheet sheet-largo" aria-labelledby="invTitulo">
+    <div class="sheet-corpo">
+    <div class="sheet-cab">
+      <h2 id="invTitulo">Consultor de investimentos</h2>
+      <button type="button" class="btn-icone" data-fechar-inv aria-label="Fechar">×</button>
+    </div>
+    <div id="consultorInv"></div>
+    </div>
+  </dialog>
+
   <dialog id="dlgSenhaPdf" class="sheet" aria-labelledby="spTitulo">
     <div class="sheet-corpo">
     <div class="sheet-cab">
@@ -254,10 +264,11 @@
         <div class="campo-linha">
           <label class="campo"><span>Rendimento contratado</span><select name="indexador">
             <option value="">Não sei / não tem</option>
-            <option value="cdi">% do CDI</option>
-            <option value="selic">Selic +</option>
-            <option value="pre">Prefixado</option>
-            <option value="ipca">IPCA +</option>
+            <option value="cdi">Pós-fixado: % do CDI</option>
+            <option value="cdimais">Pós-fixado: CDI + taxa</option>
+            <option value="selic">Pós-fixado: Selic + taxa</option>
+            <option value="pre">Prefixado: taxa fixa ao ano</option>
+            <option value="ipca">Inflação: IPCA + taxa</option>
           </select></label>
           <label class="campo" id="patTaxaWrap" hidden><span id="patTaxaRot">Taxa</span><input name="taxa" data-taxa inputmode="decimal" autocomplete="off"></label>
         </div>

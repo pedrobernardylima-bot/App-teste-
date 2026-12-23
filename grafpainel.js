@@ -270,3 +270,57 @@ export function desenharLinhas(el, o) {
   svg.addEventListener('pointerdown', e => mostrar(e.clientX));
   svg.addEventListener('pointerleave', () => { tt.esconder(); if (!estreito) cursor.setAttribute('visibility', 'hidden'); });
 }
+
+/**
+ * Ritmo do mês: gasto somado dia a dia, com o mês anterior ao fundo. Usa a altura que o quadro tiver.
+ * @param {{atual:number[], anterior:number[]|null, corrente:boolean, fmt:(v:number)=>string, tip:(i:number)=>string, aria:string, animar?:boolean}} o
+ */
+export function desenharRitmo(el, o) {
+  const W = Math.max(el.clientWidth, 260), H = Math.max(el.clientHeight, 180), fonte = W < 520 ? 12 : 11;
+  const n = Math.max(o.atual.length, o.anterior?.length || 0, 28), fim = o.atual.length - 1;
+  const { ticks, min, max } = escala([...o.atual, ...(o.anterior || [])]);
+  const padL = Math.max(44, Math.ceil(Math.max(...ticks.map(t => compacto(t).length)) * fonte * 0.62) + 10), padR = 12, padT = 26, padB = 24;
+  const x = i => padL + i / (n - 1) * (W - padL - padR);
+  const y = v => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+  const { svg, add } = base(el, W, H, o.aria);
+  for (const t of ticks) {
+    add('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'graf-grade' });
+    add('text', { x: padL - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'graf-eixo', 'font-size': fonte }).textContent = compacto(t);
+  }
+  for (const d of [1, 5, 10, 15, 20, 25, n]) add('text', { x: x(d - 1), y: H - 6, 'text-anchor': d === n ? 'end' : 'middle', class: 'graf-eixo', 'font-size': fonte }).textContent = d;
+  const linha = a => a.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  add('path', { d: `${linha(o.atual)}L${x(fim)},${y(0)}L${x(0)},${y(0)}Z`, class: 'ritmo-area graf-area' });
+  if (o.corrente) add('line', { x1: x(fim), x2: x(fim), y1: padT, y2: y(min), class: 'pn-ref' });
+  if (o.anterior) add('path', { d: linha(o.anterior), class: 'graf-linha ritmo-ant' });
+  const l = add('path', { d: linha(o.atual), class: 'graf-linha db-l-neg' });
+  const ia = o.anterior ? Math.min(fim, o.anterior.length - 1) : -1;
+  if (ia >= 0) add('circle', { cx: x(ia), cy: y(o.anterior[ia]), r: 4, class: 'graf-ponto ritmo-p-ant' });
+  add('circle', { cx: x(fim), cy: y(o.atual[fim]), r: 5, class: 'graf-ponto db-p-neg' });
+  // as linhas só sobem para a direita: o valor fica acima e à esquerda da linha mais alta, abaixo e à direita da mais baixa,
+  // que são os lados livres; sem espaço, o valor do mês anterior fica só no toque
+  const rot = (i, v, cima, cls) => {
+    const esq = cima ? x(i) - padL > 110 : W - padR - x(i) < 84;
+    let yt = y(v) + (cima ? -10 : fonte + 10);
+    if (yt > y(min) - 4) yt = y(v) - 10;
+    add('text', { x: x(i) + (esq ? -6 : 8), y: yt, 'text-anchor': esq ? 'end' : 'start', class: `graf-fim ritmo-rot ${cls}`, 'font-size': fonte + 1 }).textContent = o.fmt(v);
+    return yt;
+  };
+  const cima = ia < 0 || o.atual[fim] >= o.anterior[ia];
+  const y1 = rot(fim, o.atual[fim], cima, 'ritmo-t');
+  if (ia >= 0) {
+    const yp = y(o.anterior[ia]) + (cima ? fonte + 10 : -10);
+    if (yp <= y(min) - 4 && (!cima || W - padR - x(ia) >= 84) && Math.abs(yp - y1) > fonte + 3) rot(ia, o.anterior[ia], !cima, 'ritmo-t-ant'); // sem espaço, fica só no toque
+  }
+  if (o.animar) { el.style.setProperty('--len', Math.max(...[...svg.querySelectorAll('.graf-linha')].map(z => z.getTotalLength?.() || 0))); el.classList.add('anim'); } else el.classList.remove('anim');
+  const cursor = add('line', { y1: padT, y2: y(min), class: 'graf-cursor', visibility: 'hidden' });
+  const tt = tooltip(el, svg, W, false);
+  const mostrar = cx => {
+    const r = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(Math.max(fim, (o.anterior?.length || 0) - 1), Math.round(((cx - r.left) * (W / r.width) - padL) / (W - padL - padR) * (n - 1))));
+    cursor.setAttribute('x1', x(i)); cursor.setAttribute('x2', x(i)); cursor.setAttribute('visibility', 'visible');
+    tt.mostrar(o.tip(i), x(i), padT + 10);
+  };
+  svg.addEventListener('pointermove', e => mostrar(e.clientX));
+  svg.addEventListener('pointerdown', e => mostrar(e.clientX));
+  svg.addEventListener('pointerleave', e => { if (e.pointerType !== 'mouse') return; tt.esconder(); cursor.setAttribute('visibility', 'hidden'); });
+}
