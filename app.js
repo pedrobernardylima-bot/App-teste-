@@ -3741,7 +3741,7 @@ function parcelaNaSerie(it, parc, usados, dataMes = it.data) {
 const nomeBaseArq = n => String(n || '').toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/\s*\(\d+\)$/, '').trim();
 /**
  * Lançamento que veio de OUTRA fatura (outro arquivo, guardado em outro mês) com a mesma linha.
- * Ex.: um crédito de R$ 10,00 "PHARMADELLE 12/03" que o banco repete em cada fatura da compra parcelada.
+ * Ex.: um crédito de R$ 10,00 "FARMACIA MODELO 12/03" que o banco repete em cada fatura da compra parcelada.
  * Importar o mesmo arquivo de novo (em qualquer mês) continua reconhecendo a linha, sem duplicar.
  */
 function deOutraFatura(t) {

@@ -177,7 +177,7 @@ test('mês das despesas: sugestão e datas fixadas', async () => {
 test('pagamento de fatura em outros formatos', async () => {
   const { ehPagamentoFatura } = await import('./importar.js');
   for (const d of ['Pagamentos Validos Normais', 'Pagamento recebido', 'PAGTO RECEBIDO', 'Pagamento de fatura']) assert.ok(ehPagamentoFatura(d), d);
-  for (const d of ['Pagto Loja', 'RENTCARS*MOVIDA', 'Estorno de "Renner"']) assert.ok(!ehPagamentoFatura(d), d);
+  for (const d of ['Pagto Loja', 'LOCADORA*CENTRAL', 'Estorno de "Renner"']) assert.ok(!ehPagamentoFatura(d), d);
 });
 
 test('extrato: linha de saldo não é entrada nem saída; rendimento e dívida continuam', async () => {
