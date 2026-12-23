@@ -1160,3 +1160,27 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
   .pn-kpis-larg .db-isolados{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (min-width:1024px) and (max-width:1199px){ .pn-col>.db-isolados{grid-template-columns:repeat(2,minmax(0,1fr))} .pn-col .gdia{padding:5px 2px} .pn-col .gdia-d{padding-left:2px} .pn-col .gdia-v{font-size:10.5px;letter-spacing:-.05em} }
+
+/* ---------- orçamento: sugestão, previsão por categoria e limite por dia ---------- */
+.orc-sug{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap} .orc-sug p{margin:0;flex:1 1 240px;font-size:14.5px;line-height:1.4;color:var(--muted)} .orc-sug p b{color:var(--fg)} .orc-sug .btns{margin:0;flex:none}
+.orc-pd{font-size:16px;font-weight:500;letter-spacing:0;color:var(--muted)}
+.orc-tr2{display:block;position:relative} .orc-meta{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--fg);border-radius:1px}
+.orc-tr2 .orc-fill{border-radius:0} .orc-prev{display:block;flex:0 0 auto;height:100%;opacity:.3}
+.orc-sub b.neg{color:var(--neg);font-weight:600}
+.orc-dia{display:flex;flex-direction:column} .orc-dia-l{display:flex;flex-direction:column;margin-top:4px}
+.orc-dia-i{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:9px 0;border:0;border-top:1px solid var(--line2);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer} .orc-dia-i:first-child{border-top:0}
+.orc-dia-n{flex:1;min-width:0;font-size:14.5px;font-weight:600;overflow-wrap:anywhere} .orc-dia-n small{display:block;margin-top:2px;font-weight:400;font-size:12.5px;color:var(--muted)}
+.orc-dia-v{flex:none;font-size:16px;font-weight:700;white-space:nowrap} .orc-dia-v small{font-weight:400;font-size:12px;color:var(--muted);margin-left:2px} .orc-dia-v.neg{color:var(--neg);font-size:14px}
+.orc-dia .alerta{margin:12px 0 0}
+.orc-sug-l{margin-top:12px} .orc-sug-i{display:grid;grid-template-columns:24px minmax(0,1fr) 132px;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line2)}
+.orc-sug-i input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--accent)} .orc-sug-i label{font-size:14.5px;line-height:1.35;overflow-wrap:anywhere;cursor:pointer} .orc-sug-i label small{display:block;margin-top:1px;font-size:12.5px;color:var(--muted)}
+.orc-sug-v .orc-campo-in{width:100%} .orc-sug-v small{display:block;margin-top:3px;text-align:right;font-size:12px;color:var(--muted)}
+.orc-sug-b{display:grid;gap:8px;margin-top:14px} @media (min-width:621px){ .orc-sug-b{grid-template-columns:1fr 1fr} }
+@media (min-width:1024px){
+  .orc-duas,.orc-uma{grid-column:1/-1}
+  .orc-duas{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:15px;align-items:stretch;margin-bottom:15px} .orc-duas .card{margin:0}
+  .orc-duas .orc-cats{display:flex;flex-direction:column} .orc-duas #orcLista{flex:1;display:flex;flex-direction:column} .orc-duas #orcLista .orc-item{flex:1 1 auto}
+  .orc-dir{display:flex;flex-direction:column;gap:15px} .orc-dir .orc-dia{flex:1} .orc-dir .orc-dia-l{flex:1} .orc-dir .orc-dia-i{flex:1 1 auto}
+  .orc-uma #orcLista,.orc-uma .orc-dia-l{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:36px} .orc-uma .orc-item:nth-child(2),.orc-uma .orc-dia-i:nth-child(2){border-top:0} .orc-uma .orc-item:nth-child(2){padding-top:2px}
+  .orc-uma .orc-item:last-child:nth-child(odd),.orc-uma .orc-dia-i:last-child:nth-child(odd){grid-column:1/-1}
+}

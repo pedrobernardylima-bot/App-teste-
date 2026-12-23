@@ -20,11 +20,12 @@ import {
 } from './patrimonio.js';
 import { abrirTaxas, analisar, analisarCarteira, comparar, sugerir, ipca12, dadosQueFaltam } from './investidor.js';
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, META_POUPANCA_PADRAO, metaPoupancaValida, normalizarMetaPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria, definirEstorno, ehEstorno, contaNasSaidas, ehConsumo, gastosPorDia } from './painel.js';
+import { preverOrcamento, sugerirOrcamento } from './orcador.js';
 import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.51.0';
+const VERSAO = '2.52.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1172,6 +1173,14 @@ function renderDashboard() {
 
 const mesCurto = m => nomeMes(m).split(' ')[0];
 
+/** O que as previsões precisam saber dos cartões: o que é estorno e se a fatura do mês já foi importada. */
+function opPrevisao() {
+  const ks = chavesCartao();
+  const porId = new Map(st.tx.map(t => [t.id, t]));
+  const faturaImportada = mm => (st.prefs.importacoes || []).some(r => r.mes === mm && (r.ids || []).some(id => porId.get(id)?.pagamento === 'credito'));
+  return { ehEstornoCartao: t => ehEstornoCartao(t, ks), faturaImportada };
+}
+
 /**
  * Consultor: como o mês deve fechar (por item), o dia em que o caixa aperta, os próximos 3 meses,
  * as parcelas em aberto e o quanto a previsão acertou nos últimos meses. Os cálculos estão em consultor.js.
@@ -1180,10 +1189,7 @@ function renderConsultor(alvo, saldoInicial = null) {
   if (!alvo) return;
   const m = st.mes, hoje = hojeISO(), mesAtual = mesISO();
   if (!st.tx.length) { alvo.innerHTML = ''; return; }
-  const ks = chavesCartao();
-  const porId = new Map(st.tx.map(t => [t.id, t]));
-  const faturaImportada = mm => (st.prefs.importacoes || []).some(r => r.mes === mm && (r.ids || []).some(id => porId.get(id)?.pagamento === 'credito'));
-  const op = { ehEstornoCartao: t => ehEstornoCartao(t, ks), faturaImportada };
+  const op = opPrevisao();
   const p = preverMes(st.tx, m, hoje, op);
   const corrente = m === mesAtual, passado = m < mesAtual, futuro = m > mesAtual;
   const nMeses = p.meses.length;
@@ -1393,14 +1399,15 @@ function renderOrcamento() {
 
   if (st.orcEditando) { renderOrcamentoEdicao(rasc?.valores || {}); return; }
 
+  const temSug = !passado && sugerirOrcamento(st.tx, st.mes, hojeISO(), opPrevisao()).itens.some(i => i.valor > 0);
   const comOrc = Object.entries(orc).filter(([, v]) => v > 0);
   if (!comOrc.length) {
     $('#view').innerHTML = `
       <section class="card">
         <h2 class="sec">Orçamento por categoria</h2>
         <p class="texto"><strong>Defina quanto você planeja gastar por mês em cada categoria.</strong> O app compara com o que já saiu e avisa quando uma categoria está perto do limite ou passou dele.</p>
-        <p class="texto">Você define um orçamento padrão para todos os meses e, se quiser, um próprio para meses diferentes, como dezembro. Dá para começar pela média dos seus últimos meses.</p>
-        <div class="btns"><button class="btn btn-prim" data-acao="orc-editar">Montar orçamento</button></div>
+        <p class="texto">Você define um orçamento padrão para todos os meses e, se quiser, um próprio para meses diferentes, como dezembro. ${temSug ? 'O app já tem um valor sugerido para cada categoria, com base nos seus gastos.' : 'Dá para começar pela média dos seus últimos meses.'}</p>
+        <div class="btns">${temSug ? '<button class="btn btn-prim" data-acao="orc-sugerir">Ver orçamento sugerido</button>' : ''}<button class="btn ${temSug ? '' : 'btn-prim'}" data-acao="orc-editar">Montar orçamento</button></div>
       </section>`;
     return;
   }
@@ -1434,29 +1441,67 @@ function renderOrcamento() {
   else if (nLim) alerta = ['lim', `<b>${numero(nLim)} ${nLim === 1 ? 'categoria está' : 'categorias estão'}</b> com 85% ou mais do orçamento ${passado ? 'usado' : 'já usado'}. ${passado ? 'Sobraram' : 'Restam'} ${moeda(disp)} no total.`];
   else alerta = ['ok', `Todas as categorias ${passado ? 'ficaram' : 'estão'} dentro do orçamento. ${passado ? 'Sobraram' : 'Restam'} <b>${moeda(disp)}</b> do planejado.`];
 
+  // mês corrente: como cada categoria deve fechar e quanto ainda dá para gastar por dia (contas em orcador.js)
+  const prev = st.mes === mesAtual ? preverOrcamento(st.tx, st.mes, hojeISO(), orc, opPrevisao()) : null;
+  const temPrev = !!prev?.meses.length, porC = new Map((prev?.linhas || []).map(l => [l.c, l]));
+  if (temPrev) linhas.sort((a, b) => { const x = porC.get(a.c), y = porC.get(b.c), ex = x.previsto - x.orc, ey = y.previsto - y.orc; return ex > 0 || ey > 0 ? ey - ex : b.pct - a.pct; });
+  const doDia = (prev?.linhas || []).filter(l => !l.fixa).sort((a, b) => b.porDia - a.porDia);
+  const totPrev = prev ? arred(prev.linhas.reduce((s, l) => s + l.previsto, 0)) : 0;
+  const citar = (l, f) => l.slice(0, 4).map(x => `${esc(x.c)} (+${moeda(f(x))})`).join(', ') + (l.length > 4 ? ` e mais ${numero(l.length - 4)}` : '');
+  if (temPrev) {
+    const ja = prev.linhas.filter(l => l.usado > l.orc).sort((a, b) => (b.usado - b.orc) - (a.usado - a.orc));
+    const vao = prev.linhas.filter(l => l.usado <= l.orc && l.previsto > l.orc).sort((a, b) => (b.previsto - b.orc) - (a.previsto - a.orc));
+    const tVao = vao.length ? `${numero(vao.length)} ${vao.length === 1 ? 'categoria deve' : 'categorias devem'} passar` : '';
+    if (ja.length) alerta = ['crit', `<b>${numero(ja.length)} ${ja.length === 1 ? 'categoria já passou' : 'categorias já passaram'}:</b> ${citar(ja, l => arred(l.usado - l.orc))}.${vao.length ? ` Pelo seu gasto normal, mais ${tVao}: ${citar(vao, l => arred(l.previsto - l.orc))}.` : ''}`];
+    else if (vao.length) alerta = ['lim', `<b>Pelo seu gasto normal, ${tVao}:</b> ${citar(vao, l => arred(l.previsto - l.orc))}.`];
+    else alerta = ['ok', `Pelo seu gasto normal, todas as categorias devem fechar dentro do orçamento, com sobra de <b>${moeda(arred(totOrc - totPrev))}</b>.`];
+  }
+  const topoDia = prev && doDia.length;
+  const porDiaHTML = topoDia ? porDiaCard(prev, doDia) : '';
+  const semHTML = semOrc.length ? `<section class="card">
+      <div class="sec-linha"><h2 class="sec">Gastos sem orçamento</h2><span class="nota" style="margin:0">${moeda(totSemOrc)}</span></div>
+      ${semOrc.map(([c, v]) => `<button class="orc-item orc-item-sem" data-acao="filtrar-cat" data-cat="${esc(c)}"><span class="orc-cab"><span class="orc-nome">${esc(c)}</span><span class="orc-val"><b>${moeda(v)}</b></span></span></button>`).join('')}
+      <p class="nota">Estas categorias tiveram saídas em ${nomeMes(st.mes)}, mas não têm valor planejado. <button class="link" data-acao="orc-editar">Definir</button></p>
+    </section>` : '';
+  // lado a lado só quando as alturas se parecem; senão, uma coluna ficaria com um vazio grande
+  const altEsq = 150 + linhas.length * 78, altDir = 170 + doDia.length * 62 + (semOrc.length ? 130 + semOrc.length * 42 : 0);
+  const lado = !!porDiaHTML && altDir >= altEsq * 0.7 && altEsq >= altDir * 0.6;
+
   const corBarra = { ok: 'orc-ok', lim: 'orc-lim', crit: 'orc-crit' };
   $('#view').innerHTML = `
+    ${temSug && !lerSugDispensada() ? `<section class="card orc-sug">
+      <p><b>Orçamento sugerido pronto.</b> Um valor por categoria, com base nos seus gastos anteriores.</p>
+      <span class="btns"><button class="btn btn-peq btn-prim" data-acao="orc-sugerir">Ver sugestão</button><button class="btn btn-peq" data-acao="orc-sug-dispensar">Agora não</button></span>
+    </section>` : ''}
     <section class="card orc-origem">
       <span><span class="etq ${proprio ? '' : 'etq-cinza'}">${proprio ? 'orçamento próprio' : 'orçamento padrão'}</span> ${proprio ? `Valores só de ${nomeMes(st.mes)}.` : 'Vale para todos os meses sem orçamento próprio.'}</span>
       ${proprio ? '<button class="link" data-acao="orc-usar-padrao">Usar o padrão</button>' : ''}
     </section>
 
     <section class="card">
-      <p class="kpi-rot">${disp >= 0 ? (passado ? 'Sobrou do orçamento' : 'Disponível no orçamento') : (passado ? 'Passou do orçamento' : 'Acima do orçamento')}</p>
+      ${topoDia ? `<p class="kpi-rot">${prev.livre > 0 ? 'Ainda dá para gastar no dia a dia' : 'O orçamento do dia a dia acabou'}</p>
+      <p class="kpi-big ${prev.livre < 0 ? 'neg' : ''}"><span class="conta-num" id="kDisp">${moeda(prev.livre > 0 ? prev.porDia : Math.abs(prev.livre))}</span> <small class="orc-pd">${prev.livre > 0 ? 'por dia' : prev.livre < 0 ? 'acima' : ''}</small></p>
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-rot">Orçado</div><div class="kpi-val">${moeda(totOrc)}</div><div class="kpi-sub">${disp >= 0 ? `restam ${moeda(disp)}` : `passou ${moeda(-disp)}`}</div></div>
+        <div class="kpi"><div class="kpi-rot">${totAgendOrc ? 'Gasto + agendado' : 'Gasto'}</div><div class="kpi-val">${moeda(totGastoOrc)}</div><div class="kpi-sub">${numero(Math.round(totGastoOrc / totOrc * 100))}% do orçado${totAgendOrc ? ` · <span class="orc-agend">${moeda(totAgendOrc)} agendado</span>` : ''}</div></div>
+        ${temPrev ? `<div class="kpi"><div class="kpi-rot">Deve fechar em</div><div class="kpi-val ${totPrev > totOrc ? 'neg' : ''}">${moeda(totPrev)}</div><div class="kpi-sub">${totPrev > totOrc ? `${moeda(arred(totPrev - totOrc))} acima do orçado` : `sobram ${moeda(arred(totOrc - totPrev))}`}</div></div>` : decorrido}
+      </div>` : `<p class="kpi-rot">${disp >= 0 ? (passado ? 'Sobrou do orçamento' : 'Disponível no orçamento') : (passado ? 'Passou do orçamento' : 'Acima do orçamento')}</p>
       <p class="kpi-big ${disp < 0 ? 'neg' : ''}"><span class="conta-num" id="kDisp">${moeda(Math.abs(disp))}</span></p>
       <div class="kpi-row">
         <div class="kpi"><div class="kpi-rot">Orçado</div><div class="kpi-val">${moeda(totOrc)}</div></div>
         <div class="kpi"><div class="kpi-rot">${totAgendOrc ? 'Gasto + agendado' : 'Gasto'}</div><div class="kpi-val">${moeda(totGastoOrc)}</div><div class="kpi-sub">${numero(Math.round(totGastoOrc / totOrc * 100))}% do orçado${totAgendOrc ? ` · <span class="orc-agend">${moeda(totAgendOrc)} agendado</span>` : ''}</div></div>
         ${decorrido}
-      </div>
+      </div>`}
       <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
     </section>
 
-    <section class="card">
-      <div class="sec-linha"><h2 class="sec">Por categoria</h2><button class="link" data-acao="orc-editar">Editar ${proprio ? `orçamento de ${nomeMes(st.mes).split(' ')[0]}` : 'orçamento'}</button></div>
+    <div class="${porDiaHTML ? (lado ? 'orc-duas' : 'orc-uma') : ''}">
+    <section class="card orc-cats">
+      <div class="sec-linha"><h2 class="sec">${temPrev ? 'Como cada categoria deve fechar' : 'Por categoria'}</h2><button class="link" data-acao="orc-editar">Editar ${proprio ? `orçamento de ${nomeMes(st.mes).split(' ')[0]}` : 'orçamento'}</button></div>
       <div class="orc-lista ${movimento() ? 'anim' : ''}" id="orcLista">
         ${linhas.map(l => {
           const resto = arred(l.orc - l.gasto);
+          if (temPrev) return linhaPrevista(l, porC.get(l.c), corBarra);
           return `<button class="orc-item" data-acao="filtrar-cat" data-cat="${esc(l.c)}" aria-label="${esc(l.c)}: ${moeda(l.gasto)} de ${moeda(l.orc)}">
             <span class="orc-cab"><span class="orc-nome">${esc(l.c)}</span><span class="orc-val"><b>${moeda(l.gasto)}</b> de ${moeda(l.orc)}</span></span>
             <span class="orc-trilha"><span class="orc-fill ${corBarra[l.est]}" style="--w:${Math.max(0, Math.min(100, l.real / l.orc * 100)).toFixed(1)}%"></span>${l.agend ? `<span class="orc-fill-agend" style="width:${Math.max(0, Math.min(100 - l.real / l.orc * 100, l.agend / l.orc * 100)).toFixed(1)}%"></span>` : ''}</span>
@@ -1464,19 +1509,128 @@ function renderOrcamento() {
           </button>`;
         }).join('')}
       </div>
-      <p class="nota">Verde até 85% do orçado, âmbar de 85% a 100%, vermelho acima. A parte listrada é o que já está agendado para o mês (parcelas e repetições) e conta no orçamento. Toque numa categoria para ver os lançamentos.</p>
+      <p class="nota">${temPrev ? `Cor cheia: já saiu. Listrado: agendado. Cor clara: o que deve faltar, pelo seu gasto normal de ${numero(prev.meses.length)} ${prev.meses.length === 1 ? 'mês' : 'meses'}${prev.meses.length < 3 ? ' (base ainda curta)' : ''}. Risco: o orçado.${prev.soCaixa ? ' A fatura do cartão já está no mês, então só dinheiro, débito e Pix entram no que falta.' : ''} Toque para ver os lançamentos.` : `Verde até 85% do orçado, âmbar de 85% a 100%, vermelho acima. A parte listrada é o que já está agendado para o mês (parcelas e repetições) e conta no orçamento. Toque numa categoria para ver os lançamentos.`}</p>
     </section>
+    ${lado ? `<div class="orc-dir">${porDiaHTML}${semHTML}</div>` : `${porDiaHTML}`}
+    </div>
+    ${lado ? '' : semHTML}
 
-    ${semOrc.length ? `<section class="card">
-      <div class="sec-linha"><h2 class="sec">Gastos sem orçamento</h2><span class="nota" style="margin:0">${moeda(totSemOrc)}</span></div>
-      ${semOrc.map(([c, v]) => `<button class="orc-item orc-item-sem" data-acao="filtrar-cat" data-cat="${esc(c)}"><span class="orc-cab"><span class="orc-nome">${esc(c)}</span><span class="orc-val"><b>${moeda(v)}</b></span></span></button>`).join('')}
-      <p class="nota">Estas categorias tiveram saídas em ${nomeMes(st.mes)}, mas não têm valor planejado. <button class="link" data-acao="orc-editar">Definir</button></p>
-    </section>` : ''}
-
-    <p class="nota" style="padding:0 4px">${proprio ? `${nomeMes(st.mes)[0].toUpperCase()}${nomeMes(st.mes).slice(1)} usa um orçamento próprio; os outros meses seguem o padrão ou o seu próprio.` : 'Este mês usa o orçamento padrão. Para valores diferentes só neste mês, toque em Editar e salve "só para este mês".'} "Gasto" soma só as saídas de cada categoria; estornos e outras entradas não abatem. O que você gastou em ${nomeMes(st.mes)} sem orçamento definido soma ${moeda(totSemOrc)}.</p>`;
+    <p class="nota" style="padding:0 4px">${proprio ? `${nomeMes(st.mes)[0].toUpperCase()}${nomeMes(st.mes).slice(1)} usa um orçamento próprio; os outros meses seguem o padrão ou o seu próprio.` : 'Este mês usa o orçamento padrão. Para valores diferentes só neste mês, toque em Editar e salve "só para este mês".'} "Gasto" soma só as saídas de cada categoria; estornos de cartão abatem, outras entradas não. O que você gastou em ${nomeMes(st.mes)} sem orçamento definido soma ${moeda(totSemOrc)}.</p>`;
 
   const lista = $('#orcLista');
   if (lista?.classList.contains('anim')) requestAnimationFrame(() => requestAnimationFrame(() => lista.classList.add('on')));
+}
+
+/** Uma categoria no mês corrente: o que saiu, o agendado, o que deve faltar e o orçado (risco, quando a previsão passa dele). */
+function linhaPrevista(l, p, cor) {
+  const max = Math.max(l.orc, p.previsto, l.gasto, 1), w = v => `${Math.max(0, v / max * 100).toFixed(1)}%`;
+  const est = l.gasto > l.orc ? 'crit' : p.previsto > l.orc ? 'lim' : 'ok', passa = arred(p.previsto - l.orc);
+  const fim = p.fixa && !p.falta ? `${l.agend ? `${moeda(l.agend)} agendado` : l.gasto > 0 ? 'Já lançado' : 'Nada lançado ainda'}${l.gasto < l.orc ? ` · restam ${moeda(arred(l.orc - l.gasto))}` : ''}`
+    : `Deve fechar em ${moeda(p.previsto)}, ${passa > 0 ? `<b class="neg">${moeda(passa)} acima</b>` : passa < 0 ? `sobram ${moeda(-passa)}` : 'igual ao orçado'}`;
+  const txt = l.gasto > l.orc ? `<b class="neg">Passou ${moeda(arred(l.gasto - l.orc))}</b>${p.falta ? ` · deve fechar em ${moeda(p.previsto)}` : ''}` : fim;
+  return `<button class="orc-item" data-acao="filtrar-cat" data-cat="${esc(l.c)}" aria-label="${esc(l.c)}: ${moeda(l.gasto)} de ${moeda(l.orc)}, deve fechar em ${moeda(p.previsto)}">
+            <span class="orc-cab"><span class="orc-nome">${esc(l.c)}</span><span class="orc-val"><b>${moeda(l.gasto)}</b> de ${moeda(l.orc)}</span></span>
+            <span class="orc-tr2"><span class="orc-trilha"><span class="orc-fill ${cor[est]}" style="--w:${w(l.real)}"></span>${l.agend > 0 ? `<span class="orc-fill-agend" style="width:${w(l.agend)}"></span>` : ''}${p.falta > 0 ? `<span class="orc-prev ${cor[est]}" style="width:${w(p.falta)}"></span>` : ''}</span>${max > l.orc ? `<i class="orc-meta" style="left:${w(l.orc)}"></i>` : ''}</span>
+            <span class="orc-sub">${txt}</span>
+          </button>`;
+}
+
+function porDiaCard(prev, doDia) {
+  // a categoria em que o ritmo normal mais passa do que ainda cabe por dia
+  const freio = doDia.filter(l => l.porDia > 0 && l.normalDia - l.porDia >= 1 && l.previsto > l.orc).sort((a, b) => (b.normalDia - b.porDia) - (a.normalDia - a.porDia))[0];
+  const inteiros = v => (v >= 1 ? `R$ ${numero(Math.floor(v))}` : moeda(v));
+  return `<section class="card orc-dia">
+      <div class="sec-linha"><h2 class="sec">Quanto dá para gastar por dia</h2><span class="nota sec-tot">${prev.dias === 1 ? 'último dia' : `${numero(prev.dias)} dias`}</span></div>
+      <div class="orc-dia-l">${doDia.map(l => `<button class="orc-dia-i" data-acao="filtrar-cat" data-cat="${esc(l.c)}"><span class="orc-dia-n">${esc(l.c)}<small>${l.livre > 0 ? `restam ${moeda(l.livre)}${l.normalDia >= 1 ? ` · normal: ${inteiros(l.normalDia)}/dia` : ''}` : l.livre < 0 ? `${l.usado > l.orc ? 'passou' : 'vai passar'} ${moeda(-l.livre)}` : 'usou tudo'}</small></span><span class="orc-dia-v ${l.livre > 0 ? '' : 'neg'}">${l.livre > 0 ? `${inteiros(l.porDia)}<small>/dia</small>` : 'esgotado'}</span></button>`).join('')}</div>
+      ${freio ? `<div class="alerta alerta-lim"><span>Para caber no orçamento, <b>${esc(freio.c)}</b> precisa cair de ${inteiros(freio.normalDia)} para ${inteiros(freio.porDia)} por dia.</span></div>` : ''}
+      <p class="nota">Conta de hoje até o fim do mês, já descontando o agendado e as contas que se repetem. Contas fixas, parcelas e investimentos ficam de fora.</p>
+    </section>`;
+}
+
+// ---- orçamento sugerido: janela com um valor e o motivo por categoria
+const LS_ORC_SUG = 'fin:orc-sug:v1';
+const lerSugDispensada = () => { try { return localStorage.getItem(LS_ORC_SUG) === '1'; } catch { return false; } };
+const dispensarSug = () => { try { localStorage.setItem(LS_ORC_SUG, '1'); } catch { /* ignora */ } };
+
+function motivoSug(i, n) {
+  const semCent = v => `R$ ${numero(Math.round(v))}`;
+  if (i.tipo === 'rara') return `só em ${numero(i.nCom)} de ${numero(n)} meses: melhor sem valor fixo`;
+  if (i.tipo === 'parcela') return `${i.base ? `normal de ${semCent(i.base)} + ` : ''}parcelas de ${semCent(i.parcelas)}${i.ate > st.mes ? ` até ${esc(nomeMes(i.ate))}` : ' neste mês'}`;
+  if (i.fora) return `seu normal; ${esc(mesCurto(i.fora.m))}, com ${semCent(i.fora.valor)}, não pesou`;
+  if (i.tipo === 'fixa') return i.max > i.min * 1.1 ? `contas que se repetem, de ${semCent(i.min)} a ${semCent(i.max)}` : 'contas que se repetem todo mês';
+  return i.max > i.min * 1.1 ? `seu normal; variou de ${semCent(i.min)} a ${semCent(i.max)}` : 'parecido todo mês';
+}
+
+function abrirSugestao() {
+  const { valores: orc, proprio } = orcamentoDoMes(st.mes), s = sugerirOrcamento(st.tx, st.mes, hojeISO(), opPrevisao()), n = s.meses.length;
+  const renda = rendaMedia(st.tx, st.mes > mesISO() ? mesISO() : st.mes).valor, atual = arred(Object.values(orc).reduce((a, v) => a + (v > 0 ? v : 0), 0));
+  const fora = Object.entries(orc).filter(([c, v]) => v > 0 && !s.itens.some(i => i.c === c)).map(([c]) => c);
+  st.orcSug = { orc, renda };
+  $('#orcSugCorpo').innerHTML = `
+    <p class="texto" style="margin:0">${n === 1 ? `Com base só em ${esc(nomeMes(s.meses[0]))}` : `Com base em ${numero(n)} meses, de ${esc(nomeMes(s.meses.at(-1)))} a ${esc(nomeMes(s.meses[0]))}`}. Desmarque ou mude o que quiser.</p>
+    ${n < 3 ? '<div class="alerta alerta-lim"><span><b>A base ainda é curta.</b> Com três meses ou mais, os valores ficam mais confiáveis.</span></div>' : ''}
+    <div class="kpi-row"><div class="kpi"><div class="kpi-rot">Total com a sugestão</div><div class="kpi-val" id="orcSugTot"></div><div class="kpi-sub">${atual ? `hoje: ${moeda(atual)}` : 'ainda sem orçamento'}</div></div>
+      ${renda ? `<div class="kpi"><div class="kpi-rot">Sobra da sua renda</div><div class="kpi-val" id="orcSugSobra"></div><div class="kpi-sub">renda média: ${moeda(renda)}</div></div>` : ''}</div>
+    <div class="orc-sug-l">${s.itens.map((i, k) => `<div class="orc-sug-i"><input type="checkbox" id="orcSug${k}" data-sug-on="${esc(i.c)}" ${i.valor ? 'checked' : ''}><label for="orcSug${k}"><b>${esc(i.c)}</b><small>${motivoSug(i, n)}</small></label>
+      <span class="orc-sug-v"><span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input data-sug-cat="${esc(i.c)}" inputmode="decimal" autocomplete="off" placeholder="—" value="${i.valor ? esc(formatarValorCampo(i.valor)) : ''}" aria-label="Valor sugerido de ${esc(i.c)}"></span><small>${orc[i.c] > 0 ? (orc[i.c] === i.valor ? 'igual ao atual' : `atual: ${moeda(orc[i.c])}`) : ''}</small></span></div>`).join('')}</div>
+    ${fora.length ? `<p class="nota">Sem gastos nesse período, continuam com o valor atual: ${esc(fora.join(', '))}.</p>` : ''}
+    <p class="erro-campo" id="orcSugErro" hidden></p>
+    <div class="orc-sug-b"><button type="button" class="btn btn-prim" data-sug-aplicar="padrao">Aplicar em todos os meses</button><button type="button" class="btn" data-sug-aplicar="mes">Aplicar só em ${esc(mesCurto(st.mes))}</button></div>
+    <p class="nota">As categorias desmarcadas ficam como estão.${proprio ? ` ${esc(nomeMes(st.mes)[0].toUpperCase() + nomeMes(st.mes).slice(1))} tem um orçamento próprio: ao aplicar em todos os meses, ele passa a usar o padrão.` : ''} Você pode desfazer no botão Voltar.</p>`;
+  somarSug();
+  const d = $('#dlgOrc'); if (!d.open) d.showModal(); d.scrollTop = 0;
+}
+
+/** Orçamento que resulta das categorias marcadas, por cima de `base`. null se algum valor marcado for inválido. */
+function lerSug(base) {
+  const v = { ...base }; let ruim = null;
+  document.querySelectorAll('#orcSugCorpo [data-sug-on]').forEach(c => {
+    if (!c.checked) return;
+    const inp = document.querySelector(`[data-sug-cat="${CSS.escape(c.dataset.sugOn)}"]`), x = parseValorBR(inp.value);
+    if (!(x > 0)) ruim ||= inp; else v[c.dataset.sugOn] = arred(x);
+  });
+  return { v, ruim };
+}
+function somarSug() {
+  const { v } = lerSug(st.orcSug.orc), tot = arred(Object.values(v).reduce((a, x) => a + (x > 0 ? x : 0), 0)), sobra = arred(st.orcSug.renda - tot), el = $('#orcSugSobra');
+  $('#orcSugTot').textContent = moeda(tot);
+  if (el) { el.textContent = moedaSinal(sobra); el.className = `kpi-val ${clsValor(sobra)}`; }
+}
+function ligarSugestao() {
+  const d = $('#dlgOrc');
+  d.addEventListener('input', e => {
+    const c = e.target.dataset.sugCat;
+    if (c) document.querySelector(`[data-sug-on="${CSS.escape(c)}"]`).checked = !!e.target.value.trim();
+    $('#orcSugErro').hidden = true; somarSug();
+  });
+  d.addEventListener('click', async e => {
+    if (e.target.closest('[data-fechar-orc]') || e.target === d) { d.close(); return; }
+    const b = e.target.closest('[data-sug-aplicar]');
+    if (!b) return;
+    const esc0 = b.dataset.sugAplicar, { v, ruim } = lerSug(esc0 === 'padrao' ? st.prefs.orcamento || {} : st.orcSug.orc);
+    if (ruim) { const er = $('#orcSugErro'); er.textContent = `Informe um valor maior que zero em ${ruim.dataset.sugCat} ou desmarque a categoria.`; er.hidden = false; ruim.focus(); return; }
+    d.close(); dispensarSug();
+    await gravarOrcamento(v, esc0);
+  });
+}
+
+/** Grava o orçamento do mês na tela ou o padrão (o mês na tela passa a seguir o padrão recém-salvo). */
+async function gravarOrcamento(novo, escopo) {
+  const meses = { ...(st.prefs.orcamentoMes || {}) }, tem = Object.keys(novo).length > 0;
+  let msg;
+  if (escopo === 'mes') {
+    if (tem) meses[st.mes] = novo; else delete meses[st.mes];
+    msg = tem ? `Orçamento de ${nomeMes(st.mes)} salvo` : `${nomeMes(st.mes)} voltou ao padrão`;
+  } else {
+    st.prefs.orcamento = novo;
+    delete meses[st.mes];
+    msg = tem ? 'Orçamento padrão salvo' : 'Orçamento padrão apagado';
+  }
+  st.prefs.orcamentoMes = meses;
+  await salvarPrefs();
+  st.orcEditando = false; gravarRascunhoOrc(null);
+  toast(msg);
+  renderOrcamento(); window.scrollTo({ top: 0 });
 }
 
 function renderOrcamentoEdicao(rasc) {
@@ -1496,7 +1650,7 @@ function renderOrcamentoEdicao(rasc) {
     <section class="card">
       <div class="sec-linha"><h2 class="sec">Editar orçamento · ${esc(nome)}</h2><span class="nota" style="margin:0">Total <b id="orcSoma">${moeda(soma)}</b></span></div>
       <p class="texto">${proprio ? `Editando o orçamento próprio de ${esc(nome)}.` : temPadrao ? `Começa com o orçamento padrão. Mude o que for diferente em ${esc(nome)} e salve só para este mês, ou salve como novo padrão.` : 'Quanto você planeja gastar por mês em cada categoria.'} Deixe em branco o que não quer acompanhar. ${nMeses ? `A média ao lado vem ${nMeses === 1 ? 'do último mês' : `dos últimos ${numero(nMeses)} meses`} com lançamentos.` : 'Ainda não há meses anteriores com lançamentos para sugerir valores.'}</p>
-      ${nMeses ? '<div class="btns" style="margin-bottom:12px"><button class="btn btn-peq" data-acao="orc-media">Preencher vazios com a média</button></div>' : ''}
+      ${nMeses ? '<div class="btns" style="margin-bottom:12px"><button class="btn btn-peq" data-acao="orc-sugerir">Ver orçamento sugerido</button><button class="btn btn-peq" data-acao="orc-media">Preencher vazios com a média</button></div>' : ''}
       <div class="orc-form">
         ${cats.map(c => `
           <label class="orc-campo">
@@ -3267,22 +3421,10 @@ const acoes = {
       }
       if (v > 0) novo[c] = arred(v);
     }
-    const meses = { ...(st.prefs.orcamentoMes || {}) };
-    let msg;
-    if (b.dataset.escopo === 'mes') {
-      if (Object.keys(novo).length) meses[st.mes] = novo; else delete meses[st.mes];
-      msg = Object.keys(novo).length ? `Orçamento de ${nomeMes(st.mes)} salvo` : `${nomeMes(st.mes)} voltou ao padrão`;
-    } else {
-      st.prefs.orcamento = novo;
-      delete meses[st.mes]; // este mês passa a seguir o padrão que acabou de ser salvo
-      msg = Object.keys(novo).length ? 'Orçamento padrão salvo' : 'Orçamento padrão apagado';
-    }
-    st.prefs.orcamentoMes = meses;
-    await salvarPrefs();
-    st.orcEditando = false; gravarRascunhoOrc(null);
-    toast(msg);
-    renderOrcamento(); window.scrollTo({ top: 0 });
+    await gravarOrcamento(novo, b.dataset.escopo);
   },
+  'orc-sugerir': () => abrirSugestao(),
+  'orc-sug-dispensar': () => { dispensarSug(); renderOrcamento(); toast('A sugestão continua em Editar orçamento'); },
   'pat-novo': () => abrirPat(),
   'inv-abrir': () => { const d = $('#dlgInv'); if (!d.open) d.showModal(); pintarConsultor(); d.scrollTop = 0; },
   'inv-tentar': () => { taxasEstado = ''; carregarTaxas(); pintarConsultor(); },
@@ -4606,6 +4748,7 @@ function iniciar() {
   $('#patFechar').addEventListener('click', () => $('#dlgPat').close());
   $('#patExcluir').addEventListener('click', excluirPat);
   ligarConsultorInv();
+  ligarSugestao();
   $('#patAporteMais').addEventListener('click', () => { $('#patAportes').insertAdjacentHTML('beforeend', linhaAporte()); $('#patAportes').lastElementChild.querySelector('[data-ap=data]').focus(); });
   $('#patAportes').addEventListener('click', e => { if (e.target.closest('[data-ap=tirar]')) { e.target.closest('.aporte').remove(); $('#patAporteMais').focus(); } });
   for (const n of ['indexador', 'imposto']) $('#formPat')[n].addEventListener('change', () => { if (n === 'imposto' && patCtx) patCtx.impManual = true; ajustarFormInv(); });

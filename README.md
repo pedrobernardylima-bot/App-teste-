@@ -164,6 +164,11 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Orçamento por categoria**: quanto você planeja gastar por mês em cada categoria, quanto já saiu e o que resta,
   com alerta em verde, âmbar (85%+) e vermelho (estourou). Dá para começar pela média dos últimos 3 meses.
   Há um orçamento padrão e cada mês pode ter o seu próprio (por exemplo, dezembro maior).
+  - *Orçamento sugerido*: um valor por categoria pela mediana dos 6 meses fechados anteriores (um mês fora do comum não
+    pesa), mais as parcelas do mês, com o motivo. Categoria que aparece em metade dos meses ou menos fica sem valor.
+  - *Como cada categoria deve fechar* (mês atual): o que saiu, o agendado, as contas que se repetem e ainda não vieram e o
+    gasto normal do dia a dia proporcional aos dias que faltam. Com a fatura do mês importada, o cartão conta como completo.
+  - *Quanto dá para gastar por dia*: o que resta em cada categoria do dia a dia, dividido pelos dias até o fim do mês.
 - **Parcelas e repetições**: ao lançar, escolha "Parcelado" (divide o total ou repete o valor da parcela) ou
   "Todo mês" e por quantos meses. As parcelas futuras aparecem como agendadas, entram no orçamento de cada mês
   e no cartão "Já comprometido nos próximos meses". Editar ou excluir vale para uma parcela ou "esta e as próximas".

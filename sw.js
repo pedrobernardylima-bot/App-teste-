@@ -1,6 +1,6 @@
 // Service worker: o app abre sem internet. Arquivos do app vêm da rede quando possível (pega atualizações)
 // e do cache quando offline. Chamadas ao Supabase nunca passam pelo cache.
-const CACHE = 'financas-v2.51.0';
+const CACHE = 'financas-v2.52.0';
 // muda só quando os arquivos de vendor/tesseract mudarem
 const CACHE_OCR = 'financas-ocr-tesseract-7.0.0';
 // muda só quando os arquivos de vendor/pdfjs mudarem
@@ -8,7 +8,7 @@ const CACHE_PDF = 'financas-pdfjs-4.10.38';
 const ARQUIVOS = [
   './', './index.html', './app.css', './manifest.webmanifest',
   './app.js', './format.js', './parser.js', './categorias.js', './store.js',
-  './processamento.js', './grafico.js', './recorrencia.js', './patrimonio.js', './investidor.js', './taxas.json', './painel.js', './grafpainel.js', './consultor.js', './dashboard.js', './ocr.js', './importar.js', './pdffatura.js', './pdfextrato.js', './titular.js', './bancos.js', './leitorpdf.js', './duplicados.js', './logo.png', './apple-touch-icon.png',
+  './processamento.js', './grafico.js', './recorrencia.js', './patrimonio.js', './investidor.js', './taxas.json', './painel.js', './grafpainel.js', './consultor.js', './orcador.js', './dashboard.js', './ocr.js', './importar.js', './pdffatura.js', './pdfextrato.js', './titular.js', './bancos.js', './leitorpdf.js', './duplicados.js', './logo.png', './apple-touch-icon.png',
 ];
 
 self.addEventListener('install', e => {
