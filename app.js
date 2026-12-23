@@ -24,7 +24,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.50.0';
+const VERSAO = '2.50.1';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -409,9 +409,11 @@ function passoHTML(x, i, compacto) {
 /** Título, progresso e passos da boas-vindas com o nome atual (redesenha enquanto a pessoa digita o nome). */
 function textosInicio() {
   const ps = passosInicio(), n = ps.filter(x => x.feito).length, nome = nomeUsuario();
-  $('#iniTitulo').textContent = nome ? `Boas-vindas, ${nome}!` : 'Boas-vindas ao T-Rex Finance';
+  $('#iniTitulo').textContent = nome ? `Boas-vindas, ${nome}!` : 'Boas-vindas!';
   $('#iniProg').textContent = comNome(n ? `${numero(n)} de 3 passos feitos` : 'Três passos para começar');
   $('#iniPassos').innerHTML = ps.map((x, i) => passoHTML(x, i, false)).join('');
+  $('#iniFechar').textContent = n === 3 ? 'Ir para o app' : 'Explorar o app primeiro';
+  $('#iniNota').textContent = n === 3 ? 'Tudo pronto. Dá para rever em Ajustes.' : 'Os passos ficam no Painel até você concluir. Dá para rever em Ajustes.';
 }
 function abrirInicio() {
   $('#iniNome').value = nomeUsuario();
