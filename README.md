@@ -80,8 +80,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   cartão abre o filtro Crédito com ele escolhido; tocar nas entradas ou saídas de uma conta abre o filtro Dinheiro nelas.
 - **Contas no filtro Dinheiro**: um quadro por conta, com as entradas e as saídas do mês em dinheiro, débito e Pix (os
   estornos de cartão ficam no Crédito). Os lançamentos sem conta ficam em "Sem conta informada", e as contas sem movimento
-  no mês numa linha embaixo. Tocar num lado mostra só aqueles lançamentos e permite passá-los (de todos os meses) para
-  outra conta. "+ Adicionar conta" cadastra uma conta; uma conta cadastrada sem lançamentos pode ser removida. As contas
+  no mês numa linha embaixo. Tocar num lado mostra só aqueles lançamentos e permite passá-los para outra
+  conta: os marcados na lista ou, sem marcar nada, os do mês aberto (os outros meses só entram marcando a opção). "+ Adicionar conta" cadastra uma conta; uma conta cadastrada sem lançamentos pode ser removida. As contas
   cadastradas aparecem no campo Conta do lançamento e vão no backup e na nuvem.
 - **Cores dos bancos**: 18 bancos aparecem nas duas cores da marca (`bancos.js`), reconhecidos pelo nome do cartão ou da
   conta; a cor do texto é escolhida pelo contraste. Banco sem paleta usa um dos quatro tons do app, sempre o mesmo para o

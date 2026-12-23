@@ -22,7 +22,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.45.0';
+const VERSAO = '2.46.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1761,13 +1761,15 @@ function notasHTML() {
   const nContas = new Set(cs.map(c => c.k)).size;
   let barra = '';
   if (sel) {
-    const alvo = txDaConta(sel, sel.tipo), [um, varios] = NOME_TIPO[sel.tipo];
+    const todas = txDaConta(sel, sel.tipo).length;
     const outras = cs.filter(c => c.k !== sel.k && !c.sem && c.tipo === 'e');
-    if (alvo.length) {
-      barra = `<div class="cartao-mover">
-        <span>${sel.sem ? `Passar ${alvo.length === 1 ? `a ${um} sem conta` : `as ${numero(alvo.length)} ${varios} sem conta`} (de todos os meses) para:` : `Juntar com outra conta: mover ${alvo.length === 1 ? `a ${um}` : `as ${numero(alvo.length)} ${varios}`} de ${esc(sel.nome)} (de todos os meses) para:`}</span>
+    if (todas) {
+      // o texto e o botão mudam com as caixas marcadas na lista (atualizarMover)
+      barra = `<div class="cartao-mover" id="contaMover">
+        <span class="mover-txt"><span id="moverTxt" aria-live="polite"></span><small id="moverDica"></small>
+          <label id="moverTodosWrap" hidden><input type="checkbox" id="moverTodos"><span>Incluir os outros meses (${numero(todas)} ao todo)</span></label></span>
         <span class="cartao-mover-acao"><select data-conta-destino aria-label="Conta de destino"><option value="">${outras.length ? 'Escolha a conta' : 'Nenhuma outra conta'}</option>${outras.map(c => `<option value="${esc(c.k)}">${esc(c.nome)}</option>`).join('')}${sel.sem ? '' : '<option value="sem">Sem conta informada</option>'}<option value="__nova">＋ Adicionar conta…</option></select>
-        <button class="btn btn-peq" data-acao="nota-mover">${sel.sem ? 'Passar' : 'Mover'}</button></span>
+        <button class="btn btn-peq" data-acao="nota-mover" id="moverBtn">Passar</button></span>
       </div>`;
     } else if (sel.manual && !txDaConta(sel).length) {
       barra = `<div class="cartao-mover"><span>Nenhum lançamento nesta conta ainda.</span><button class="btn btn-peq btn-perigo" data-acao="nota-remover">Remover esta conta</button></div>`;
@@ -1778,6 +1780,31 @@ function notasHTML() {
     ${contasHTML(cs, sel)}
     ${barra}
     <button class="btn btn-peq contas-add" data-acao="nota-nova">＋ Adicionar conta</button>`;
+}
+
+/** O que o botão Passar leva: só os marcados na lista; sem marcar, os da lista na tela (mês aberto); "outros meses" só a pedido. */
+function alvoMover() {
+  const marcados = st.tx.filter(t => st.sel.has(t.id));
+  if (marcados.length) return { modo: 'sel', lista: marcados };
+  const origem = contasDinheiro().find(c => c.k === st.contaDin);
+  if ($('#moverTodos')?.checked && origem) return { modo: 'todos', lista: txDaConta(origem, st.tipoDin) };
+  return { modo: 'mes', lista: filtrados() };
+}
+function atualizarMover() {
+  if (!$('#contaMover')) return;
+  const { modo, lista } = alvoMover(), n = lista.length, mes = nomeMes(st.mes);
+  const origem = contasDinheiro().find(c => c.k === st.contaDin);
+  const de = origem?.sem ? ' sem conta' : ` de ${origem?.nome}`;
+  const parcial = st.busca.trim() || st.filtroCat ? ' da lista' : '';
+  const qt = n === 1 ? `a ${NOME_TIPO[st.tipoDin][0]}` : `as ${numero(n)} ${NOME_TIPO[st.tipoDin][1]}`;
+  $('#moverTxt').innerHTML = modo === 'sel' ? `Passar <b>${n === 1 ? `a ${NOME_TIPO[st.tipoDin][0]} marcada` : `as ${numero(n)} ${NOME_TIPO[st.tipoDin][1]} marcadas`}</b> para:`
+    : !n ? `Nenhuma ${NOME_TIPO[st.tipoDin][0]}${esc(de)}${parcial} em ${esc(mes)}.`
+      : `Passar <b>${qt}${parcial}${esc(de)}, ${modo === 'todos' ? 'de todos os meses' : `só de ${esc(mes)}`}</b>, para:`;
+  $('#moverDica').textContent = modo === 'mes' && n > 1 ? 'Para passar só algumas, marque as caixas na lista abaixo.' : '';
+  const total = origem ? txDaConta(origem, st.tipoDin).length : 0;
+  $('#moverTodosWrap').hidden = modo === 'sel' || (modo === 'mes' && total <= n);
+  $('#moverBtn').disabled = !n;
+  $('#moverBtn').textContent = n ? `Passar ${numero(n)}` : 'Passar';
 }
 
 // ---- janela "Adicionar conta": devolve a conta criada (ou null se cancelar)
@@ -1903,6 +1930,7 @@ function renderLista() {
   const el = $('#lista');
   if (!el) return;
   if (!l.length) {
+    st.sel.clear(); atualizarMover();
     const temNoMes = st.filtro === 'importacao' || txDoMes().length;
     const semImp = st.filtro === 'importacao' && !importacaoSel() && !st.busca.trim();
     el.innerHTML = semImp
@@ -1930,7 +1958,8 @@ function renderLista() {
     <div class="sel-barra" id="selBarra">
       <label class="sel-todos"><input type="checkbox" data-sel-todos ${marcaTodos(l.map(t => t.id))} aria-label="Selecionar todos os ${numero(l.length)} lançamentos da lista"><span id="selInfo"></span></label>
       <span class="sel-acoes">
-        <button class="btn btn-peq" data-acao="sel-limpar" id="selLimpar">Limpar</button>
+        <button class="btn btn-peq" data-acao="sel-limpar" id="selLimpar" aria-label="Limpar a seleção"><span class="sel-x" aria-hidden="true">×</span><span class="sel-l">Limpar</span></button>
+        <button class="btn btn-peq" data-acao="sel-passar" id="selPassar" hidden>Passar<span class="so-largo"> para outra conta</span></button>
         <button class="btn btn-peq" data-acao="sel-repetir" id="selRepetir" title="Repetir no próximo mês"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>Repetir<span class="so-largo"> no próximo mês</span></button>
         <button class="btn btn-peq btn-perigo" data-acao="sel-excluir" id="selExcluir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>Excluir</button>
       </span>
@@ -2076,6 +2105,7 @@ const ORIGEM_TXT = { manual: 'lançado à mão', importado: 'importado', captura
 
 /** Barra de seleção: quantos, total e botões. */
 function atualizarSel() {
+  atualizarMover();
   const info = $('#selInfo');
   if (!info) return;
   const sel = st.tx.filter(t => st.sel.has(t.id));
@@ -2086,6 +2116,7 @@ function atualizarSel() {
   $('#selExcluir').lastChild.textContent = sel.length ? `Excluir ${numero(sel.length)}` : 'Excluir';
   $('#selLimpar').hidden = !sel.length;
   $('#selRepetir').hidden = !sel.length;
+  $('#selPassar').hidden = !sel.length || !$('#contaMover');
 }
 
 /** Marca ou desmarca e acerta as caixas de "todos" sem redesenhar a lista. */
@@ -3115,18 +3146,24 @@ const acoes = {
     if (!c) return;
     st.contaDin = ''; renderLancamentos();
   },
+  // da barra fixa de seleção até a escolha da conta, que fica acima da lista
+  'sel-passar': () => { $('#contaMover')?.scrollIntoView({ block: 'center' }); document.querySelector('[data-conta-destino]')?.focus({ preventScroll: true }); },
   'nota-mover': async () => {
     const origem = contasDinheiro().find(c => c.k === st.contaDin);
     const dest = contasDinheiro().find(c => c.k === document.querySelector('[data-conta-destino]')?.value) || (document.querySelector('[data-conta-destino]')?.value === 'sem' ? { k: 'sem', conta: '', nome: 'Sem conta informada', sem: true } : null);
     if (!origem) return;
     if (!dest) { toast('Escolha a conta de destino.', true); document.querySelector('[data-conta-destino]')?.focus(); return; }
-    const lista = txDaConta(origem, st.tipoDin);
+    const { modo, lista } = alvoMover();
     if (!lista.length) return;
-    const qt = qtTipo(lista.length, st.tipoDin);
-    if (!confirmar(origem.sem ? `Passar ${qt} sem conta para ${dest.nome}?` : `Passar ${qt} de ${origem.nome} para ${dest.nome}?`)) return;
+    const qt = qtTipo(lista.length, st.tipoDin), fica = origem.k;
+    const quais = modo === 'todos' ? ', de todos os meses,' : modo === 'mes' ? `, só de ${nomeMes(st.mes)},` : '';
+    if (!confirmar(`Passar ${qt} ${origem.sem ? 'sem conta' : `de ${origem.nome}`}${quais} para ${dest.nome}? Dá para desfazer com Voltar.`)) return;
     try {
+      const ids = new Set(lista.map(t => t.id));
+      // ainda sobram lançamentos desta conta no mês: continua nela, para passar os outros
+      const sobra = txDaConta(origem, st.tipoDin).some(t => t.data.slice(0, 7) === st.mes && !ids.has(t.id));
       await store.salvarTransacoes(lista.map(t => ({ ...t, conta: dest.conta })));
-      st.contaDin = dest.k; st.sel.clear();
+      st.contaDin = sobra ? fica : dest.k; st.sel.clear();
       toast(`${qt} ${lista.length === 1 ? 'passou' : 'passaram'} para ${dest.nome}`);
       await carregar({ silencioso: true });
     } catch (ex) { toast(ex.message, true); }
@@ -4236,7 +4273,8 @@ function iniciar() {
   });
   view.addEventListener('change', e => {
     const c = e.target;
-    if (c.dataset.sel !== undefined) marcarSel([c.dataset.sel], c.checked);
+    if (c.id === 'moverTodos') atualizarMover();
+    else if (c.dataset.sel !== undefined) marcarSel([c.dataset.sel], c.checked);
     else if (c.dataset.selDia !== undefined) marcarSel([...c.closest('.dia').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
     else if (c.dataset.selTodos !== undefined) marcarSel([...$('#lista').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
     else if (c.dataset.impSel !== undefined) {

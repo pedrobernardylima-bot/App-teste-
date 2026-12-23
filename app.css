@@ -261,6 +261,9 @@ div.pz-item{cursor:default}
 .item-linha .item{border-top:0;padding-left:8px;width:auto;flex:1;min-width:0}
 .item-linha.sel{background:var(--accent-s)}
 .item-sel{display:flex;align-items:center;padding:0 2px 0 16px;cursor:pointer}
+.sel-x{display:none}
+/* com o botão Passar são quatro: no celular, Limpar vira × e os botões ficam mais juntos */
+@media (max-width:480px){ .sel-acoes:has(#selPassar:not([hidden])){gap:5px} .sel-acoes:has(#selPassar:not([hidden])) .btn{padding-left:10px;padding-right:10px} .sel-acoes:has(#selPassar:not([hidden])) :is(.sel-l,#selRepetir svg){display:none} .sel-acoes:has(#selPassar:not([hidden])) .sel-x{display:inline} }
 @media (min-width:1024px){ .sel-barra{top:calc(70px + env(safe-area-inset-top))} }
 
 /* ---------- colunas compactas (comprometido nos próximos meses) ---------- */
@@ -361,6 +364,11 @@ div.pz-item{cursor:default}
 .cartao-mover{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:-2px 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:13px;color:var(--fg)}
 .cartao-vincular{border-color:var(--ouro);background:var(--ouro-s)}
 .cartao-mover-acao{display:flex;gap:8px;align-items:center;flex:1 1 220px;justify-content:flex-end}
+.mover-txt{flex:1 1 260px;min-width:0}
+.mover-txt small{display:block;color:var(--muted);font-size:12px}
+.mover-txt label{display:flex;align-items:center;gap:7px;margin-top:4px;min-height:28px;font-size:12.5px;color:var(--muted);cursor:pointer}
+.mover-txt label[hidden]{display:none}
+.mover-txt input{width:17px;height:17px;margin:0;flex:none;accent-color:var(--accent)}
 .cartao-mover select{flex:1;min-width:0;max-width:260px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface);font:inherit;color:var(--fg)}
 .dia{margin-bottom:12px}
 .dia-cab{display:flex;justify-content:space-between;gap:10px;padding:0 4px 6px;font-size:12px;color:var(--muted);font-weight:600}
