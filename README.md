@@ -1,4 +1,4 @@
-# Finanças pessoais
+# T-Rex Finance
 
 App de finanças pessoais para iPhone (e qualquer navegador) com:
 

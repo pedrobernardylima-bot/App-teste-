@@ -22,7 +22,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.47.0';
+const VERSAO = '2.48.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -407,7 +407,7 @@ function passoHTML(x, i, compacto) {
 /** Título, progresso e passos da boas-vindas com o nome atual (redesenha enquanto a pessoa digita o nome). */
 function textosInicio() {
   const ps = passosInicio(), n = ps.filter(x => x.feito).length, nome = nomeUsuario();
-  $('#iniTitulo').textContent = nome ? `Boas-vindas, ${nome}!` : 'Boas-vindas ao Finanças';
+  $('#iniTitulo').textContent = nome ? `Boas-vindas, ${nome}!` : 'Boas-vindas ao T-Rex Finance';
   $('#iniProg').textContent = comNome(n ? `${numero(n)} de 3 passos feitos` : 'Três passos para começar');
   $('#iniPassos').innerHTML = ps.map((x, i) => passoHTML(x, i, false)).join('');
 }
@@ -492,10 +492,10 @@ function aplicarTema() {
   const t = lerTema(), r = t === 'auto' ? (escuroDoAparelho() ? 'escuro' : 'claro') : t;
   const mudou = document.documentElement.dataset.tema !== r;
   document.documentElement.dataset.tema = r;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', r === 'escuro' ? '#0F1513' : '#F8F9F6');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', r === 'escuro' ? '#0B0B0D' : '#FFFFFF');
   return mudou;
 }
-// modo escuro: os mesmos tons, ajustados para o fundo escuro (validados contra #18201D)
+// modo escuro: os mesmos tons, ajustados para o fundo escuro (validados contra #151517)
 const CORES_ESCURO = new Map([['#257DE0', '#3B8BEA'], ['#00B894', '#00A884'], ['#F2A600', '#C98A00'], ['#EE7FAC', '#DE6A9A'], ['#6A4CE2', '#8466F0'], ['#0F8FA6', '#1597B0']]);
 const corTema = c => (document.documentElement.dataset.tema === 'escuro' && CORES_ESCURO.get(c)) || c;
 
@@ -3266,9 +3266,9 @@ const acoes = {
       linhas.push([t.data, t.descricao, String(t.valor).replace('.', ','), t.categoria, t.conta, PAGAMENTOS[t.pagamento] || '', t.origem, rotuloParcela(t)]);
     }
     const csv = '﻿' + linhas.map(l => l.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
-    baixar(`financas-${hojeISO()}.csv`, csv, 'text/csv;charset=utf-8');
+    baixar(`trex-finance-${hojeISO()}.csv`, csv, 'text/csv;charset=utf-8');
   },
-  'exportar-json': () => baixar(`financas-backup-${hojeISO()}.json`,
+  'exportar-json': () => baixar(`trex-finance-backup-${hojeISO()}.json`,
     JSON.stringify({ app: 'financas-pessoais', versao: VERSAO, exportado_em: new Date().toISOString(), transacoes: st.tx, prefs: st.prefs }, null, 2),
     'application/json'),
   migrar: async () => {
