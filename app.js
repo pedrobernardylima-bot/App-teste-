@@ -22,7 +22,7 @@ import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.46.0';
+const VERSAO = '2.47.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -630,11 +630,11 @@ function formasHTML(ts, m, { futuro, passado }) {
   const ate = futuro ? 'agendado' : passado ? '' : 'até hoje';
   return `<section class="card pn-formas" aria-label="Cartões e dinheiro">
     <div class="sec-linha"><h2 class="sec">Cartões e dinheiro</h2><span class="nota" style="margin:0">${esc(nomeMes(m))}${ate ? ` · ${ate}` : ''}</span></div>
-    <div class="pn-formas-grade">
-      <button class="pn-din" data-acao="pn-dinheiro" aria-label="${esc(`Dinheiro, débito e Pix: entradas ${moeda(dEnt)}, saídas ${moeda(dSai)}`)}">
-        <span class="pn-din-cab"><span class="pn-din-ic" aria-hidden="true">R$</span><span>Dinheiro, débito e Pix</span></span>
-        <span class="pn-din-linha"><span>Entradas</span><b class="pos">${moeda(dEnt)}</b></span>
-        <span class="pn-din-linha"><span>Saídas</span><b class="neg">${moeda(dSai)}</b></span>
+    <div class="pn-formas-grade ${cs.length > 1 ? 'cheia' : ''}">
+      <button class="pn-din ${Math.max(dEnt, dSai) >= 1e5 ? 'longo' : ''}" data-acao="pn-dinheiro" aria-label="${esc(`Dinheiro, débito e Pix: entradas ${moeda(dEnt)}, saídas ${moeda(dSai)}, ${numero(nD)} ${nD === 1 ? 'lançamento' : 'lançamentos'}`)}">
+        <span class="pn-din-cab"><b>Dinheiro, débito e Pix</b><small>${numero(nD)} ${nD === 1 ? 'lançamento' : 'lançamentos'}</small></span>
+        <span class="pn-din-v"><small>Entradas</small><b class="${dEnt ? 'pos' : 'zero'}">${dEnt ? `+${moeda(dEnt)}` : '—'}</b></span>
+        <span class="pn-din-v"><small>Saídas</small><b class="${dSai ? 'neg' : 'zero'}">${dSai ? `−${moeda(dSai)}` : '—'}</b></span>
       </button>
       ${cs.map(c => botaoCartao(c).replace('data-acao="cartao"', 'data-acao="pn-cartao"').replace(/ on"/, '"')).join('')}
       ${cs.length ? '' : `<button class="cartao cartao-sem pn-cartao-add" data-acao="cartao-novo"><span class="cartao-nome">+ Adicionar cartão</span><span class="cartao-num cartao-txt">para ver o gasto de cada um</span></button>`}

@@ -316,7 +316,7 @@ div.pz-item{cursor:default}
 .cartao-est i{font-style:normal}
 .cartao-est-v b{color:#C3F2A6}
 .cartao-sem .cartao-est{border-color:var(--line)}
-@media (max-width:620px){ .pn-formas-grade .cartao-est i{display:none} }
+@media (max-width:860px){ .pn-formas-grade .cartao-est i{display:none} }
 .cartao-sem .cartao-num,.cartao-sem .cartao-n{color:var(--muted);opacity:1}
 .cartao.on{outline:3px solid var(--ouro);outline-offset:2px}
 .cartoes.com-sel .cartao:not(.on){opacity:.5}
@@ -638,17 +638,37 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .pn-formas{margin-bottom:12px}
 .pn-formas-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(184px,1fr));gap:10px;margin-top:10px}
 .pn-formas-grade .cartao{width:auto;min-height:104px}
-.pn-din{border:0;border-radius:14px;padding:12px 14px;color:#fff;text-align:left;font:inherit;cursor:pointer;position:relative;overflow:hidden;
-  background:linear-gradient(135deg,#6B4A14,#8A6220);box-shadow:0 8px 18px -12px rgba(6,15,26,.55);
-  display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-height:104px;transition:transform .15s}
-.pn-din::after{content:"";position:absolute;right:-28px;top:-34px;width:110px;height:110px;border-radius:50%;background:rgba(255,255,255,.07);pointer-events:none}
-.pn-din:hover{transform:translateY(-1px)}
-.pn-din-cab{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}
-.pn-din-ic{width:26px;height:19px;border-radius:4px;background:rgba(255,255,255,.18);color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;flex:none}
-.pn-din-linha{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;color:rgba(255,255,255,.82)}
-.pn-din-linha b{font-family:var(--m);font-size:16px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.pn-din-linha b.pos{color:#C3F2A6} .pn-din-linha b.neg{color:#FFC4D0}
-@media (max-width:620px){ .pn-formas-grade{grid-template-columns:1fr 1fr} .pn-formas-grade>.pn-din{grid-column:1/-1} }
+.pn-formas-grade.cheia{grid-template-columns:repeat(auto-fit,minmax(184px,1fr))}
+/* cards estreitos: sem o chip e com o canto menor, o nome do banco cabe */
+@media (max-width:860px){
+  .pn-formas-grade.cheia{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+  .pn-formas-grade .cartao.bk .cartao-chip{display:none}
+  .pn-formas-grade .cartao.bk::after{width:52px;height:52px;right:-22px;top:-22px}
+}
+/* dinheiro, débito e Pix: um card na fileira dos cartões, no mesmo desenho dos quadros de contas */
+.pn-din{display:flex;flex-direction:column;min-width:0;min-height:104px;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);color:var(--fg);font:inherit;text-align:left;cursor:pointer;box-shadow:0 8px 18px -12px rgba(6,15,26,.55)}
+.pn-din>span{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:6px 14px}
+.pn-din>.pn-din-cab{padding:9px 14px;background:linear-gradient(100deg,#0B4A38,#11694F);color:#fff}
+.pn-din-cab b{font-size:14px;line-height:1.25}
+.pn-din small{font-size:12px;color:var(--muted)} .pn-din-cab small{color:rgba(255,255,255,.85)}
+.pn-din-v{flex:1}
+.pn-din-v+.pn-din-v{border-top:1px solid var(--line2)}
+.pn-din-v b{font-family:var(--m);font-size:16px;line-height:1.3;letter-spacing:-.03em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pn-din-v .zero{color:var(--muted);font-weight:500}
+.pn-din:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media (hover:hover){ .pn-din:hover{border-color:var(--accent)} }
+@media (max-width:620px){
+  .pn-formas-grade,.pn-formas-grade.cheia{grid-template-columns:1fr 1fr}
+  .pn-din>span,.pn-din>.pn-din-cab{padding-left:12px;padding-right:10px}
+  .pn-din-cab b{font-size:13px}
+  .pn-din.longo .pn-din-v b{font-size:13px}
+  /* número ímpar de cards: o último ocupa a linha toda */
+  .pn-formas-grade>.cartao:last-child:nth-child(odd){grid-column:1/-1}
+  .pn-formas-grade .cartao .cartao-nome{font-size:13.5px}
+}
+@media (max-width:350px){
+  .pn-formas-grade,.pn-formas-grade.cheia{grid-template-columns:1fr}
+}
 .pn-mes{margin-bottom:15px}
 .pn-hero{margin-bottom:12px;padding:18px 20px}
 .pn-hero.pn-est-crit{background:var(--surface)}
