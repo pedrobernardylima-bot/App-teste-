@@ -16,13 +16,15 @@ import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSe
 import {
   GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
+  REFERENCIAS, impostoPadrao, movimentosItem, diaDoSaldo,
 } from './patrimonio.js';
+import { abrirTaxas, analisar, analisarCarteira, comparar, sugerir, ipca12, dadosQueFaltam } from './investidor.js';
 import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMedia, projecaoMes, estadoPoupanca, META_POUPANCA_PADRAO, metaPoupancaValida, normalizarMetaPoupanca, estadoEndividamento, estadoComprometido, ganhosPorAno, porCategoria, definirEstorno, ehEstorno, contaNasSaidas } from './painel.js';
 import { desenharBarras, desenharLinha, desenharLinhas } from './grafpainel.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.48.0';
+const VERSAO = '2.50.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1902,6 +1904,8 @@ function renderLancamentos() {
   if (imps.length) fs.splice(1, 0, ['importacao', 'Por importação']); // logo depois de Todos, para ficar à vista
   else if (st.filtro === 'importacao') st.filtro = 'todos';
   const ui = st.filtro === 'importacao' ? importacaoSel() : null;
+  // cartões e contas ficam juntos num quadro de destaque, igual nos três filtros
+  const destaque = (st.filtro === 'credito' ? cartoesHTML() : st.filtro === 'dinheiro' ? notasHTML() : st.filtro === 'todos' ? resumoTodosHTML() : '').trim();
   const nDup = duplicadosDoMes().length;
   if (nDup || st.filtro === 'duplicados') fs.push(['duplicados', `Duplicados${nDup ? ` (${numero(nDup)})` : ''}`]);
   $('#view').innerHTML = `
@@ -1920,7 +1924,7 @@ function renderLancamentos() {
       </select></label>
       <p class="nota">${ui ? `Todos os lançamentos deste arquivo, de qualquer mês, em ordem cronológica, com as parcelas que ele agendou.${ui.conta ? ` Conta: ${esc(ui.conta)}.` : ''}` : `Lançamentos de ${esc(nomeMes(st.mes))} que vieram de arquivos importados. Escolha um arquivo para ver tudo o que ele trouxe e conferir com a fatura.`}</p>
     </div>${ui ? conferenciaHTML(ui) : ''}` : ''}
-    ${st.filtro === 'credito' ? cartoesHTML() : st.filtro === 'dinheiro' ? notasHTML() : st.filtro === 'todos' ? resumoTodosHTML() : ''}
+    ${destaque ? `<section class="dest" aria-label="Cartões e contas do mês">${destaque}</section>` : ''}
     <div id="lista"></div>`;
   renderLista();
 }
@@ -2287,6 +2291,148 @@ function movInvestimentos(m) {
   return { aportes: arred(aportes), resgates: arred(resgates) };
 }
 
+// ---- consultor de investimentos (contas em investidor.js; taxas em taxas.json, gravado todo dia útil pelo GitHub)
+let taxas = null, taxasEstado = '';
+async function carregarTaxas() {
+  if (taxas || taxasEstado === 'lendo') return;
+  taxasEstado = 'lendo';
+  const ler = async (u, op) => { const r = await fetch(u, op); if (!r.ok) throw new Error(r.status); return abrirTaxas(await r.json()); };
+  try { taxas = await ler('./taxas.json'); } catch { taxas = null; }
+  // o site pode demorar a republicar: com taxas de mais de 4 dias, tenta o arquivo direto do repositório
+  const dono = location.hostname.match(/^([^.]+)\.github\.io$/)?.[1], repo = location.pathname.split('/')[1];
+  if (dono && repo && (!taxas || diasEntre(taxas.data, hojeISO()) > 4)) {
+    try { const n = await ler(`https://raw.githubusercontent.com/${dono}/${repo}/main/taxas.json`, { cache: 'no-cache', credentials: 'omit' }); if (!taxas || n.data > taxas.data) taxas = n; } catch { /* fica com o que tem */ }
+  }
+  taxasEstado = taxas ? 'ok' : 'erro';
+  pintarConsultor();
+}
+const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+const LS_COMP = 'fin:comparador:v1';
+const PRAZOS = [[6, '6 meses'], [12, '1 ano'], [24, '2 anos'], [36, '3 anos'], [60, '5 anos']];
+function lerComp() {
+  let c = {}; try { c = JSON.parse(localStorage.getItem(LS_COMP) || '{}') || {}; } catch { /* ignora */ }
+  return { valor: '10.000,00', meses: 24, cdb: '110', lci: '92', lciIR: hojeISO() > '2026-12-31', ...c };
+}
+const pct1 = (x, casas = 1) => `${numero(x * 100, casas)}%`;
+const lerTaxa = t => { const n = Number(String(t).replace('%', '').trim().replace(/\./g, x => (String(t).includes(',') ? '' : x)).replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 1000 ? n : NaN; };
+
+function consultorHTML(m) {
+  const pat = st.prefs.patrimonio, inv = pat.itens.filter(i => i.grupo === 'investimento' && valorNoMes(i, m)?.valor > 0);
+  const cab = extra => `<div class="sec-linha"><h2 class="sec">Consultor de investimentos</h2>${extra}</div>`;
+  if (!taxas) return `<section class="card inv">${cab('')}<p class="texto">${taxasEstado === 'erro' ? 'Não consegui ler as taxas do dia. Confira a internet. <button class="link" data-acao="inv-tentar">Tentar de novo</button>' : 'Buscando as taxas do dia…'}</p></section>`;
+  const hoje = hojeISO(), tx = taxas, as = inv.map(i => analisar(i, m, hoje, tx)).filter(Boolean), cart = analisarCarteira(as);
+  const velho = diasEntre(tx.data, hoje) > 7;
+  const cel = (rot, v, un) => `<div><small>${rot}</small><b>${v}</b><small>${un}</small></div>`;
+  const falta = inv.map(i => ({ i, f: dadosQueFaltam(i, m) })).filter(x => x.f.length);
+  const kpis = !cart ? '' : `<div class="pn-kpis">${[
+    { rot: 'Seus investimentos renderam', val: pctSinal(cart.pctGanho, 1), cls: clsValor(cart.ganho), sub: `${moedaSinal(cart.ganho)} desde a aplicação`, est: cart.ganho >= 0 ? 'ok' : 'crit' },
+    { rot: 'Comparados ao CDI', val: cart.pct === null ? 'abaixo de 0' : pct1(cart.pct, 0), cls: '', sub: `${moeda(Math.abs(cart.difCDI))} ${cart.difCDI >= 0 ? 'a mais' : 'a menos'} que 100% do CDI`, est: cart.pct >= 1 ? 'ok' : cart.pct >= 0.8 ? 'lim' : 'crit' },
+    { rot: 'Comparados à poupança', val: moedaSinal(cart.difPoupanca), cls: clsValor(cart.difPoupanca), sub: 'em relação ao mesmo dinheiro na poupança', est: cart.difPoupanca >= 0 ? 'ok' : 'crit' },
+    { rot: 'Acima da inflação', val: moedaSinal(cart.difInflacao), cls: clsValor(cart.difInflacao), sub: 'ganho real, descontado o IPCA', est: cart.difInflacao >= 0 ? 'ok' : 'crit' },
+  ].map(k => kpiPainel({ id: '', ...k })).join('')}</div>${cart.n < inv.length ? `<p class="nota">Conta ${numero(cart.n)} de ${numero(inv.length)} investimentos: os que têm valor inicial, data de início e pelo menos 15 dias.</p>` : ''}`;
+  return `<section class="card inv" aria-label="Consultor de investimentos">${cab(`<span class="nota" style="margin:0">Banco Central · ${dataBR(tx.data)}</span>`)}
+      <div class="inv-taxas">${cel('Selic', `${numero(tx.selic, 2)}%`, 'ao ano')}${cel('CDI', `${numero(tx.cdiAno, 2)}%`, 'ao ano')}${cel('Inflação (IPCA)', `${numero(ipca12(tx), 2)}%`, 'em 12 meses')}${cel('Poupança', `${numero(tx.poup.hoje, 2)}%`, 'ao mês')}</div>
+      ${velho ? `<div class="alerta alerta-lim"><span>As taxas são de ${dataBR(tx.data)}: a atualização diária parou. Os números abaixo valem até essa data.</span></div>` : ''}
+      ${kpis}
+      ${falta.length ? `<div class="inv-falta"><h3 class="sub-sec">Complete para comparar</h3>${falta.map(({ i, f }) => `<button class="venc" data-acao="pat-editar" data-id="${esc(i.id)}"><span class="venc-nome">${esc(i.nome)}<span class="nota" style="margin:0;display:block">falta ${esc(f.length > 1 ? `${f.slice(0, -1).join(', ')} e ${f.at(-1)}` : f[0])}</span></span><span class="link">Completar</span></button>`).join('')}</div>` : ''}
+      ${inv.length ? '' : '<p class="texto">Adicione um investimento para comparar com o CDI. O comparador de produtos abaixo já funciona.</p>'}
+    </section>
+    ${m === mesISO() && inv.length ? sugestoesHTML(as, m) : ''}
+    ${inv.length ? contraCDIHTML(as) : ''}
+    ${comparadorHTML()}`;
+}
+
+/** Texto de cada sugestão (as regras ficam em investidor.js). */
+function textoSugestao(s) {
+  const n = `<b>${esc(s.nome || '')}`;
+  const meses = x => `${numero(x, 1)} ${x >= 0.95 && x < 1.05 ? 'mês' : 'meses'}`;
+  switch (s.id) {
+    case 'vencido': return `${n} venceu em ${dataBR(s.data)}</b> com ${moeda(s.valor)}. O dinheiro costuma parar de render: reaplique e atualize o saldo.`;
+    case 'vence': return `${n} vence ${s.dias === 0 ? 'hoje' : `em ${numero(s.dias)} ${s.dias === 1 ? 'dia' : 'dias'}`}</b> (${dataBR(s.data)}). Compare opções abaixo antes de renovar ${moeda(s.valor)}.`;
+    case 'conferir': return `${n}: o rendimento não bate com o contratado.</b> Medi ${s.medido === null ? 'prejuízo' : `${pct1(s.medido, 0)} do CDI`} e você informou ${numero(s.contratado, s.contratado % 1 ? 1 : 0)}%. Confira o saldo e se falta algum aporte ou resgate.`;
+    case 'rendePouco': return `${n} rende ${s.pct === null ? 'menos que zero' : `${pct1(s.pct, 0)} do CDI`}.</b> A 100% do CDI você teria ${moeda(s.perda)} a mais. ${s.livre
+      ? `${s.degrau ? `Se for trocar, espere ${dataBR(s.degrau.data)}: o imposto cai de ${pct1(s.degrau.de)} para ${pct1(s.degrau.para)}.` : `${s.fundo ? 'Veja a taxa de administração e compare' : 'Compare'} com um CDB de resgate diário ou o Tesouro Selic.`}`
+      : 'Sem resgate rápido: no vencimento, renove só se pagar 100% do CDI ou mais.'}`;
+    case 'poupanca': return `<b>${moeda(s.valor)} na poupança.</b> Num CDB de 100% do CDI, já com imposto, renderia cerca de ${moeda(s.dif)} a mais em 1 ano.`;
+    case 'parado': return `<b>${moeda(s.valor)} em conta corrente</b>, ${meses(s.meses)} de gastos. Se a conta não rende, deixe só o do mês e aplique o resto com resgate diário.`;
+    case 'reservaPresa': return `${n} é reserva de emergência, mas demora para resgatar.</b> A reserva precisa de resgate no dia, como CDB de liquidez diária ou Tesouro Selic.`;
+    case 'reservaFalta': return `<b>Faltam ${moeda(s.falta)} na reserva de emergência.</b> Ela cobre ${meses(s.meses)} de gastos: complete antes de prender dinheiro em prazos longos.`;
+    case 'reservaOk': return `<b>A reserva de emergência está completa:</b> cobre ${meses(s.meses)} de gastos.`;
+    case 'fgc': return `${n} tem ${moeda(s.valor)} em renda fixa.</b> O FGC garante até ${moeda(s.limite)} por instituição, contando os juros: distribua o excedente.`;
+    case 'concentrado': return `${n} é ${pct1(s.parte, 0)} dos seus investimentos</b> e oscila bastante. Distribuir reduz o risco de um só ativo.`;
+    case 'lciPrazo': return '<b>LCI e LCA podem perder a isenção em 2027.</b> O Congresso aprovou 5% de imposto para as novas e, em 23/12/2026, faltava a sanção. As emitidas e pagas até 31/12/2026 seguiriam isentas: confirme com o banco.';
+    case 'carteiraOk': return `<b>Seus investimentos rendem ${pct1(s.pct, 0)} do CDI</b>, no nível ou acima da referência.`;
+    default: return '';
+  }
+}
+function sugestoesHTML(as, m) {
+  const pat = st.prefs.patrimonio, gasto = gastoMedioMensal(m).valor;
+  const l = sugerir(as, taxas, { hoje: hojeISO(), m, itens: pat.itens, reserva: reserva(pat.itens, m, gasto, pat.metaMeses), gasto });
+  const linha = s => `<li class="cs-c-${s.nivel}">${textoSugestao(s)}${s.itemId ? ` <button class="link" data-acao="pat-editar" data-id="${esc(s.itemId)}">Abrir</button>` : ''}</li>`;
+  return `<section class="card inv" aria-label="Sugestões de investimento"><h2 class="sec">Sugestões para você</h2>
+    ${l.length ? `<ul class="cs-conselhos">${l.slice(0, 5).map(linha).join('')}</ul>${l.length > 5 ? `<details class="inv-mais"><summary>Ver mais ${numero(l.length - 5)}</summary><ul class="cs-conselhos">${l.slice(5).map(linha).join('')}</ul></details>` : ''}`
+      : '<p class="texto">Nenhum ponto de atenção com os dados cadastrados.</p>'}
+    <p class="nota">Sugestões por regras fixas, a partir do que você cadastrou. Não são recomendação de profissional certificado: confirme taxa, prazo e risco antes de aplicar.</p></section>`;
+}
+
+function contraCDIHTML(as) {
+  const l = as.filter(a => !a.motivo).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+  const outros = as.filter(a => a.motivo === 'recente' || a.motivo === 'antigo');
+  if (!l.length && !outros.length) return '';
+  const max = Math.max(1.2, ...l.map(a => Math.min(2, a.pct || 0)));
+  const linha = a => {
+    const cor = a.pct === null ? 'neg' : a.variavel ? 'neutro' : (a.equivale ?? a.pct) >= 0.99 ? 'pos' : (a.equivale ?? a.pct) >= 0.85 ? 'neutro' : 'neg';
+    const contrato = a.item.indexador ? { cdi: `contratado ${numero(a.item.taxa, a.item.taxa % 1 ? 1 : 0)}% do CDI`, selic: `contratado Selic + ${numero(a.item.taxa, 2)}%`, pre: `contratado ${numero(a.item.taxa, 2)}% ao ano`, ipca: `contratado IPCA + ${numero(a.item.taxa, 2)}%` }[a.item.indexador] : '';
+    return `<button class="inv-it" data-acao="pat-editar" data-id="${esc(a.item.id)}">
+      <span class="orc-cab"><span class="orc-nome">${esc(a.item.nome)}</span><span class="orc-val"><b>${a.pct === null ? 'prejuízo' : `${pct1(a.pct, 0)}`}</b>${a.pct === null ? '' : ' do CDI'}</span></span>
+      <span class="inv-tr"><span class="inv-f inv-${cor}" style="width:${(Math.min(max, a.pct || 0) / max * 100).toFixed(1)}%"></span><i style="left:${(100 / max).toFixed(1)}%"></i></span>
+      <span class="orc-sub"><b class="${clsValor(a.ganho)}">${moedaSinal(a.ganho)}</b> · no CDI seriam ${moedaSinal(arred(a.noCDI + a.resgatado - a.aplicado))}${a.dias >= 60 ? ` · ${pct1(a.taxaAno)} ao ano` : ''}${contrato ? ` · ${contrato}` : ''}${a.equivale ? ` · equivale a CDB de ${pct1(a.equivale, 0)}` : ''}</span>
+      <span class="orc-sub">${a.liquidoInformado ? `bruto estimado ${moeda(a.bruto)} · líquido informado ${moeda(a.liquido)}` : a.liquido !== null && a.liquido !== a.bruto ? `bruto ${moeda(a.bruto)} · líquido estimado ${moeda(a.liquido)}` : `saldo ${moeda(a.bruto)}`} · em ${dataBR(a.ate)}</span></button>`;
+  };
+  return `<section class="card inv" aria-label="Seus investimentos contra o CDI"><div class="sec-linha"><h2 class="sec">Seus investimentos contra o CDI</h2><span class="nota" style="margin:0">desde a aplicação</span></div>
+    <div class="inv-grade">${l.map(linha).join('')}</div>
+    ${outros.map(a => `<p class="nota"><b>${esc(a.item.nome)}</b>: ${a.motivo === 'recente' ? 'menos de 15 dias até o saldo, cedo para comparar.' : `começou antes de ${taxas.ini.slice(0, 4)}, fora do histórico de taxas.`}</p>`).join('')}
+    <p class="nota">O traço marca 100% do CDI. A comparação usa o saldo bruto, que é a base do CDI; do líquido, o app calcula o bruto pela tabela do imposto. ${as.some(a => a.variavel) ? 'Ações, fundos imobiliários e previdência oscilam, e o saldo não inclui dividendos já recebidos.' : ''}</p></section>`;
+}
+
+function comparadorHTML() {
+  const c = lerComp();
+  return `<section class="card inv" aria-label="Comparar produtos"><h2 class="sec">Comparar produtos</h2>
+    <div class="inv-form" id="invForm">
+      <label class="campo"><span>Quanto investir (R$)</span><input name="valor" inputmode="decimal" autocomplete="off" value="${esc(c.valor)}"></label>
+      <label class="campo"><span>Por quanto tempo</span><select name="meses">${PRAZOS.map(([n, t]) => `<option value="${n}" ${n === Number(c.meses) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="campo"><span>CDB oferecido (% do CDI)</span><input name="cdb" data-taxa inputmode="decimal" autocomplete="off" value="${esc(c.cdb)}"></label>
+      <label class="campo"><span>LCI/LCA oferecida (% do CDI)</span><input name="lci" data-taxa inputmode="decimal" autocomplete="off" value="${esc(c.lci)}"></label>
+    </div>
+    <label class="inv-ir"><input type="checkbox" id="invLciIR" ${c.lciIR ? 'checked' : ''}><span>LCI/LCA com 5% de imposto (emitidas a partir de 2027, se a lei for sancionada)</span></label>
+    <div id="invComp" aria-live="polite">${comparadorListaHTML(c)}</div></section>`;
+}
+function comparadorListaHTML(c) {
+  const valor = parseValorBR(c.valor), cdb = lerTaxa(c.cdb), lci = lerTaxa(c.lci);
+  if (!(valor > 0) || valor > 1e9) return '<p class="erro-campo">Informe quanto investir, como 10.000,00.</p>';
+  if (Number.isNaN(cdb) || Number.isNaN(lci)) return '<p class="erro-campo">Informe as taxas em % do CDI, como 110 ou 92,5.</p>';
+  const l = comparar(taxas, { valor, meses: Number(c.meses), cdb, lci, lciIR: c.lciIR }, hojeISO()), max = Math.max(l[0].ganho, 0.01);
+  const nome = p => `${p.nome}${p.pct ? ` ${numero(p.pct, p.pct % 1 ? 1 : 0)}% do CDI` : ''}`;
+  const nota = p => ({ cdb: 'coberto pelo FGC · confira se há resgate antes do vencimento', cdb100: 'coberto pelo FGC · costuma ter resgate diário', lci: `coberta pelo FGC · ${c.lciIR ? 'com 5% de imposto' : 'isenta de imposto'}`,
+    selic: 'garantido pelo Tesouro · resgate em 1 dia útil', poupanca: 'isenta · só rende no aniversário do depósito' }[p.id] || `${p.id === 'pre' ? `${numero(p.titulo.taxa, 2)}% ao ano` : `IPCA + ${numero(p.titulo.taxa, 2)}%`} · ${p.antes ? `vence em ${dataBR(p.titulo.venc)}, oscila se vender antes` : `vence em ${dataBR(p.titulo.venc)}, antes do prazo`}`);
+  return `<div class="inv-grade">${l.map((p, i) => `<div class="inv-it"><span class="orc-cab"><span class="orc-nome">${esc(nome(p))}${i ? '' : ' <span class="etq inv-melhor">rende mais</span>'}</span><span class="orc-val"><b>${moeda(p.liquido)}</b></span></span>
+      <span class="inv-tr"><span class="inv-f inv-${i ? 'neutro' : 'pos'}" style="width:${Math.max(0, p.ganho / max * 100).toFixed(1)}%"></span></span>
+      <span class="orc-sub">ganho de ${moeda(p.ganho)} · ${pct1(p.liqAno, 2)} ao ano líquido · ${nota(p)}</span></div>`).join('')}</div>
+    <p class="nota">Já com imposto de renda e a taxa da B3 no Tesouro. Supõe o CDI parado em ${numero(taxas.cdiAno, 2)}%${taxas.focus ? ` e inflação de ${numero(taxas.focus.ipca12, 2)}% ao ano (previsão do mercado, Focus de ${dataBR(taxas.focus.data)})` : ''}. ${taxas.tesouro ? `Tesouro: taxas de ${dataBR(taxas.tesouro.data)}. ` : ''}É estimativa, não garantia.</p>`;
+}
+/** Só o bloco do consultor é refeito quando as taxas chegam: o resto da tela não pisca. */
+function pintarConsultor() { const el = $('#consultorInv'); if (el) el.innerHTML = consultorHTML(st.mes); }
+function ligarConsultorInv() {
+  $('#view').addEventListener('input', e => {
+    if (!e.target.closest('#invForm, .inv-ir')) return;
+    const f = $('#invForm'), v = n => f.querySelector(`[name=${n}]`).value;
+    const c = { valor: v('valor'), meses: Number(v('meses')), cdb: v('cdb'), lci: v('lci'), lciIR: $('#invLciIR').checked };
+    try { localStorage.setItem(LS_COMP, JSON.stringify(c)); } catch { /* ignora */ }
+    $('#invComp').innerHTML = comparadorListaHTML(c);
+  });
+}
+
 async function salvarPatrimonio(itens, msg) {
   st.prefs.patrimonio = { ...st.prefs.patrimonio, itens };
   await salvarPrefs();
@@ -2371,6 +2517,8 @@ function renderPatrimonio() {
       <p class="nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: reserva de ${numero(pat.metaMeses)} meses de gastos; dívidas abaixo de 30% dos bens.</p>
     </section>
 
+    ${futuro ? '' : `<div id="consultorInv">${consultorHTML(m)}</div>`}
+
     ${aloc.length ? `<section class="card meia">
       <div class="sec-linha"><h2 class="sec">Investimentos por classe</h2><span class="nota" style="margin:0">${moeda(r.grupos.investimento)}</span></div>
       <div class="orc-lista pat-aloc ${movimento() ? 'anim' : ''}" id="barrasAloc">
@@ -2414,13 +2562,14 @@ function renderPatrimonio() {
           <span class="item-ic pat-ic-${g}" aria-hidden="true">${esc(l.item.classe.slice(0, 2))}</span>
           <span class="item-meio">
             <span class="item-tit" style="display:block">${esc(l.item.nome)}</span>
-            <span class="item-sub" style="display:block">${l.repetido ? `<span class="etq etq-cinza">valor de ${mesCurtoPat(l.mesRef)}</span>` : ''}${l.item.fim && l.item.fim < hojeISO() && l.valor > 0 ? '<span class="etq etq-amb">vencido</span>' : ''}${esc([l.item.classe, l.item.instituicao, LIQUIDEZ[l.item.liquidez], l.item.fim ? `${l.item.fim < hojeISO() ? 'venceu' : 'vence'} ${dataBR(l.item.fim)}` : ''].filter(Boolean).join(' · '))}${l.item.aplicado && l.valor > 0 ? `<span style="display:block">aplicado ${moeda(l.item.aplicado)}</span>` : ''}</span>
+            <span class="item-sub" style="display:block">${l.repetido ? `<span class="etq etq-cinza">valor de ${mesCurtoPat(l.mesRef)}</span>` : ''}${l.item.fim && l.item.fim < hojeISO() && l.valor > 0 ? '<span class="etq etq-amb">vencido</span>' : ''}${esc([l.item.classe, l.item.ref === 'liquido' ? 'saldo líquido' : '', l.item.instituicao, LIQUIDEZ[l.item.liquidez], l.item.fim ? `${l.item.fim < hojeISO() ? 'venceu' : 'vence'} ${dataBR(l.item.fim)}` : ''].filter(Boolean).join(' · '))}${l.item.aplicado && l.valor > 0 ? `<span style="display:block">aplicado ${moeda(movimentosItem(l.item, diaDoSaldo(l.item, l.mesRef, hojeISO())).aplicado)}</span>` : ''}</span>
           </span>
           <span class="item-val ${g === 'divida' && l.valor ? 'neg' : ''}">${g === 'divida' && l.valor ? '-' : ''}${moeda(l.valor)}${ganhoHTML(l)}</span>
         </button>`).join('')}`).join('')}
       <div class="btns" style="margin-top:12px"><button class="btn btn-prim btn-peq" data-acao="pat-novo">Adicionar item</button></div>
     </section>`;
 
+  if (!futuro && !taxas && taxasEstado !== 'erro') carregarTaxas();
   contaAte($('#kPat'), r.liquido, 'pat', moeda);
   for (const id of ['#barrasAloc', '#barrasEvo', '#barrasLiq']) {
     const b = $(id);
@@ -2441,7 +2590,7 @@ function renderPatrimonioEdicao(rasc) {
   $('#view').innerHTML = `
     <section class="card">
       <h2 class="sec">Atualizar saldos · ${esc(nomeMes(m))}</h2>
-      <p class="texto">Informe quanto cada item vale agora (o saldo da corretora, do banco ou quanto falta pagar na dívida). Deixe em branco para manter o último valor informado.</p>
+      <p class="texto">Informe quanto cada item vale agora (o saldo da corretora, do banco ou quanto falta pagar na dívida). Deixe em branco para manter o último valor informado. Nos investimentos, prefira o saldo bruto, antes do imposto.</p>
       ${ORDEM_GRUPOS.map(g => {
         const itens = st.prefs.patrimonio.itens.filter(i => i.grupo === g);
         if (!itens.length) return '';
@@ -2449,7 +2598,7 @@ function renderPatrimonioEdicao(rasc) {
           const l = porId.get(i.id);
           const ultimo = l && l.mesRef !== m ? `${moeda(l.valor)} em ${mesCurtoPat(l.mesRef)}` : '';
           return `<label class="orc-campo">
-            <span class="orc-campo-nome">${esc(i.nome)}${ultimo ? `<span class="orc-media">último ${ultimo}</span>` : ''}</span>
+            <span class="orc-campo-nome">${esc(i.nome)}${g === 'investimento' && i.ref ? ` <span class="etq etq-cinza">${REFERENCIAS[i.ref].toLowerCase()}</span>` : ''}${ultimo ? `<span class="orc-media">último ${ultimo}</span>` : ''}</span>
             <span class="orc-campo-in"><span class="valor-rs" aria-hidden="true">R$</span><input data-pat-id="${esc(i.id)}" inputmode="decimal" autocomplete="off" placeholder="${l ? esc(formatarValorCampo(l.valor)) : '—'}" value="${esc(campo(i))}" aria-label="Valor de ${esc(i.nome)} em ${esc(nomeMes(m))}"></span>
           </label>`;
         }).join('')}</div>`;
@@ -2496,6 +2645,13 @@ function abrirPat(item = null) {
   f.fim.value = item?.fim || '';
   f.aplicado.value = item?.aplicado ? formatarValorCampo(item.aplicado) : '';
   patCtx.liqManual = !!item?.liquidez;
+  f.imposto.value = item?.imposto || impostoPadrao(f.classe.value, f.nome.value);
+  patCtx.impManual = !!item?.imposto;
+  f.indexador.value = item?.indexador || '';
+  f.taxa.value = item?.indexador ? String(item.taxa).replace('.', ',') : '';
+  f.ref.value = item ? item.ref || '' : 'bruto';
+  $('#patAportes').innerHTML = (item?.aportes || []).map(linhaAporte).join('');
+  ajustarFormInv();
   const v = item ? valorNoMes(item, st.mes) : null;
   f.valor.value = v ? formatarValorCampo(v.valor) : '';
   // num item novo, o valor do mês acompanha o valor aplicado até a pessoa mexer nele
@@ -2507,6 +2663,36 @@ function abrirPat(item = null) {
   }
   $('#dlgPat').showModal();
   if (!item) f.nome.focus();
+}
+
+/** Uma linha de aporte ou resgate no formulário. */
+const linhaAporte = (a = null) => `<div class="aporte">
+  <select data-ap="tipo" aria-label="Aporte ou resgate"><option value="1">Aporte</option><option value="-1" ${a?.valor < 0 ? 'selected' : ''}>Resgate</option></select>
+  <input data-ap="data" type="date" aria-label="Data" value="${esc(a?.data || '')}" max="${hojeISO()}">
+  <input data-ap="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Valor em reais" value="${a ? esc(formatarValorCampo(Math.abs(a.valor))) : ''}">
+  <button type="button" class="btn-icone" data-ap="tirar" aria-label="Tirar esta linha">×</button></div>`;
+/** Mostra só o que faz sentido: a taxa depende do tipo; bruto e líquido são iguais sem imposto. */
+function ajustarFormInv() {
+  const f = $('#formPat'), inv = f.grupo.value === 'investimento', ix = f.indexador.value;
+  $('#patTaxaWrap').hidden = !ix;
+  $('#patTaxaRot').textContent = { cdi: '% do CDI', selic: 'Selic + (% ao ano)', pre: '% ao ano', ipca: 'IPCA + (% ao ano)' }[ix] || 'Taxa';
+  f.taxa.placeholder = { cdi: '110', selic: '0,05', pre: '13,5', ipca: '7,2' }[ix] || '';
+  $('#patRefWrap').hidden = !inv || !['regressivo', 'r5'].includes(f.imposto.value);
+}
+/** Lê os aportes do formulário. Linhas vazias são ignoradas; erro: { erro, campo }. */
+function lerAportes(inicio) {
+  const out = [];
+  for (const l of document.querySelectorAll('#patAportes .aporte')) {
+    const c = n => l.querySelector(`[data-ap=${n}]`), data = c('data').value, txt = c('valor').value.trim();
+    if (!data && !txt) continue;
+    const v = parseValorBR(txt);
+    if (!(v > 0)) return { erro: 'Informe o valor do aporte ou resgate, como 1.000,00.', campo: c('valor') };
+    if (!data) return { erro: 'Informe a data do aporte ou resgate.', campo: c('data') };
+    if (data > hojeISO()) return { erro: 'O aporte ou resgate não pode ter data futura.', campo: c('data') };
+    if (inicio && data < inicio) return { erro: `O aporte ou resgate não pode ser antes do início (${dataBR(inicio)}).`, campo: c('data') };
+    out.push({ data, valor: arred(v * Number(c('tipo').value)) });
+  }
+  return { lista: out.sort((a, b) => a.data.localeCompare(b.data)) };
 }
 
 async function salvarPat(e) {
@@ -2521,8 +2707,19 @@ async function salvarPat(e) {
   if (inv && f.inicio.value && f.fim.value && f.fim.value < f.inicio.value) { err.textContent = 'O vencimento não pode ser antes da data de início.'; err.hidden = false; f.fim.focus(); return; }
   const aplicado = inv && f.aplicado.value.trim() ? parseValorBR(f.aplicado.value) : 0;
   if (!Number.isFinite(aplicado) || aplicado < 0) { err.textContent = 'Informe o valor inicial investido, como 10.000,00, ou deixe em branco.'; err.hidden = false; f.aplicado.focus(); return; }
+  const falhou = (msg, campo) => { err.textContent = msg; err.hidden = false; campo.focus(); };
+  const ap = inv ? lerAportes(f.inicio.value) : { lista: [] };
+  if (ap.erro) { falhou(ap.erro, ap.campo); return; }
+  if (ap.lista.length && !(aplicado > 0 && f.inicio.value)) { falhou('Para usar aportes e resgates, informe também o valor inicial e a data de início.', aplicado > 0 ? f.inicio : f.aplicado); return; }
+  const indexador = inv ? f.indexador.value : '', taxa = indexador ? lerTaxa(f.taxa.value || 'x') : 0;
+  if (Number.isNaN(taxa)) { falhou('Informe a taxa contratada, como 110 ou 13,5.', f.taxa); return; }
   const base = patCtx?.item || { id: gerarId(), valores: {} };
-  const item = definirValor({ ...base, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim(),
+  // o investimento cujo saldo não foi mexido continua com o último informado: repetir o valor antigo como se fosse de hoje distorceria a rentabilidade
+  const antes = patCtx?.item && inv ? valorNoMes(patCtx.item, st.mes) : null;
+  const mesmoSaldo = antes && antes.valor === arred(v);
+  const extras = inv ? { imposto: patCtx?.impManual ? f.imposto.value : '', indexador, taxa, aportes: ap.lista, ref: $('#patRefWrap').hidden ? base.ref || '' : f.ref.value } : {};
+  const definir = (i, m, val) => (mesmoSaldo ? i : definirValor(i, m, val, hojeISO()));
+  const item = definir({ ...base, ...extras, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim(),
     liquidez: inv ? f.liquidez.value : '', inicio: inv ? f.inicio.value : '', fim: inv ? f.fim.value : '', aplicado: arred(aplicado) }, st.mes, v);
   const itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
   $('#dlgPat').close();
@@ -3018,6 +3215,7 @@ const acoes = {
     renderOrcamento(); window.scrollTo({ top: 0 });
   },
   'pat-novo': () => abrirPat(),
+  'inv-tentar': () => { taxasEstado = ''; carregarTaxas(); pintarConsultor(); },
   'pat-editar': b => { const i = st.prefs.patrimonio.itens.find(x => x.id === b.dataset.id); if (i) abrirPat(i); },
   'pat-atualizar': () => { st.patEditando = true; gravarRascunhoPat(null); renderPatrimonio(); window.scrollTo({ top: 0 }); },
   'pat-cancelar': () => { st.patEditando = false; gravarRascunhoPat(null); render(); },
@@ -3034,7 +3232,7 @@ const acoes = {
     const itens = st.prefs.patrimonio.itens.map(i => {
       const t = (vals[i.id] || '').trim();
       if (!t) return i;
-      n++; return definirValor(i, st.mes, parseValorBR(t));
+      n++; return definirValor(i, st.mes, parseValorBR(t), hojeISO());
     });
     st.patEditando = false; gravarRascunhoPat(null);
     await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
@@ -4228,7 +4426,7 @@ function iniciar() {
   }, { passive: true });
 
   // campos de valor: pontos de milhar enquanto digita; ao sair, vírgula e centavos ("1.500,00")
-  const campoValor = el => el instanceof HTMLInputElement && el.inputMode === 'decimal';
+  const campoValor = el => el instanceof HTMLInputElement && el.inputMode === 'decimal' && el.dataset.taxa === undefined; // taxas (110, 13,5) não são dinheiro
   document.addEventListener('input', e => {
     const el = e.target;
     if (!campoValor(el)) return;
@@ -4330,6 +4528,15 @@ function iniciar() {
   $('#formPat').addEventListener('submit', salvarPat);
   $('#patFechar').addEventListener('click', () => $('#dlgPat').close());
   $('#patExcluir').addEventListener('click', excluirPat);
+  ligarConsultorInv();
+  $('#patAporteMais').addEventListener('click', () => { $('#patAportes').insertAdjacentHTML('beforeend', linhaAporte()); $('#patAportes').lastElementChild.querySelector('[data-ap=data]').focus(); });
+  $('#patAportes').addEventListener('click', e => { if (e.target.closest('[data-ap=tirar]')) { e.target.closest('.aporte').remove(); $('#patAporteMais').focus(); } });
+  for (const n of ['indexador', 'imposto']) $('#formPat')[n].addEventListener('change', () => { if (n === 'imposto' && patCtx) patCtx.impManual = true; ajustarFormInv(); });
+  // o imposto acompanha a classe e o nome (LCI, LCA…) até a pessoa escolher
+  const sugerirImposto = () => { const f = $('#formPat'); if (patCtx && !patCtx.impManual) f.imposto.value = impostoPadrao(f.classe.value, f.nome.value); ajustarFormInv(); };
+  $('#formPat').nome.addEventListener('input', sugerirImposto);
+  $('#formPat').classe.addEventListener('change', sugerirImposto);
+  $('#formPat').querySelectorAll('input[name=grupo]').forEach(x => x.addEventListener('change', sugerirImposto));
   $('#formPat').querySelectorAll('input[name=grupo]').forEach(x => x.addEventListener('change', () => {
     const f = $('#formPat');
     preencherClassesPat(f.grupo.value);

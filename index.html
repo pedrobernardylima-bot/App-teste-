@@ -245,12 +245,39 @@
         </div>
         <p class="tx-origem" style="margin-top:-6px">Deixe o vencimento em branco se não tiver (ações, fundos, poupança).</p>
         <label class="campo"><span>Valor inicial investido (R$)</span><input name="aplicado" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
-        <p class="tx-origem" style="margin-top:-6px">Quanto você aplicou no começo. Serve para mostrar quanto o investimento já rendeu.</p>
+        <p class="tx-origem" style="margin-top:-6px">Só a primeira aplicação, na data de início. O que entrou ou saiu depois vai em aportes e resgates.</p>
+        <fieldset class="aportes"><legend>Aportes e resgates</legend>
+          <div id="patAportes"></div>
+          <button type="button" class="btn btn-peq" id="patAporteMais">＋ Adicionar aporte ou resgate</button>
+        </fieldset>
+        <div class="campo-linha">
+          <label class="campo"><span>Rendimento contratado</span><select name="indexador">
+            <option value="">Não sei / não tem</option>
+            <option value="cdi">% do CDI</option>
+            <option value="selic">Selic +</option>
+            <option value="pre">Prefixado</option>
+            <option value="ipca">IPCA +</option>
+          </select></label>
+          <label class="campo" id="patTaxaWrap" hidden><span id="patTaxaRot">Taxa</span><input name="taxa" data-taxa inputmode="decimal" autocomplete="off"></label>
+        </div>
+        <label class="campo"><span>Imposto de renda</span><select name="imposto">
+          <option value="regressivo">Pela tabela, 22,5% a 15% (CDB, Tesouro)</option>
+          <option value="isento">Isento (LCI, LCA, CRI, CRA)</option>
+          <option value="r5">5% (LCI ou LCA emitida com imposto)</option>
+          <option value="nao">Não estimar (fundos, ações, FIIs)</option>
+        </select></label>
       </div>
       <label class="campo campo-valor">
         <span id="patValorRot">Valor</span>
         <div class="valor-wrap"><span class="valor-rs">R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>
       </label>
+      <div id="patRefWrap" hidden>
+        <div class="seg" role="radiogroup" aria-label="O saldo informado é bruto ou líquido">
+          <label class="seg-op seg-modo"><input type="radio" name="ref" value="bruto"><span>Saldo bruto</span></label>
+          <label class="seg-op seg-modo"><input type="radio" name="ref" value="liquido"><span>Saldo líquido</span></label>
+        </div>
+        <p class="tx-origem"><b>Prefira o bruto</b>, o valor antes do imposto: é a mesma base do CDI. Se o banco só mostra o líquido (o que cairia na conta hoje), marque Líquido e o app calcula o bruto.</p>
+      </div>
       <p class="tx-origem" id="patHist" hidden></p>
       <p class="erro-campo" id="patErro" role="alert" hidden></p>
       <div class="sheet-acoes">

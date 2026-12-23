@@ -2,6 +2,9 @@
 // Funções puras (sem tela), testadas em patrimonio.test.mjs.
 //
 // Item: { id, nome, grupo, classe, instituicao, valores: { 'AAAA-MM': número } }
+// Investimentos também têm: aplicado e inicio (primeira aplicação), aportes: [{ data, valor }] (valor negativo = resgate),
+// ref ('bruto' | 'liquido': o que o saldo informado representa), dias (dia em que cada saldo foi informado),
+// imposto e indexador + taxa (o rendimento contratado). As contas com o CDI ficam em investidor.js.
 // O valor de um mês é o informado naquele mês ou, se faltar, o último informado antes dele.
 
 import { arred, somarMes } from './format.js';
@@ -46,6 +49,54 @@ export function liquidezPadrao(classe) {
 }
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
+/** O que o saldo informado representa. O bruto é a referência: o CDI também é bruto, e o imposto cai com o tempo. */
+export const REFERENCIAS = { bruto: 'Bruto', liquido: 'Líquido' };
+export const IMPOSTOS = {
+  regressivo: 'Tabela regressiva: 22,5% a 15% (CDB, Tesouro)',
+  isento: 'Isento (LCI, LCA, CRI, CRA)',
+  r5: '5% (LCI ou LCA emitida com imposto)',
+  nao: 'Não estimar (fundos, ações, FIIs, previdência)',
+};
+export const INDEXADORES = { cdi: '% do CDI', selic: 'Selic +', pre: 'Prefixado (% ao ano)', ipca: 'IPCA +' };
+/** Classes que oscilam: comparar com o CDI vale como referência, não como cobrança. */
+export const RENDA_VARIAVEL = new Set(['Ações', 'Fundos imobiliários', 'Previdência', 'Cripto', 'Exterior', 'Outros investimentos']);
+
+/** Imposto mais provável pela classe e pelo nome (a pessoa pode trocar). */
+export function impostoPadrao(classe, nome = '') {
+  if (RENDA_VARIAVEL.has(classe) || classe === 'Fundos') return 'nao';
+  if (/\b(lci|lca|cri|cra|lig)\b|incentivad|isent/i.test(nome)) return 'isento';
+  return 'regressivo';
+}
+
+function extrasInvestimento(i) {
+  const taxa = Number(i.taxa);
+  const indexador = INDEXADORES[i.indexador] && Number.isFinite(taxa) && taxa >= 0 && taxa <= 1000 ? i.indexador : '';
+  return {
+    ref: REFERENCIAS[i.ref] ? i.ref : '',
+    imposto: IMPOSTOS[i.imposto] ? i.imposto : '',
+    indexador, taxa: indexador ? taxa : 0,
+    aportes: (Array.isArray(i.aportes) ? i.aportes : [])
+      .filter(a => a && DATA.test(a.data || '') && Number.isFinite(Number(a.valor)) && Number(a.valor) !== 0)
+      .map(a => ({ data: a.data, valor: arred(Number(a.valor)) })).sort((a, b) => a.data.localeCompare(b.data)),
+    dias: Object.fromEntries(Object.entries(i.dias || {}).filter(([m, d]) => DATA.test(d || '') && d.startsWith(m))),
+  };
+}
+
+/** Quanto entrou e saiu de um investimento até uma data (ou no total): a primeira aplicação, os aportes e os resgates. */
+export function movimentosItem(item, ate = '9999') {
+  let aplicado = item.aplicado || 0, resgatado = 0;
+  for (const a of item.aportes || []) if (a.data <= ate) { if (a.valor > 0) aplicado += a.valor; else resgatado -= a.valor; }
+  return { aplicado: arred(aplicado), resgatado: arred(resgatado) };
+}
+
+/** Dia a que o saldo do mês se refere: o dia em que foi informado ou, sem registro, o último dia do mês (no máximo hoje). */
+export function diaDoSaldo(item, mesRef, hoje = null) {
+  if (item.dias?.[mesRef]) return item.dias[mesRef];
+  const [a, m] = mesRef.split('-').map(Number);
+  const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  return hoje && hoje < fim ? hoje : fim;
+}
+
 /** Patrimônio vazio / normaliza o que veio das preferências. */
 export function normalizarPatrimonio(p) {
   const itens = Array.isArray(p?.itens) ? p.itens.filter(i => i && i.id && GRUPOS[i.grupo]).map(i => ({
@@ -58,6 +109,7 @@ export function normalizarPatrimonio(p) {
     fim: i.grupo === 'investimento' && DATA.test(i.fim || '') && !(DATA.test(i.inicio || '') && i.fim < i.inicio) ? i.fim : '',
     // quanto foi aplicado no início (0 = não informado)
     aplicado: i.grupo === 'investimento' && Number.isFinite(Number(i.aplicado)) && Number(i.aplicado) > 0 ? arred(Number(i.aplicado)) : 0,
+    ...(i.grupo === 'investimento' ? extrasInvestimento(i) : {}),
     valores: Object.fromEntries(Object.entries(i.valores || {})
       .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && Number(v) >= 0)
       .map(([m, v]) => [m, arred(Number(v))])),
@@ -145,9 +197,10 @@ export function rendimentoEstimado(itens, m, aportes, resgates) {
 /** Ganho de um investimento desde a aplicação: { aplicado, ganho, pct } ou null se não informado. */
 export function ganhoDesdeAplicacao(item, valor, mesRef = null, hoje = null) {
   if (item.grupo !== 'investimento' || !(item.aplicado > 0) || !Number.isFinite(valor)) return null;
-  const ganho = arred(valor - item.aplicado);
-  const pct = ganho / item.aplicado;
-  return { aplicado: item.aplicado, ganho, pct, mensal: mesRef ? rentabilidadeMensal(item, valor, mesRef, hoje) : null };
+  const { aplicado, resgatado } = movimentosItem(item, mesRef ? diaDoSaldo(item, mesRef, hoje) : undefined);
+  const ganho = arred(valor + resgatado - aplicado);
+  const pct = ganho / aplicado;
+  return { aplicado, ganho, pct, mensal: mesRef ? rentabilidadeMensal(item, valor, mesRef, hoje) : null };
 }
 
 const DIAS_MES = 365.25 / 12;
@@ -162,11 +215,17 @@ export function rentabilidadeMensal(item, valor, mesRef, hoje) {
   const primeiro = Object.keys(item.valores).sort()[0];
   const inicio = item.inicio || (primeiro ? `${primeiro}-01` : '');
   if (!inicio) return null;
-  const [a, mm] = mesRef.split('-').map(Number);
-  let fim = new Date(Date.UTC(a, mm, 0));
-  if (hoje) { const h = new Date(`${hoje}T00:00:00Z`); if (h < fim) fim = h; }
+  const fim = new Date(`${diaDoSaldo(item, mesRef, hoje)}T00:00:00Z`);
   const dias = (fim - new Date(`${inicio}T00:00:00Z`)) / 864e5;
   if (!(dias >= 15)) return null;
+  // com aportes ou resgates: a taxa que leva cada valor, da sua data, até o saldo de hoje
+  const movs = (item.aportes || []).map(x => [(fim - new Date(`${x.data}T00:00:00Z`)) / 864e5, x.valor]).filter(([d]) => d >= 0 && d <= dias);
+  if (movs.length) {
+    const final = t => item.aplicado * (1 + t) ** (dias / DIAS_MES) + movs.reduce((s, [d, v]) => s + v * (1 + t) ** (d / DIAS_MES), 0);
+    let lo = -0.99, hi = 1;
+    for (let i = 0; i < 60; i++) { const t = (lo + hi) / 2; if (final(t) < valor) lo = t; else hi = t; }
+    return (lo + hi) / 2;
+  }
   return Math.pow(valor / item.aplicado, DIAS_MES / dias) - 1;
 }
 
@@ -175,22 +234,28 @@ export function rentabilidadeMensal(item, valor, mesRef, hoje) {
  * Itens zerados (resgatados ou vencidos) ficam de fora: o ganho deles já não está na carteira.
  */
 export function resumoAplicado(itens, m) {
-  let aplicado = 0, atual = 0, n = 0;
+  let aplicado = 0, resgatado = 0, atual = 0, n = 0;
   for (const i of itens) {
     if (i.grupo !== 'investimento' || !(i.aplicado > 0)) continue;
     const v = valorNoMes(i, m);
     if (!v || v.valor <= 0) continue;
-    aplicado += i.aplicado; atual += v.valor; n++;
+    const mov = movimentosItem(i, diaDoSaldo(i, v.mesRef));
+    aplicado += mov.aplicado; resgatado += mov.resgatado; atual += v.valor; n++;
   }
   if (!n) return null;
   aplicado = arred(aplicado); atual = arred(atual);
-  const ganho = arred(atual - aplicado);
+  const ganho = arred(atual + resgatado - aplicado);
   return { aplicado, atual, ganho, pct: ganho / aplicado, n };
 }
 
-/** Grava o valor do mês num item (devolve um item novo). */
-export function definirValor(item, m, valor) {
-  return { ...item, valores: { ...item.valores, [m]: arred(Math.max(0, valor)) } };
+/** Grava o valor do mês num item (devolve um item novo); dia = quando o saldo foi consultado. */
+export function definirValor(item, m, valor, dia = null) {
+  const novo = { ...item, valores: { ...item.valores, [m]: arred(Math.max(0, valor)) } };
+  if (dia && item.grupo === 'investimento') {
+    novo.dias = { ...item.dias };
+    if (dia.startsWith(m)) novo.dias[m] = dia; else delete novo.dias[m];
+  }
+  return novo;
 }
 
 /** Reserva: quanto há na classe "Reserva de emergência" e quantos meses de gastos ela cobre. */

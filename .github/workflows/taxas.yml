@@ -1,0 +1,34 @@
+name: Atualizar taxas
+# Todo dia útil de manhã: busca Selic, CDI, IPCA, poupança e Tesouro Direto e grava taxas.json.
+on:
+  schedule:
+    - cron: '43 11 * * 1-5' # 8h43 em Brasília
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: taxas
+jobs:
+  taxas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node atualizar-taxas.mjs
+      - name: Gravar se mudou
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet -- taxas.json && { echo "Sem mudança"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add taxas.json
+          git commit -m "Taxas do dia"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          # um commit feito pelo robô não republica o site sozinho
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || echo "O site atualiza na próxima publicação"

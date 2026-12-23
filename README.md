@@ -177,6 +177,15 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)
   e quantos meses de gastos a reserva de emergência cobre. Fica salvo junto das preferências: na nuvem, não precisa
   rodar nada novo no Supabase.
+- **Consultor de investimentos** (aba Patrimônio): compara cada investimento com o CDI, a poupança e a inflação do mesmo
+  período, dá sugestões por regras fixas e projeta CDB, LCI/LCA, Tesouro e poupança já com imposto. Para comparar, informe
+  em cada investimento o valor inicial, a data de início, os aportes e resgates e o saldo.
+  - **Saldo bruto é a referência**, porque o CDI também é bruto e o imposto diminui com o tempo. Quem só tem o líquido marca
+    "Saldo líquido" e o app calcula o bruto pela tabela do imposto, aporte por aporte.
+  - As taxas ficam em `taxas.json`, gravado todo dia útil pelo GitHub (`.github/workflows/taxas.yml` roda
+    `atualizar-taxas.mjs`) com dados públicos do Banco Central e do Tesouro Nacional. Para rodar na hora: aba Actions →
+    Atualizar taxas → Run workflow. Nenhum dado seu é enviado.
+  - Contas em `investidor.js`, com testes em `investidor.test.mjs`. As sugestões não são recomendação de profissional certificado.
 - Regras de categoria que aprendem com você, exportação para planilha (CSV) e backup. Restaurar o backup traz de volta
   lançamentos, orçamento, patrimônio, regras, categorias, nome, o registro das importações (para a conferência com a
   fatura) e o que foi marcado como "não é duplicidade".
