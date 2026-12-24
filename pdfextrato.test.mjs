@@ -126,3 +126,23 @@ test('cabeçalho gravado duas vezes no mesmo lugar não faz pular páginas', () 
   pag[0] = pag[0].filter(i => !cabMP(440).some(c => c.str === i.str));
   assert.equal(lerExtratoPDF(pag, TXT).linhas.length - 1, 5);
 });
+
+const cartao = (y, nome, sub, v) => [P(95, y, nome), P(95, y - 15, sub), P(500, y, v)];
+const BENEF = [
+  [P(95, 800, 'Pluxee'), P(50, 740, 'Saldo total'), P(50, 720, 'R$ 90,00'), P(400, 725, 'Extrato atualizado em 20/11/2026 08:00'),
+    P(33, 640, '18 novembro 2026'), ...cartao(605, 'Crédito Disponibilizado', 'Gift • 00:10', '+R$ 90,00'),
+    P(33, 540, '7 de novembro de 2026'), ...cartao(505, 'Superm. Exemplo', 'Compra no Alimentação • 12:42 • Cartão virtual', '-R$ 1.040,50'),
+    P(33, 100, '1 março 2026'), P(230, 30, 'PDF gerado em 20/11/2026 08:00')],
+  [...cartao(790, 'Padaria Modelo', 'Compra no Alimentação • 18:05', '-R$ 12,30'), ...cartao(700, 'Disponibilizacao De Valor', 'Alimentação • 00:00', '+R$ 500,00')],
+];
+test('extrato com a data como título (cartão de benefício): data do pé da página vale na seguinte', () => {
+  const r = lerExtratoPDF(BENEF, ['Pluxee', 'Saldo total']);
+  assert.equal(r.banco, 'Pluxee');
+  assert.deepEqual(r.linhas.slice(1).map(l => l.slice(0, 3)), [
+    ['18/11/2026', 'Crédito Disponibilizado (Gift)', 'R$ 90,00'], ['07/11/2026', 'Superm. Exemplo', 'R$ -1.040,50'],
+    ['01/03/2026', 'Padaria Modelo', 'R$ -12,30'], ['01/03/2026', 'Disponibilizacao De Valor (Alimentação)', 'R$ 500,00']]);
+  assert.equal(r.saldoFinal, null); assert.equal(r.inicio, '2026-03-01'); assert.equal(r.fim, '2026-11-18');
+});
+test('datas como título, mas valor sem sinal: não adivinha', () => {
+  assert.equal(lerExtratoPDF([[P(33, 640, '18 novembro 2026'), ...cartao(605, 'Loja', 'Compra', 'R$ 90,00')]], []), null);
+});

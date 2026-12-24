@@ -1184,3 +1184,4 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
   .orc-uma #orcLista,.orc-uma .orc-dia-l{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:36px} .orc-uma .orc-item:nth-child(2),.orc-uma .orc-dia-i:nth-child(2){border-top:0} .orc-uma .orc-item:nth-child(2){padding-top:2px}
   .orc-uma .orc-item:last-child:nth-child(odd),.orc-uma .orc-dia-i:last-child:nth-child(odd){grid-column:1/-1}
 }
+.est-aviso{margin:0 0 12px} .est-aviso .link{display:inline-block;padding:4px 0}

@@ -35,7 +35,7 @@ export const REGRAS_PADRAO = [
   ['lanchonete', 'Alimentação'], ['padaria', 'Alimentação'], ['pizzaria', 'Alimentação'],
   ['burger', 'Alimentação'], ['mcdonald', 'Alimentação'], ['starbucks', 'Alimentação'],
   ['cafe', 'Alimentação'], ['bar ', 'Alimentação'], ['ze delivery', 'Alimentação'],
-  ['supermercado', 'Mercado'], ['mercado', 'Mercado'], ['atacad', 'Mercado'], ['assai', 'Mercado'],
+  ['supermercado', 'Mercado'], ['superm.', 'Mercado'], ['mercado', 'Mercado'], ['atacad', 'Mercado'], ['assai', 'Mercado'],
   ['carrefour', 'Mercado'], ['pao de acucar', 'Mercado'], ['hortifruti', 'Mercado'], ['sacolao', 'Mercado'],
   ['uber', 'Transporte'], ['99 ', 'Transporte'], ['99app', 'Transporte'], ['posto', 'Transporte'],
   ['shell', 'Transporte'], ['ipiranga', 'Transporte'], ['petrobras', 'Transporte'], ['combustivel', 'Transporte'],

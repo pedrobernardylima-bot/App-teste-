@@ -206,6 +206,9 @@ export function ehLinhaDeSaldo(descricao) {
     && !/\b(rend\w*|juros|remunera\w*|iof|tarifa|pix|ted|doc|transf\w*|pag\w*|resgate|aplic\w*)\b/.test(d);
 }
 
+/** Reversão de um crédito de benefício ("Reversao Disponibilizacao De Valores"): anula o crédito de mesmo valor. */
+export const ehReversaoDeCredito = descricao => /^(reversao|estorno|cancelamento)\b.*\b(disponibiliza\w*|credito|beneficio)\b/.test(N(descricao));
+
 /** Boleto ou conta paga a um banco ou emissor de cartão: pode ser a fatura, mas a descrição sozinha não garante. */
 export function pagoAoBanco(descricao) {
   const d = N(descricao);

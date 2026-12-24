@@ -77,7 +77,7 @@ export function lerExtratoPDF(paginas, texto = []) {
   // páginas antes do primeiro cabeçalho reconhecido usam as colunas dele: nenhuma página com lançamentos é pulada
   const lidas = paginas.map(itens => { const cels = celulas(itens); return { cels, cab: cabecalho(cels) }; });
   let geo = lidas.find(p => p.cab)?.cab || null;
-  if (!geo) return null;
+  if (!geo) return lerPorDia(lidas.map(p => p.cels), texto);
   const lanc = [];
   let pend = []; // começo de descrição no pé da página anterior, que continua no primeiro lançamento desta
   for (const { cels, cab } of lidas) {
@@ -166,9 +166,45 @@ export function lerExtratoPDF(paginas, texto = []) {
   return { linhas, banco, conta, titular, inicio: per[0] || '', fim, ...conf, impresso };
 }
 
+// ---- extrato sem tabela, com a data como título (cartões de benefício, como a Pluxee):
+//   17 dezembro 2026
+//     Nome do lugar                         -R$ 50,00
+//     Compra no Alimentação · 12:42
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const RE_TITULO = /^(\d{1,2})(?:\s+de)?\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zç]*\.?(?:\s+de)?\s+(\d{4})$/;
+
+/** Só aceita quando todo valor abaixo das datas tem sinal (+ ou −): sem ele não dá para saber se entrou ou saiu. */
+function lerPorDia(paginas, texto) {
+  const itens = [];
+  let data = null; // a data no pé de uma página vale para o começo da seguinte
+  for (const cels of paginas) {
+    const ord = [...cels].sort((a, b) => b.y - a.y || a.x - b.x);
+    for (const c of ord) {
+      const t = N(c.str).match(RE_TITULO);
+      if (t) { data = `${t[1].padStart(2, '0')}/${String(MESES.indexOf(t[2]) + 1).padStart(2, '0')}/${t[3]}`; continue; }
+      const valor = data ? dinheiroCelula(c.str) : null;
+      if (valor === null) continue;
+      if (!/^[-+]/.test(c.str) && !/^R\$\s?[-+]/i.test(c.str)) return null;
+      const nome = ord.filter(o => o !== c && o.x < c.x && Math.abs(o.y - c.y) <= 4 && /[a-z]/i.test(o.str)).sort((a, b) => a.x - b.x);
+      if (!nome.length) return null;
+      // linha de baixo: numa compra só repete o tipo; num crédito diz qual benefício é ("Alimentação", "Gift")
+      const baixo = ord.filter(o => Math.abs(o.x - nome[0].x) <= 3 && c.y - o.y > 4 && c.y - o.y <= 22)[0];
+      const tipo = (baixo?.str || '').split(/\d{1,2}:\d{2}/)[0].replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      const desc = nome.map(o => o.str).join(' ');
+      itens.push({ data, valor, saldo: null, descricao: tipo && !/^compra\b/i.test(tipo) ? `${desc} (${tipo})` : desc });
+    }
+  }
+  const uteis = itens.filter(x => x.valor !== 0 && !ehLinhaDeSaldo(x.descricao));
+  if (!uteis.length) return null;
+  const fmt = v => `R$ ${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const isos = uteis.map(x => x.data.split('/').reverse().join('-')).sort();
+  return { linhas: [CAB_EXTRATO.slice(), ...uteis.map(x => [x.data, x.descricao, fmt(x.valor), ''])], banco: qualBanco(N(texto.slice(0, 12).join(' '))) || qualBanco(N(texto.join(' '))),
+    conta: '', titular: '', inicio: isos[0], fim: isos.at(-1), ...conferir(uteis), impresso: { inicial: null, final: null } };
+}
+
 const BANCOS = [[/banco xp|conta digital xp|cartao xp|\bxp investimentos\b/, 'XP'], [/mercado ?pago/, 'Mercado Pago'], [/nubank|nu pagamentos/, 'Nubank'],
   [/itau/, 'Itaú'], [/bradesco/, 'Bradesco'], [/santander/, 'Santander'], [/caixa economica/, 'Caixa'], [/banco do brasil/, 'Banco do Brasil'],
-  [/banco inter\b|\binter\b/, 'Inter'], [/banco c6|\bc6 bank\b/, 'C6'], [/picpay/, 'PicPay'], [/sicoob/, 'Sicoob'], [/sicredi/, 'Sicredi'], [/pagbank|pagseguro/, 'PagBank']];
+  [/banco inter\b|\binter\b/, 'Inter'], [/banco c6|\bc6 bank\b/, 'C6'], [/picpay/, 'PicPay'], [/sicoob/, 'Sicoob'], [/sicredi/, 'Sicredi'], [/pagbank|pagseguro/, 'PagBank'], [/\bpluxee\b/, 'Pluxee']];
 /** Nome curto do banco no texto (o primeiro da lista que aparecer). */
 export function qualBanco(n) { return BANCOS.find(([re]) => re.test(n))?.[1] || ''; }
 

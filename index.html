@@ -143,7 +143,8 @@
     </form>
   </dialog>
 
-  <input type="file" id="arqImportar" accept=".pdf,.csv,.ofx,.qfx,.txt,application/pdf,text/csv,application/x-ofx" multiple hidden>
+  <!-- sem accept: o iPhone não conhece .ofx e deixa o arquivo cinza no seletor; o app confere o conteúdo depois -->
+  <input type="file" id="arqImportar" multiple hidden>
   <dialog id="dlgImp" class="sheet sheet-larga" aria-labelledby="impTitulo">
     <form id="formImp" method="dialog" novalidate></form>
   </dialog>

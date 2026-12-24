@@ -28,6 +28,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   Linhas de saldo (anterior, do dia) ficam fora. Vira as linhas de um CSV de extrato (Data, Descrição, Valor, Saldo) e
   segue o caminho do CSV; a conta sugerida é "banco final 1234" ou o nome já lembrado de um OFX da mesma conta. O
   diálogo confere a leitura pelo saldo de cada linha e por saldo inicial + entradas − saídas = saldo final impresso.
+  Lê também o extrato de cartão de benefício com a data como título (Pluxee): cada lançamento precisa ter sinal de + ou −.
+  Um crédito e a reversão dele vêm desmarcados, porque se anulam.
 - **Mesma titularidade**: Pix, TED e transferências entre contas da própria pessoa não são receita nem despesa. O
   importador lê o nome do titular no cabeçalho do extrato em PDF (o OFX não traz; vale o nome já guardado) e mostra o
   campo "Titular das contas" para conferir ou digitar. Linha com o primeiro nome seguido de outra parte do nome
@@ -113,6 +115,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Estorno de compra parcelada**: um crédito do mesmo lugar no valor das parcelas já cobradas indica compra cancelada:
   o app não agenda as próximas parcelas e exclui as que já estavam agendadas (dá para desmarcar na importação). Estorno
   do valor total mantém as parcelas, que continuam vindo na fatura. "Pagamentos Validos Normais" conta como pagamento de fatura.
+- **Categoria do estorno**: um crédito no cartão usa as categorias de saída e já vem na categoria da compra que ele devolve,
+  reconhecida pelo identificador do banco (OFX), pelo lugar e valor ou, no estorno parcial, só pelo lugar. Na aba Lançamentos,
+  um aviso mostra os estornos do mês que estão em outra categoria e acerta com um toque (dá para desfazer em Voltar).
 - **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
   o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
   Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".
