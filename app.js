@@ -26,7 +26,7 @@ import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.53.0';
+const VERSAO = '2.53.1';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2409,7 +2409,7 @@ function renderAjustes() {
         <label class="seg-op seg-modo"><input type="radio" name="modo" value="local" ${!nuvem ? 'checked' : ''}><span>Neste aparelho</span></label>
         <label class="seg-op seg-modo"><input type="radio" name="modo" value="nuvem" ${nuvem ? 'checked' : ''}><span>Nuvem (Supabase)</span></label>
       </div>
-      ${!nuvem ? `<p class="texto">Os dados ficam só neste navegador. Bom para começar, mas apagar os dados do Safari apaga tudo. Para ter cópia na nuvem e usar em mais de um aparelho, use a nuvem.</p>` : `
+      ${!nuvem ? `<p class="texto">Os dados ficam só neste navegador. Bom para começar, mas apagar os dados do navegador (Safari, Chrome ou outro) apaga tudo: baixe um backup de vez em quando. Para ter cópia na nuvem e usar em mais de um aparelho, use a nuvem.</p>` : `
       <p class="texto">Crie um projeto grátis em <b>supabase.com</b>, rode o arquivo <code>schema.sql</code> no SQL Editor e copie a URL e a chave <b>anon public</b> (ou <b>publishable</b>) em Project Settings → API.</p>
       <label class="campo"><span>URL do projeto</span><input id="cfUrl" placeholder="https://xxxx.supabase.co" value="${esc(conf.url)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="campo"><span>Chave pública (anon / publishable)</span><input id="cfChave" placeholder="eyJ… ou sb_publishable_…" value="${esc(conf.chave)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -2475,7 +2475,7 @@ function renderAjustes() {
     <section class="card meia card-plano">
       <h2 class="sec">O que este app não faz</h2>
       <div class="btns" style="margin-bottom:10px"><button class="btn btn-peq" data-inicio="rever">Ver os primeiros passos</button></div>
-      <p class="texto">Não lê notificações push no iPhone (a Apple não permite), não se conecta sozinho ao banco (Open Finance; use a importação de extrato) e não faz previsão do mês: mostra só o que foi lançado. Versão ${VERSAO}.</p>
+      <p class="texto">Não lê SMS nem notificações do banco e não se conecta sozinho à sua conta (Open Finance): use a importação de faturas e extratos. As previsões do mês são estimativas pelos seus gastos anteriores, e as sugestões de investimento não substituem um profissional certificado. Versão ${VERSAO}.</p>
     </section>`;
 
   document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', () => {

@@ -1,7 +1,7 @@
 {
   "name": "T-Rex Finance",
   "short_name": "T-Rex Finance",
-  "description": "Lançamentos manuais e captura automática de avisos do banco.",
+  "description": "Gastos, cartões, orçamento e investimentos num app só, com importação de faturas e extratos.",
   "lang": "pt-BR",
   "start_url": "./#resumo",
   "scope": "./",
