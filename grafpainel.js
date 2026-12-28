@@ -58,7 +58,7 @@ function escala(vals, incluirZero = true) {
 /**
  * Barras agrupadas por período.
  * @param {{rotulos:string[], series:{nome:string, cls:string, valores:number[]}[], parcial?:boolean[], previsto?:boolean[],
- *   linhaRef?:number|null, tip:(i:number)=>string, aria:string, animar?:boolean}} o
+ *   linhaRef?:number|null, tip:(i:number)=>string, aria:string, animar?:boolean, clique?:(i:number, j:number)=>void}} o
  */
 export function desenharBarras(el, o) {
   const W = Math.max(el.clientWidth, 260);
@@ -105,6 +105,15 @@ export function desenharBarras(el, o) {
   svg.addEventListener('pointermove', e => mostrar(e.clientX));
   svg.addEventListener('pointerdown', e => mostrar(e.clientX));
   svg.addEventListener('pointerleave', () => { t.esconder(); if (!estreito) sel.setAttribute('visibility', 'hidden'); });
+  // clique: o período e a barra; no toque, com colunas estreitas demais para acertar uma barra, só o período (j = -1)
+  if (o.clique) {
+    svg.style.cursor = 'pointer';
+    svg.addEventListener('click', e => {
+      const r = svg.getBoundingClientRect(), p = (e.clientX - r.left) * (W / r.width) - padL, i = Math.floor(p / larg);
+      if (p < 0 || i >= n) return;
+      o.clique(i, larg >= (matchMedia('(hover: hover)').matches ? 20 : 44) ? Math.min(ns - 1, Math.floor((p - i * larg) / larg * ns)) : -1);
+    });
+  }
 }
 
 /**

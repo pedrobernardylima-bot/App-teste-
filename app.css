@@ -509,9 +509,9 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .tab.on{color:var(--acc-t)}
 .tab.on::before{content:"";position:absolute;top:0;left:32%;right:32%;height:3px;border-radius:0 0 3px 3px;background:var(--accent)}
 /* celular: a largura acompanha o nome da aba, para a letra poder ser maior */
-@media (max-width:460px){ .tab{flex:1 1 auto;min-width:44px;font-size:12.5px;letter-spacing:-.02em} }
+@media (max-width:680px){ .tab{flex:1 1 auto;min-width:44px;font-size:12.5px;letter-spacing:-.02em} }
 .rot-curto{display:none}
-@media (max-width:460px){ .tab .rot-longo{display:none} .tab .rot-curto{display:inline} }
+@media (max-width:680px){ .tab .rot-longo{display:none} .tab .rot-curto{display:inline} }
 @media (max-width:380px){ .tab{font-size:11.8px;letter-spacing:-.03em} .tab svg{width:26px;height:26px} }
 @media (max-width:340px){ .tab{font-size:10.6px;letter-spacing:-.035em} .tab svg{width:25px;height:25px} }
 .tab-badge{position:absolute;top:8px;left:calc(50% + 8px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
@@ -1026,7 +1026,7 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
 .sp-passos li::marker{font-weight:700;color:var(--acc-t)}
 kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--bg)}
 .db-fill-ent{background:var(--c-pos)} .db-fill-sai{background:var(--c-neg)}
-.db-cat{cursor:default}
+.db-cat{cursor:pointer}
 /* Dashboard: colunas sem vazio (tabela/gráfico curto + KPIs isolados que esticam até a altura do par) */
 .db-coluna{display:flex;flex-direction:column}
 .db-isolados{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));grid-auto-rows:1fr;gap:12px;margin-bottom:15px}
@@ -1185,3 +1185,16 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
   .orc-uma .orc-item:last-child:nth-child(odd),.orc-uma .orc-dia-i:last-child:nth-child(odd){grid-column:1/-1}
 }
 .est-aviso{margin:0 0 12px} .est-aviso .link{display:inline-block;padding:4px 0}
+.db-ver{border:0;background:none;padding:4px 0;font:inherit;color:inherit;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.db-ver:hover{text-decoration-color:currentColor}
+.rec{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:14px;background:var(--surface);padding:12px 16px;margin:0 0 14px}
+.rec-topo,.rec-corpo{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.rec-topo .link{padding:4px 0} .rec-corpo{margin-top:6px} .rec-corpo .nota{margin:2px 0 0}
+.rec-tit{margin:0;font-size:18px;font-weight:700} .rec-val{font-family:var(--m);font-size:18px;white-space:nowrap} .rec-cats{margin:8px 0 0}
+.rec-tipos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.rec-tipo{border:1px solid var(--line);border-radius:12px;background:none;color:var(--fg);padding:8px 10px;text-align:left;font:inherit;cursor:pointer;min-width:0}
+.rec-tipo span{display:block;font-size:12.5px} .rec-tipo b{display:block;font-family:var(--m);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec-tipo.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.campo.rec-per{display:flex;flex-direction:row;align-items:center;gap:10px;margin:10px 0 0;font-size:13px} .campo.rec-per select{flex:0 1 240px;width:auto;min-width:0;padding-top:8px;padding-bottom:8px}
+@media (max-width:400px){ .rec-tipos{gap:6px} .rec-tipo{padding:8px 7px} .rec-tipo b{font-size:11px;letter-spacing:-.03em} }
+.rec-mes{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:22px 4px 8px;padding-bottom:6px;border-bottom:1px solid var(--line);font-size:15px}

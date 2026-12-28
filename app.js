@@ -26,7 +26,7 @@ import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.53.1';
+const VERSAO = '2.54.1';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -357,8 +357,9 @@ function render() {
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
   const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
-  $('#mesNome').textContent = mesTela ? nomeMes(st.mes) : st.aba === 'dashboard' ? 'Dashboard' : 'Ajustes';
-  $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela;
+  const recAno = st.aba === 'lancamentos' && recorte()?.per.length === 4 ? st.recorte.per : ''; // recorte do ano inteiro: o mês do topo não vale
+  $('#mesNome').textContent = recAno ? `Ano de ${recAno}` : mesTela ? nomeMes(st.mes) : st.aba === 'dashboard' ? 'Dashboard Anual' : 'Ajustes';
+  $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela || !!recAno;
   $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio';
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
 
@@ -420,7 +421,7 @@ function textosInicio() {
   $('#iniProg').textContent = comNome(n ? `${numero(n)} de 3 passos feitos` : 'Três passos para começar');
   $('#iniPassos').innerHTML = ps.map((x, i) => passoHTML(x, i, false)).join('');
   $('#iniFechar').textContent = n === 3 ? 'Ir para o app' : 'Explorar o app primeiro';
-  $('#iniNota').textContent = n === 3 ? 'Tudo pronto. Dá para rever em Ajustes.' : 'Os passos ficam no Painel até você concluir. Dá para rever em Ajustes.';
+  $('#iniNota').textContent = n === 3 ? 'Tudo pronto. Dá para rever em Ajustes.' : 'Os passos ficam no Dashboard Mensal até você concluir. Dá para rever em Ajustes.';
 }
 function abrirInicio() {
   $('#iniNome').value = nomeUsuario();
@@ -816,7 +817,7 @@ function renderPainel() {
       ${heroResultado(kpiPor('resultado'), T, { futuro, passado: m < atual })}
       ${formasHTML(ts, m, { futuro, passado: m < atual })}
       <div class="pn-cards">${grupoMes.slice(1).map(k => kpiPainel({ ...k, card: true })).join('')}</div>
-      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar ${numero(metaPoupanca())}% ou mais das entradas (a sua meta, definida no gráfico Taxa de poupança do Dashboard); parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
+      <p class="nota pn-mes-nota">Bolinha verde: em dia. Âmbar: no limite. Vermelha: pede atenção. Cinza: sem dado para avaliar. Referências: poupar ${numero(metaPoupanca())}% ou mais das entradas (a sua meta, definida no gráfico Taxa de poupança do Dashboard Anual); parcelas futuras abaixo de 30% da renda. Os indicadores de patrimônio estão na aba Patrimônio.</p>
     </section>
 
     <button type="button" class="cs-abrir" data-acao="consultor-abrir" aria-haspopup="dialog" title="Consultor financeiro: previsão do mês, cortes e próximos meses">
@@ -958,14 +959,14 @@ function ganhosAno(ano, hoje) {
 }
 
 /** Barras horizontais por categoria (as 8 maiores + Outras), com valor e parte no total. */
-function barrasCat(itens, cls, max = 8) {
-  const lista = itens.length > max + 1 ? [...itens.slice(0, max), [`Outras (${itens.length - max})`, arred(itens.slice(max).reduce((s, [, v]) => s + v, 0))]] : itens;
+function barrasCat(itens, cls, tipo, ano, max = 8) {
+  const lista = itens.length > max + 1 ? [...itens.slice(0, max), [`Outras (${itens.length - max})`, arred(itens.slice(max).reduce((s, [, v]) => s + v, 0)), itens.slice(max).map(([c]) => c)]] : itens;
   const tot = lista.reduce((s, [, v]) => s + v, 0) || 1, maior = Math.max(1, ...lista.map(([, v]) => v));
-  return `<div class="pn-cats">${lista.map(([c, v]) => `<div class="pn-cat db-cat" aria-label="${esc(c)}: ${moeda(v)}, ${pctTxt(v / tot)}">
+  return `<div class="pn-cats">${lista.map(([c, v, cats]) => `<button class="pn-cat db-cat" data-acao="dash-ver" data-per="${ano}" data-tipo="${tipo}" data-cats="${esc(JSON.stringify(cats || [c]))}" aria-label="${esc(c)}: ${moeda(v)}, ${pctTxt(v / tot)}. Ver os lançamentos">
       <span class="pn-cat-nome">${esc(c)}</span>
       <span class="pn-cat-trilha"><span class="pn-cat-fill ${cls}" style="--w:${(Math.max(0, v) / maior * 100).toFixed(1)}%"></span></span>
       <span class="pn-cat-val">${moeda(v)}<span class="pn-cat-sub">${pctTxt(v / tot)}</span></span>
-    </div>`).join('')}</div>`;
+    </button>`).join('')}</div>`;
 }
 
 function renderDashboard() {
@@ -1025,6 +1026,7 @@ function renderDashboard() {
       sub: diaSem ? `${moeda(diaSem[1])} no ano · ${pctTxt(diaSem[1] / (totGastos || 1))} dos gastos` : 'sem gastos no ano' },
   ];
   const pctMeta = b => numero(V.regra.pct[b]);
+  const ver = (per, tipo, txt, tem) => (tem ? `<button class="db-ver" data-acao="dash-ver" data-per="${per}" data-tipo="${tipo}" aria-label="${txt}: ver os lançamentos">${txt}</button>` : txt);
   const barra = x => `<div class="db-barra" aria-hidden="true"><span class="db-barra-val db-${x.est}" style="width:${Math.min(100, x.pct * 100).toFixed(1)}%"></span><i class="db-barra-meta" style="left:${Math.min(100, x.meta * 100)}%"></i></div>`;
   $('#view').innerHTML = `
     ${st.erro ? `<div class="card"><div class="alerta alerta-crit" style="margin:0"><span>${esc(st.erro)}</span></div></div>` : ''}
@@ -1050,9 +1052,9 @@ function renderDashboard() {
       <div class="graf" id="dbGrafMes"></div>
       <details class="db-dobra"><summary>Ver a tabela mês a mês</summary>
       <table class="pn-tab db-tab"><thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th><th>Fluxo líquido</th></tr></thead>
-        <tbody>${meses.map(x => `<tr><td>${NOMES_MES[Number(x.m.slice(5)) - 1]}${x.parcial ? '*' : ''}</td><td>${inteiro(x.ent)}</td><td>${inteiro(-x.sai, true)}</td><td class="${clsValor(x.saldo)}">${inteiro(x.saldo, true)}</td></tr>`).join('') || '<tr><td colspan="4">Nenhum lançamento no ano.</td></tr>'}</tbody>
-        ${meses.length ? `<tfoot><tr><td>Total</td><td>${inteiro(T.ent)}</td><td>${inteiro(-T.sai, true)}</td><td class="${clsValor(T.saldo)}">${inteiro(T.saldo, true)}</td></tr></tfoot>` : ''}</table></details>
-      <p class="nota">Em R$, sem centavos. Fluxo líquido: entradas menos saídas.${meses.some(x => x.parcial) ? ' * mês em curso, até hoje.' : ''}</p>
+        <tbody>${meses.map(x => `<tr><td>${NOMES_MES[Number(x.m.slice(5)) - 1]}${x.parcial ? '*' : ''}</td><td>${ver(x.m, 'entradas', inteiro(x.ent), x.ent)}</td><td>${ver(x.m, 'saidas', inteiro(-x.sai, true), x.sai)}</td><td class="${clsValor(x.saldo)}">${ver(x.m, 'todos', inteiro(x.saldo, true), x.ent || x.sai)}</td></tr>`).join('') || '<tr><td colspan="4">Nenhum lançamento no ano.</td></tr>'}</tbody>
+        ${meses.length ? `<tfoot><tr><td>Total</td><td>${ver(ano, 'entradas', inteiro(T.ent), T.ent)}</td><td>${ver(ano, 'saidas', inteiro(-T.sai, true), T.sai)}</td><td class="${clsValor(T.saldo)}">${inteiro(T.saldo, true)}</td></tr></tfoot>` : ''}</table></details>
+      <p class="nota">Em R$, sem centavos. Fluxo líquido: entradas menos saídas. Toque num mês do gráfico ou num valor da tabela para ver os lançamentos.${meses.some(x => x.parcial) ? ' * mês em curso, até hoje.' : ''}</p>
     </section>
 
     ${serieP.length ? `<section class="card meia db-par">
@@ -1071,16 +1073,16 @@ function renderDashboard() {
     <div class="meia db-par db-coluna">
       ${entCat.length ? `<section class="card">
       <div class="sec-linha"><h2 class="sec">De onde vieram os ganhos</h2><span class="nota sec-tot">${moeda(T.ent)}</span></div>
-      ${barrasCat(entCat, 'db-fill-ent')}
-      <p class="nota">Entradas de ${ano} por categoria${corrente ? ', até hoje' : ''}, com a parte de cada uma no total.</p>
+      ${barrasCat(entCat, 'db-fill-ent', 'entradas', ano)}
+      <p class="nota">Entradas de ${ano} por categoria${corrente ? ', até hoje' : ''}, com a parte de cada uma no total. Toque numa categoria para ver os lançamentos.</p>
     </section>` : ''}
       <div class="db-isolados">${kpisB.map(kpiIsolado).join('')}</div>
     </div>
 
     ${saiCat.length ? `<section class="card meia db-par">
       <div class="sec-linha"><h2 class="sec">Para onde foi o dinheiro no ano</h2><span class="nota sec-tot">${moeda(-arred(saiCat.reduce((s2, [, v]) => s2 + v, 0)))}</span></div>
-      ${barrasCat(saiCat, 'db-fill-sai')}
-      <p class="nota">Saídas de ${ano} por categoria${corrente ? ', até hoje' : ''}. Inclui o que foi aplicado em Investimentos.</p>
+      ${barrasCat(saiCat, 'db-fill-sai', 'saidas', ano)}
+      <p class="nota">Saídas de ${ano} por categoria${corrente ? ', até hoje' : ''}. Inclui o que foi aplicado em Investimentos. Toque numa categoria para ver os lançamentos.</p>
     </section>` : ''}
 
     <section class="card db-503020">
@@ -1122,6 +1124,7 @@ function renderDashboard() {
       rotulos: meses.map(x => NOMES_MES[Number(x.m.slice(5)) - 1]),
       series: [{ nome: 'Entradas', cls: 'pos', valores: meses.map(x => x.ent) }, { nome: 'Saídas', cls: 'neg', valores: meses.map(x => x.sai) }],
       parcial: meses.map(x => x.parcial), animar: anim, aria: `Entradas e saídas de cada mês de ${ano}`,
+      clique: (i, j) => verRecorte({ per: meses[i].m, tipo: ['entradas', 'saidas'][j] || 'todos' }),
       tip: i => { const x = meses[i]; return `<b>${esc(nomeMes(x.m))}</b>${x.parcial ? ' · até hoje' : ''}<br>Entradas <span class="pos">${moeda(x.ent)}</span> · saídas <span class="neg">${moeda(x.sai)}</span><br>Fluxo líquido <span class="${clsValor(x.saldo)}">${moedaSinal(x.saldo)}</span>`; },
     });
     const g3 = $('#dbGrafPoup');
@@ -2067,8 +2070,69 @@ function buscaForaHTML() {
   return `<div class="busca-fora"><p class="nota">"${esc(q)}" aparece em:</p><div class="chips">${aqui ? `<button class="chip" data-acao="busca-todos">${esc(nomeMes(st.mes))}, sem o filtro (${numero(aqui)})</button>` : ''}${meses.slice(0, 6).map(([m, n]) => `<button class="chip" data-acao="ir-mes" data-mes="${m}">${esc(nomeMes(m))} (${numero(n)})</button>`).join('')}</div>${meses.length > 6 ? `<p class="nota">e em mais ${numero(meses.length - 6)} ${meses.length === 7 ? 'mês' : 'meses'}.</p>` : ''}</div>`;
 }
 
+/**
+ * Recorte aberto pelo Dashboard: um mês ou o ano inteiro, entradas ou saídas, uma ou mais categorias.
+ * Usa as mesmas contas do Dashboard (até hoje; por mês, sem as transferências entre contas próprias), para o total bater.
+ * Deixa de valer quando a pessoa escolhe outro filtro.
+ */
+function recorte() {
+  const r = st.recorte;
+  if (r && (st.filtro !== r.tipo || st.filtroCat || st.filtroDia || st.cartao || st.contaDin)) st.recorte = null;
+  if (st.recorte?.per.length === 7) st.recorte.per = st.mes; // trocou de mês com o filtro ligado: o filtro acompanha
+  return st.recorte || null;
+}
+/** Sai do recorte e devolve o mês e o filtro de antes. O mês que a pessoa escolheu nas setas, com o filtro ligado, fica. */
+function sairRecorte() {
+  const a = recorte()?.antes;
+  st.recorte = null;
+  if (!a) return;
+  if (st.mes === a.aberto) st.mes = a.mes;
+  Object.assign(st, a.filtros);
+}
+function verRecorte({ per, tipo, cats = null }) {
+  st.dashY = scrollY;
+  const { filtro, filtroCat, filtroDia, cartao, contaDin } = st;
+  st.recorte = { per, tipo, cats, ano: per.length === 4 ? per : '', antes: { mes: st.mes, aberto: per.length === 7 ? per : st.mes, filtros: { filtro, filtroCat, filtroDia, cartao, contaDin } } };
+  st.filtro = tipo; st.filtroCat = ''; st.filtroDia = ''; st.busca = ''; st.cartao = ''; st.contaDin = ''; st.sel.clear();
+  if (per.length === 7) st.mes = per;
+  irPara('lancamentos');
+}
+function doRecorte(r) {
+  const hoje = hojeISO();
+  return st.tx.filter(t => t.data.startsWith(r.per) && (t.data <= hoje || r.per > hoje.slice(0, r.per.length))
+    && (r.tipo === 'todos' || contaNasSaidas(t) === (r.tipo === 'saidas'))
+    && (r.cats ? r.cats.includes(t.categoria || 'Outros') : !ehEntreContas(t)))
+    .sort((a, b) => b.data.localeCompare(a.data) || String(b.criado_em || '').localeCompare(String(a.criado_em || '')));
+}
+/** Meses do ano em que o recorte tem lançamentos (e o que está aberto), do mais novo para o mais antigo. */
+const mesesDoRecorte = r => [...new Set([...doRecorte({ ...r, per: r.ano }).map(t => t.data.slice(0, 7)), ...(r.per.length === 7 ? [r.per] : [])])].sort().reverse();
+function periodoRecorte(per) {
+  const r = recorte();
+  if (!r) return;
+  r.per = per; st.sel.clear();
+  st.mes = per.length === 7 ? per : r.antes.mes;
+  r.antes.aberto = st.mes;
+  render();
+}
+function recorteHTML(r) {
+  const soma = x => arred(x.reduce((s, t) => s + t.valor, 0));
+  const l = doRecorte(r), tot = soma(l);
+  const oque = { entradas: 'Entradas', saidas: 'Saídas', todos: 'Entradas e saídas' }[r.tipo];
+  const quando = r.per.length === 4 ? r.per : nomeMes(r.per);
+  return `<section class="rec" aria-label="Filtro do Dashboard">
+      <div class="rec-topo"><button class="link" data-acao="rec-voltar">‹ Voltar ao Dashboard Anual</button><button class="link" data-acao="rec-limpar">Tirar filtro ×</button></div>
+      <div class="rec-corpo"><div><p class="rec-tit">${esc(r.cats?.length === 1 ? r.cats[0] : r.cats ? `Outras categorias (${numero(r.cats.length)})` : oque)}</p>
+        <p class="nota">${r.cats ? `${oque} de ` : ''}${esc(quando)}${r.per === hojeISO().slice(0, r.per.length) ? ', até hoje' : ''} · ${numero(l.length)} ${l.length === 1 ? 'lançamento' : 'lançamentos'}</p></div>
+        <b class="rec-val ${clsValor(tot)}">${moedaSinal(tot)}</b></div>
+      ${r.cats?.length > 1 ? `<p class="nota rec-cats">${esc(r.cats.join(', '))}</p>` : ''}
+      ${r.ano ? `<label class="campo rec-per"><span>Período</span><select data-rec-per aria-label="Período do filtro">${[r.ano, ...mesesDoRecorte(r)].map(p => `<option value="${p}" ${p === r.per ? 'selected' : ''}>${p === r.ano ? `Ano de ${p}` : esc(nomeMes(p))}</option>`).join('')}</select></label>` : ''}
+      ${r.cats ? '' : `<div class="rec-tipos" role="group" aria-label="O que mostrar">${[['todos', 'Tudo'], ['entradas', 'Entradas'], ['saidas', 'Saídas']].map(([k, n]) => `<button class="rec-tipo ${r.tipo === k ? 'on' : ''}" data-acao="rec-tipo" data-tipo="${k}" aria-pressed="${r.tipo === k}"><span>${n}</span><b>${moedaSinal(soma(doRecorte({ ...r, tipo: k })))}</b></button>`).join('')}</div>`}
+    </section>`;
+}
+
 function filtrados() {
   const q = st.busca.trim();
+  if (recorte()) return doRecorte(st.recorte).filter(t => combinaBusca(t, q));
   if (st.filtro === 'importacao') {
     // com um arquivo escolhido: os lançamentos dele, de todos os meses (com as parcelas que agendou);
     // sem escolha: os lançamentos do mês que vieram de alguma importação. Sempre em ordem cronológica.
@@ -2113,16 +2177,18 @@ function renderLancamentos() {
   else if (st.filtro === 'importacao') st.filtro = 'todos';
   const ui = st.filtro === 'importacao' ? importacaoSel() : null;
   // cartões e contas ficam juntos num quadro de destaque, igual nos três filtros
-  const destaque = (st.filtro === 'credito' ? cartoesHTML() : st.filtro === 'dinheiro' ? notasHTML() : st.filtro === 'todos' ? resumoTodosHTML() : '').trim();
+  const rec = recorte();
+  const destaque = rec ? '' : (st.filtro === 'credito' ? cartoesHTML() : st.filtro === 'dinheiro' ? notasHTML() : st.filtro === 'todos' ? resumoTodosHTML() : '').trim();
   const nDup = duplicadosDoMes().length;
   if (nDup || st.filtro === 'duplicados') fs.push(['duplicados', `Duplicados${nDup ? ` (${numero(nDup)})` : ''}`]);
   $('#view').innerHTML = `
-    ${nDup && st.filtro !== 'duplicados' ? `<div class="alerta alerta-lim dup-aviso"><span><b>${numero(nDup)} ${nDup === 1 ? 'possível compra em duplicidade' : 'possíveis compras em duplicidade'}</b> em ${esc(nomeMes(st.mes))}: mesmo valor e mesmo lugar em datas próximas, ou a mesma parcela lançada duas vezes. <button class="link" data-acao="filtro" data-f="duplicados">Revisar</button></span></div>` : ''}
-    ${estornosHTML()}
+    ${rec ? recorteHTML(rec) : ''}
+    ${!rec && nDup && st.filtro !== 'duplicados' ? `<div class="alerta alerta-lim dup-aviso"><span><b>${numero(nDup)} ${nDup === 1 ? 'possível compra em duplicidade' : 'possíveis compras em duplicidade'}</b> em ${esc(nomeMes(st.mes))}: mesmo valor e mesmo lugar em datas próximas, ou a mesma parcela lançada duas vezes. <button class="link" data-acao="filtro" data-f="duplicados">Revisar</button></span></div>` : ''}
+    ${rec ? '' : estornosHTML()}
     <div class="lanc-topo"><button class="btn btn-peq btn-prim" data-acao="importar-arquivo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Importar arquivo (PDF, CSV ou OFX)</button></div>
     <div class="busca"><input type="search" id="busca" placeholder="Buscar descrição, categoria, valor…" value="${esc(st.busca)}" aria-label="Buscar"></div>
     <div class="filtros" role="group" aria-label="Filtro">
-      ${fs.map(([k, n]) => `<button class="chip ${st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
+      ${fs.map(([k, n]) => `<button class="chip ${!rec && st.filtro === k ? 'on' : ''}" data-acao="filtro" data-f="${k}">${n}</button>`).join('')}
       ${st.filtroCat ? `<button class="chip on" data-acao="limpar-cat" aria-label="Remover filtro de categoria">${esc(st.filtroCat)} ×</button>` : ''}
       ${diaFiltrado() ? `<button class="chip on" data-acao="limpar-dia" aria-label="Remover filtro do dia">Gastos de ${esc(dataCurta(st.filtroDia))} ×</button>` : ''}
     </div>
@@ -2175,7 +2241,7 @@ function renderLista() {
   for (const id of st.sel) if (!visiveis.has(id)) st.sel.delete(id);
   const grupos = new Map();
   const hoje = hojeISO();
-  const modoDup = st.filtro === 'duplicados';
+  const modoDup = st.filtro === 'duplicados', recAno = recorte()?.per.length === 4;
   // filtro por importação junta meses: o cabeçalho do dia leva o ano quando não é o atual
   const comAno = d => st.filtro === 'importacao' && d.slice(0, 4) !== hoje.slice(0, 4) ? ` de ${d.slice(0, 4)}` : '';
   const dupGrupos = modoDup ? duplicadosDoMes() : [];
@@ -2196,10 +2262,11 @@ function renderLista() {
     </div>
     <p class="nota" style="margin:0 4px 12px">${numero(l.length)} ${l.length === 1 ? 'lançamento' : 'lançamentos'} · entradas <span class="pos">${moeda(ent)}</span> · saídas <span class="neg">${moeda(sai)}</span></p>
     ${modoDup ? `<p class="nota dup-nota">Cada grupo junta lançamentos que parecem a mesma compra. Marque os repetidos e toque em Excluir, ou diga que não é duplicidade para o grupo não aparecer mais.</p>` : ''}
-    ${[...grupos.entries()].map(([dia, ts]) => {
+    ${[...grupos.entries()].map(([dia, ts], i, gs) => {
       const tot = ts.reduce((s, t) => s + t.valor, 0);
+      const mesNovo = recAno && dia.slice(0, 7) !== gs[i - 1]?.[0].slice(0, 7) ? l.filter(t => t.data.startsWith(dia.slice(0, 7))) : null;
       const g = modoDup ? dupGrupos[Number(dia.slice(3))] : null;
-      return `<div class="dia ${g ? `dup-grupo dup-${g.nivel}` : ''}">
+      return `${mesNovo ? `<h2 class="rec-mes"><span>${esc(nomeMes(dia.slice(0, 7)))}</span><span class="mono">${moedaSinal(arred(mesNovo.reduce((s, t) => s + t.valor, 0)))}</span></h2>` : ''}<div class="dia ${g ? `dup-grupo dup-${g.nivel}` : ''}">
         ${g ? `<div class="dia-cab dup-cab"><label class="sel-dia"><input type="checkbox" data-sel-dia="${dia}" ${marcaTodos(ts.map(t => t.id))} aria-label="Selecionar este grupo"><span>${g.nivel === 'alta' ? 'Duplicidade provável' : 'Possível duplicidade'}: ${esc(g.motivo)}</span></label>
           <span class="dup-acoes"><button class="link" data-acao="dup-repetidos" data-g="${dia.slice(3)}">Marcar repetidos</button><button class="link" data-acao="dup-ignorar" data-g="${dia.slice(3)}">Não é duplicidade</button></span></div>`
         : `<div class="dia-cab"><label class="sel-dia"><input type="checkbox" data-sel-dia="${dia}" ${marcaTodos(ts.map(t => t.id))} aria-label="Selecionar os lançamentos de ${esc(dataLonga(dia))}"><span>${esc(dataLonga(dia) + comAno(dia))}</span></label><span class="mono ${clsValor(tot)}">${moedaSinal(tot)}</span></div>`}
@@ -3476,8 +3543,8 @@ const acoes = {
     await salvarPatrimonio(itens, n ? `${numero(n)} ${n === 1 ? 'saldo salvo' : 'saldos salvos'} em ${nomeMes(st.mes)}` : 'Nada alterado');
     window.scrollTo({ top: 0 });
   },
-  'busca-todos': () => { st.filtro = 'todos'; st.filtroCat = ''; st.cartao = ''; st.contaDin = ''; render(); },
-  'ir-mes': b => { st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
+  'busca-todos': () => { st.recorte = null; st.filtro = 'todos'; st.filtroCat = ''; st.cartao = ''; st.contaDin = ''; render(); },
+  'ir-mes': b => { if (recorte()) { st.recorte = null; st.filtro = 'todos'; } st.mes = b.dataset.mes; render(); window.scrollTo({ top: 0 }); },
   'ver-agendados': () => { st.filtro = 'agendados'; st.filtroCat = ''; irPara('lancamentos'); },
   'pz-outras': b => {
     const r = document.getElementById(b.dataset.alvo);
@@ -3552,7 +3619,11 @@ const acoes = {
   'limpar-cat': () => { st.filtroCat = ''; renderLancamentos(); },
   'dash-ano': b => { st.anoDash = Number(b.dataset.ano); renderDashboard(); },
   'dash-padrao': async () => { st.prefs.regra503020 = normalizarRegra(null); await salvarPrefs(); renderDashboard(); toast('Regra 50/30/20 de volta ao padrão'); },
-  filtro: b => { st.filtro = b.dataset.f; st.filtroDia = ''; st.cartao = ''; st.contaDin = ''; renderLancamentos(); },
+  'dash-ver': b => verRecorte({ per: b.dataset.per, tipo: b.dataset.tipo, cats: b.dataset.cats ? JSON.parse(b.dataset.cats) : null }),
+  'rec-voltar': () => { const y = st.dashY || 0; sairRecorte(); irPara('dashboard'); window.scrollTo({ top: y }); },
+  'rec-limpar': () => { st.recorte = null; st.filtro = 'todos'; render(); },
+  'rec-tipo': b => { st.recorte.tipo = st.filtro = b.dataset.tipo; renderLancamentos(); },
+  filtro: b => { const era = recorte(); st.recorte = null; if (era) setTimeout(render); st.filtro = b.dataset.f; st.filtroDia = ''; st.cartao = ''; st.contaDin = ''; renderLancamentos(); },
   'cartao-novo': async () => {
     const c = await pedirCartao();
     if (!c) return;
@@ -4617,7 +4688,7 @@ function iniciar() {
   const h = location.hash.slice(1);
   if (ABAS.includes(h)) st.aba = h;
 
-  document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => irPara(b.dataset.aba)));
+  document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => { sairRecorte(); irPara(b.dataset.aba); }));
   $('#mesAnt').addEventListener('click', () => { st.mes = somarMes(st.mes, -1); render(); });
   $('#mesProx').addEventListener('click', () => { st.mes = somarMes(st.mes, 1); render(); });
   $('#modoChip').addEventListener('click', () => irPara('ajustes'));
@@ -4761,6 +4832,7 @@ function iniciar() {
     else if (c.dataset.sel !== undefined) marcarSel([c.dataset.sel], c.checked);
     else if (c.dataset.selDia !== undefined) marcarSel([...c.closest('.dia').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
     else if (c.dataset.selTodos !== undefined) marcarSel([...$('#lista').querySelectorAll('[data-sel]')].map(x => x.dataset.sel), c.checked);
+    else if (c.dataset.recPer !== undefined) periodoRecorte(c.value);
     else if (c.dataset.impSel !== undefined) {
       // escolher um arquivo de outro mês leva para o mês das despesas dele, para o cabeçalho bater com a lista
       const x = importacoesVivas().find(i => i.id === c.value);

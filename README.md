@@ -4,10 +4,10 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 
 - **Primeiros passos**: no primeiro uso (app vazio, neste aparelho), uma tela de boas-vindas mostra três passos com
   botão para cada um: guardar na nuvem (leva ao cadastro em Ajustes), lançar a primeira despesa e importar a primeira
-  fatura. Depois, o Painel mostra um cartão com o progresso até os três estarem feitos ou você dispensar; dá para rever
+  fatura. Depois, o Dashboard Mensal mostra um cartão com o progresso até os três estarem feitos ou você dispensar; dá para rever
   em Ajustes. Quem já tem dados não vê a tela.
 - **Seu nome no app**: na tela de boas-vindas (ou em Ajustes, no quadro "Você"), diga como quer ser chamado. O nome
-  aparece nas instruções, nos avisos, nas confirmações e no Painel ("Ana, sua vida financeira em…").
+  aparece nas instruções, nos avisos, nas confirmações e no Dashboard Mensal ("Ana, sua vida financeira em…").
 - **Lançamento manual** de entradas e saídas, com categoria, conta/cartão e data.
 - **Repetir no próximo mês**: na aba Lançamentos, marque um ou mais lançamentos e toque em Repetir, ou abra um
   lançamento e toque em "Repetir no próximo mês". A cópia entra no mesmo dia do mês seguinte. O que já está lá (mesma
@@ -35,7 +35,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   campo "Titular das contas" para conferir ou digitar. Linha com o primeiro nome seguido de outra parte do nome
   ("PEDRO SILVA", "Pedro Augusto Silva De") leva a etiqueta "mesma titularidade" e, no extrato, vem desmarcada: é
   mostrada, mas não é lançada. Vale também quando o banco escreve "mesma titularidade" ou "contas próprias"; parentes com o mesmo sobrenome e outro primeiro nome não entram. Resumo e
-  Dashboard deixam os que já estavam no app (em Transferências) fora de entradas, saídas e taxa de poupança, e o Dashboard diz quanto ficou de fora.
+  Dashboard Anual deixam os que já estavam no app (em Transferências) fora de entradas, saídas e taxa de poupança, e o Dashboard Anual diz quanto ficou de fora.
   Trocar a categoria de um deles para outra faz ele voltar a contar. Os nomes ficam nas preferências (`titulares`).
 - **O que o extrato lança**: só entradas e saídas. Linhas de saldo (anterior, do dia, "SDO", "S A L D O") são ignoradas em
   PDF, OFX e CSV; pagamento de fatura vem desmarcado. Boleto pago a um banco é tratado como fatura quando o valor é o
@@ -124,18 +124,21 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Lançar por foto ou print**: no formulário de lançamento, tire uma foto do cupom ou comprovante, ou escolha o
   print de uma notificação do banco. O texto é lido no próprio aparelho (Tesseract, em `vendor/tesseract`) e os
   campos são preenchidos para você conferir e salvar.
-- **Painel** (Painel financeiro e Resumo mensal numa aba só): indicadores do mês (taxa de poupança, orçamento usado,
+- **Dashboard Mensal** (antes, Painel financeiro e Resumo mensal): indicadores do mês (taxa de poupança, orçamento usado,
   reserva, endividamento…), o Consultor financeiro, o resumo do mês (saldo, entradas, saídas, comparação com o mês
   anterior, saldo dia a dia e gastos por categoria) e as análises do mês e do ano (calendário com o saldo de cada dia,
   gráficos de entradas e saídas, poupança, patrimônio e compromissos futuros). O **Ritmo dos gastos** compara o mês
-  com o anterior até o mesmo dia, e o calendário **Gastos por dia** abre os lançamentos do dia tocado. Links antigos para o Resumo abrem o Painel.
-- **Dashboard**: o ano inteiro numa tela, com filtro de ano (o atual e os anos com lançamentos).
+  com o anterior até o mesmo dia, e o calendário **Gastos por dia** abre os lançamentos do dia tocado. Links antigos para o Resumo abrem o Dashboard Mensal.
+- **Do Dashboard Anual para os lançamentos**: tocar num mês do Balanço mês a mês (no gráfico ou na tabela) ou numa categoria de
+  ganhos ou saídas abre a aba Lançamentos já filtrada, com o mesmo total. No balanço do mês, o quadro mostra sempre o fluxo, as
+  entradas e as saídas; na categoria, dá para ver o ano ou um mês. Voltar ao Dashboard Anual devolve o mês e o filtro de antes.
+- **Dashboard Anual**: o ano inteiro numa tela, com filtro de ano (o atual e os anos com lançamentos).
   - Totais e médias por mês: entradas, saídas, saldo atual consolidado (contas + investimentos do Patrimônio, último
     valor informado até o fim do período), balanço mensal (fluxo líquido médio e do ano), taxa de poupança, gasto médio
     por dia (sem investimentos), orçamento usado e compras no crédito (% das saídas). O ano corrente vai até hoje, sem o
     agendado; as médias contam a partir do primeiro mês com lançamento.
   - *Meta de poupança*: definida no gráfico Taxa de poupança (número inteiro de 1 a 100%; o padrão é 20%). A linha tracejada
-    é a meta; os indicadores do Dashboard e do Painel só mostram o valor e usam a meta na bolinha de estado. Fica salva
+    é a meta; os indicadores dos dois Dashboards só mostram o valor e usam a meta na bolinha de estado. Fica salva
     nas preferências, vai no backup e é separada das metas da regra 50/30/20.
   - *Burn rate*: entradas (linha verde) e saídas (linha vermelha) acumuladas mês a mês no mesmo gráfico; a distância
     entre elas é o que sobrou. Meses que faltam no ano corrente aparecem tracejados, estimados pela média dos meses
@@ -147,7 +150,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
     ficam fora, e dá para tirar qualquer categoria da regra ou voltar ao padrão. A análise fica sempre à vista; a
     tabela das despesas por categoria, para classificar cada uma, abre no botão "Classificar despesas por categoria".
     Impostos e contribuições (IRRF, INSS, tributos) entram em Necessidades por padrão.
-- **Consultor financeiro** (no Painel), com as regras de previsão de caixa:
+- **Consultor financeiro** (no Dashboard Mensal), com as regras de previsão de caixa:
   - *Como o mês deve fechar*: previsão por item, nunca por categoria: o que já aconteceu, o agendado (parcelas,
     repetições), as contas que se repetem e ainda não vieram (mesma descrição em 2 dos 3 últimos meses fechados, com
     até 4 dias de diferença; valor normal, no dia delas) e o dia a dia em dinheiro, débito e Pix esticado pelo ritmo
