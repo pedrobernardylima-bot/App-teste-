@@ -200,6 +200,14 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)
   e quantos meses de gastos a reserva de emergência cobre. Fica salvo junto das preferências: na nuvem, não precisa
   rodar nada novo no Supabase.
+- **Investimentos vencidos**: no dia seguinte ao vencimento, o app avisa ao abrir e pergunta quanto foi recebido e para onde foi o
+  dinheiro (uma conta cadastrada, uma nova ou outro investimento). O valor entra no saldo do destino, sem virar receita; quando o
+  saldo informado é do dia do vencimento ou de depois, a soma vem desmarcada (o banco já incluiu). O investimento vai para o
+  **Histórico de investimentos**, só para consulta: não soma em nenhum total do mês do vencimento em diante, e os meses anteriores
+  não mudam. Na ficha dá para informar o valor final, ver o ganho, corrigir o vencimento (data futura traz de volta) ou excluir.
+- **Aportes e resgates**: ao registrar um num investimento, o app soma ou desconta do saldo e mostra a conta; a rentabilidade passa
+  a contar aquele dinheiro a partir da data dele. O que é de antes do dia do saldo informado vem desmarcado (o banco já incluiu).
+  Apagar ou corrigir um aporte somado acerta o saldo; informar um saldo novo encerra a soma.
 - **Consultor de investimentos** (aba Patrimônio, botão **Consultor**, que mostra quantas sugestões há): compara cada investimento com o CDI, a poupança e a inflação do mesmo
   período, dá sugestões por regras fixas e projeta CDB, LCI/LCA, Tesouro e poupança já com imposto. Para comparar, informe
   em cada investimento o valor inicial, a data de início, os aportes e resgates e o saldo.

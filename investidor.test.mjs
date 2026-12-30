@@ -105,12 +105,12 @@ test('sugestões', () => {
   const de = id => s.filter(x => x.itemId === id).map(x => `${x.id}:${x.nivel}`);
   assert.deepEqual(de('ruim'), ['rendePouco:crit']); assert.deepEqual(de('preso'), ['rendePouco:lim']);
   assert.deepEqual(de('lci'), []); // isenta: 85% equivale a mais de 100% com imposto
-  assert.deepEqual(de('errado'), ['conferir:lim']); assert.deepEqual(de('venceu'), ['vencido:crit']); assert.deepEqual(de('pre'), []);
+  assert.deepEqual(de('errado'), ['conferir:lim']); assert.deepEqual(de('venceu'), []); /* vencido fica só no histórico */ assert.deepEqual(de('pre'), []);
   assert.ok(s.find(x => x.id === 'fgc').nome === 'Banco Z' && s.find(x => x.id === 'poupanca').dif > 200 && s.find(x => x.id === 'reservaFalta').nivel === 'crit');
   assert.ok(s.some(x => x.id === 'lciPrazo'));
   assert.ok(!sugerir(as, tx, { hoje: '2027-01-02', m: M, itens: lista }).some(x => x.id === 'lciPrazo'));
   assert.deepEqual(s.map(x => x.nivel), [...s].map(x => x.nivel).sort((a, b) => ['crit', 'lim', 'ok'].indexOf(a) - ['crit', 'lim', 'ok'].indexOf(b)));
-  assert.equal(analisarCarteira(as).n, 7);
+  assert.equal(analisarCarteira(as).n, 6);
 });
 
 test('aportes nos números que já existiam e campos novos preservados', () => {

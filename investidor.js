@@ -115,7 +115,7 @@ export function dadosQueFaltam(item, m) {
  * @returns null sem saldo; { item, motivo } quando não dá para comparar; senão os números.
  */
 export function analisar(item, m, hoje, tx) {
-  const v = item.grupo === 'investimento' ? valorNoMes(item, m) : null;
+  const v = item.grupo === 'investimento' ? valorNoMes(item, m, hoje) : null;
   if (!v || v.valor <= 0) return null;
   const imposto = item.imposto || impostoPadrao(item.classe, item.nome);
   const base = { item, valor: v.valor, imposto, variavel: RENDA_VARIAVEL.has(item.classe), falta: dadosQueFaltam(item, m) };
@@ -199,7 +199,6 @@ export function sugerir(as, tx, ctx) {
   for (const a of l) {
     const { item } = a, x = { itemId: item.id, nome: item.nome };
     const ateFim = item.fim ? dia(item.fim) - dia(hoje) : null;
-    if (ateFim !== null && ateFim < 0) { add('vencido', 'crit', { ...x, valor: a.valor, data: item.fim }); continue; }
     if (ateFim !== null && ateFim <= 60) add('vence', 'lim', { ...x, valor: a.valor, data: item.fim, dias: ateFim });
     if (a.motivo || a.variavel || a.dias < 60) continue;
     // saldo e contrato não batem: melhor conferir os dados do que tirar conclusão

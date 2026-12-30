@@ -614,7 +614,6 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .venc{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;border:0;background:none;text-align:left;
   padding:10px 0;border-top:1px solid var(--line2);font:inherit;color:inherit}
 .venc-nome{font-weight:600;font-size:14px;min-width:0}
-.venc-ja .venc-nome .nota{color:var(--amb);font-weight:600}
 .pat-ganho{display:block;font-family:var(--b);font-size:11.5px;font-weight:600;margin-top:2px}
 .pat-ganho.pat-am{font-weight:500;margin-top:0;opacity:.85}
 
@@ -1077,9 +1076,10 @@ kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-b
   .inv-taxas{grid-template-columns:1fr 1fr}
   .inv-taxas>div:nth-child(3){border-left:0}
   .inv-taxas>div:nth-child(n+3){border-top:1px solid var(--line2)}
-  .aporte{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 32px}
-  .aporte [data-ap=valor]{grid-column:1/3;grid-row:2}
-  .aporte [data-ap=tirar]{grid-column:3;grid-row:1/3}
+  .aporte{grid-template-columns:minmax(0,1fr) 40px}
+  .aporte [data-ap=tirar]{grid-column:2;grid-row:1;width:40px;height:40px}
+  .aporte [data-ap=data],.aporte [data-ap=valor],.aporte .aporte-soma{grid-column:1/-1}
+  .aporte+.aporte{border-top:1px solid var(--line2);padding-top:10px}
   .aporte input,.aporte select{font-size:16px}
 }
 
@@ -1202,6 +1202,28 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
 .rec-mes{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:22px 4px 8px;padding-bottom:6px;border-bottom:1px solid var(--line);font-size:15px}
 .dup-acoes .btn{margin-right:4px}
 .imp-juntar{align-items:flex-start} .imp-juntar b{font-weight:600}
+/* no iPhone o campo de data tem largura própria e saía da grade */
+.aporte input[type=date]{-webkit-appearance:none;appearance:none;box-sizing:border-box;min-height:42px;max-width:100%}
+.aporte-soma{grid-column:1/-1;display:flex;gap:7px;align-items:flex-start;font-size:13px;color:var(--muted);padding:2px 0 4px}
+.aporte-soma[hidden]{display:none} .aporte .aporte-soma input{width:auto;margin:2px 0 0;padding:0;flex:none}
+.aporte-soma:has(input:checked){color:var(--fg)}
+.pat-conta{font-weight:600;font-size:13.5px;color:var(--fg);margin:0 0 10px;padding:8px 10px;border-radius:10px;background:var(--line2)} .pat-conta.neg{color:var(--neg)}
+
+/* ---------- investimentos vencidos ---------- */
+.vc-ops{border:0;padding:0;margin:0 0 12px;min-width:0} .vc-ops legend{font-size:12.5px;font-weight:600;color:var(--muted);padding:0;margin-bottom:8px}
+.vc-op{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;margin-bottom:8px;cursor:pointer}
+.vc-op:has(input:checked){border-color:var(--acc-t);box-shadow:inset 0 0 0 1px var(--acc-t)} .vc-op:has(input:focus-visible){outline:2px solid var(--acc-t);outline-offset:2px}
+.vc-op>i{width:32px;height:32px;border-radius:10px;flex:none;background:var(--line2)} .vc-op>span{flex:1;min-width:0}
+.vc-op b{display:block;font-size:14.5px;font-weight:600;overflow-wrap:anywhere} .vc-op small{font-size:12.5px;color:var(--muted)}
+.vc-op input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--acc-t)}
+.vc-soma{margin-bottom:8px} .vc-soma input{margin:2px 0 0;flex:none}
+#vcGanho{margin-bottom:12px} .vc-ok{width:100%} .vc-falta{opacity:.5}
+.vc-pe{text-align:center;margin:12px 0 0} .vc-pe .link{padding:8px} .vc-pe2{display:flex;justify-content:space-between}
+.vc-arq{margin:0 0 6px;font-size:13px;color:var(--muted)} .vc-arq .etq{margin-left:0}
+.vc-res{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 6px} .vc-res div{background:var(--line2);border-radius:12px;padding:10px 12px;font-size:12px;color:var(--muted);min-width:0}
+.vc-res b{display:block;font-size:16px;color:var(--fg);margin-top:2px} .vc-res b.pos{color:var(--pos)} .vc-res b.neg{color:var(--neg)}
+.pat-hist .item-ic{background:var(--line2);color:var(--muted)}
+
 /* ---------- conta corrente ---------- */
 .cc-sub{margin:2px 0 0}
 .cc-faixa{display:flex;gap:2px;height:14px;border-radius:99px;overflow:hidden;margin:14px 0 8px}

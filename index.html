@@ -240,6 +240,10 @@
     <form id="formExtConta" method="dialog" novalidate></form>
   </dialog>
 
+  <dialog id="dlgVenc" class="sheet" aria-labelledby="vcTitulo">
+    <form id="formVenc" method="dialog" novalidate></form>
+  </dialog>
+
   <dialog id="dlgPat" class="sheet" aria-labelledby="patTitulo">
     <form id="formPat" method="dialog" novalidate>
       <div class="sheet-cab">
@@ -278,9 +282,10 @@
         </div>
         <p class="tx-origem" style="margin-top:-6px">Deixe o vencimento em branco se não tiver (ações, fundos, poupança).</p>
         <label class="campo"><span>Valor inicial investido (R$)</span><input name="aplicado" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
-        <p class="tx-origem" style="margin-top:-6px">Só a primeira aplicação, na data de início. O que entrou ou saiu depois vai em aportes e resgates.</p>
+        <p class="tx-origem" style="margin-top:-6px">Só a primeira aplicação, na data de início. O que entrou ou saiu depois vai em aportes e resgates, que o app soma ou desconta do saldo.</p>
         <fieldset class="aportes"><legend>Aportes e resgates</legend>
           <div id="patAportes"></div>
+          <p class="pat-conta" id="patConta" aria-live="polite" hidden></p>
           <button type="button" class="btn btn-peq" id="patAporteMais">＋ Adicionar aporte ou resgate</button>
         </fieldset>
         <div class="campo-linha">

@@ -72,13 +72,13 @@ test('resumo de liquidez e vencimentos', async () => {
   const it = normalizarPatrimonio({ itens: [
     { id: 'a', nome: 'Selic', grupo: 'investimento', classe: 'Tesouro Direto', liquidez: 'd1', valores: { '2026-12': 6000 } },
     { id: 'b', nome: 'CDB', grupo: 'investimento', classe: 'Renda fixa', liquidez: 'vencimento', fim: '2027-03-01', valores: { '2026-12': 3000 } },
-    { id: 'c', nome: 'LCI', grupo: 'investimento', classe: 'Renda fixa', fim: '2026-12-01', valores: { '2026-12': 1000 } },
+    { id: 'c', nome: 'LCI', grupo: 'investimento', classe: 'Renda fixa', fim: '2020-12-01', valores: { '2026-12': 1000 } },
     { id: 'd', nome: 'Longo', grupo: 'investimento', classe: 'Renda fixa', liquidez: 'vencimento', fim: '2030-01-01', valores: { '2026-12': 500 } },
     { id: 'e', nome: 'Zerado', grupo: 'investimento', classe: 'Renda fixa', fim: '2027-01-01', valores: { '2026-12': 0 } },
   ] }).itens;
-  assert.deepEqual(resumoLiquidez(it, '2026-12').map(f => [f.id, f.valor]), [['rapida', 6000], ['longa', 3500], ['sem', 1000]]);
+  assert.deepEqual(resumoLiquidez(it, '2026-12').map(f => [f.id, f.valor]), [['rapida', 6000], ['longa', 3500]]);
   const v = vencimentos(it, '2026-12-16');
-  assert.deepEqual(v.map(x => [x.item.nome, x.dias, x.vencido]), [['LCI', -15, true], ['CDB', 75, false]]);
+  assert.deepEqual(v.map(x => [x.item.nome, x.dias]), [['CDB', 75]]); // a LCI, já vencida, está no histórico
 });
 
 test('valor inicial investido: normaliza, ganho e resumo', async () => {
@@ -114,4 +114,92 @@ test('rentabilidade mensal desde o início', async () => {
   assert.ok(rentabilidadeMensal(sem, 11200, '2026-12', '2026-12-31') > 0.1);
   assert.equal(ganhoDesdeAplicacao(i, 11200).mensal, null);
   assert.ok(ganhoDesdeAplicacao(i, 9000, '2026-12', '2026-12-31').mensal < 0);
+});
+
+test('aporte entra no saldo: do dia do saldo em diante; antes, o banco já incluiu', async () => {
+  const { entraNoSaldo } = await import('./patrimonio.js');
+  assert.ok(entraNoSaldo('2026-12-20', '2026-12-20', '2026-12')); assert.ok(entraNoSaldo('2026-12-21', '2026-12-20', '2026-12'));
+  assert.ok(!entraNoSaldo('2026-12-19', '2026-12-20', '2026-12'));
+  assert.ok(entraNoSaldo('2026-12-01', '', '2026-12')); assert.ok(!entraNoSaldo('2026-11-30', '', '2026-12')); assert.ok(entraNoSaldo('2026-01-01', '', ''));
+});
+test('movimentos do mês: aporte registrado e lançamento iguais contam uma vez', async () => {
+  const { movimentosDoMes } = await import('./patrimonio.js');
+  const i = (aportes, x = {}) => ({ id: 'a', grupo: 'investimento', valores: { '2026-12': 100 }, dias: { '2026-12': '2026-12-20' }, aportes, ...x });
+  const a = (data, valor) => ({ data, valor });
+  assert.deepEqual(movimentosDoMes([i([a('2026-12-10', 500)])], '2026-12', []), { aportes: 500, resgates: 0 });
+  assert.deepEqual(movimentosDoMes([i([a('2026-12-10', 500), a('2026-12-11', -80)])], '2026-12', [-500, 80]), { aportes: 500, resgates: 80 });
+  assert.deepEqual(movimentosDoMes([i([a('2026-12-10', 300), a('2026-12-10', 200)])], '2026-12', [-500]), { aportes: 500, resgates: 0 });
+  // depois do dia do saldo, ou em item sem saldo no mês: ainda não mexeu no total
+  assert.deepEqual(movimentosDoMes([i([a('2026-12-25', 500)]), i([a('2026-12-05', 70)], { valores: { '2026-11': 9 } })], '2026-12', []), { aportes: 0, resgates: 0 });
+});
+test('saldo novo informado pela pessoa tira a marca de somado; normalizar guarda a marca', () => {
+  const it = normalizarPatrimonio({ itens: [{ id: 'a', nome: 'X', grupo: 'investimento', classe: 'Renda fixa', valores: { '2026-12': 10 }, aportes: [{ data: '2026-12-10', valor: 5, somado: '2026-12' }] }] }).itens[0];
+  assert.equal(it.aportes[0].somado, '2026-12');
+  assert.deepEqual(definirValor(it, '2026-12', 20, '2026-12-20').aportes, [{ data: '2026-12-10', valor: 5 }]);
+});
+
+// ---------- investimentos vencidos (datas passadas: não dependem do relógio)
+const vInv = (x = {}) => ({ id: 'v', nome: 'CDB Teste', grupo: 'investimento', classe: 'Renda fixa', instituicao: 'Banco Exemplo', inicio: '2023-01-10', fim: '2025-01-15', aplicado: 1000, aportes: [], dias: {}, valores: { '2024-12': 1200, '2025-01': 1210 }, ...x });
+const vCta = (x = {}) => ({ id: 'c', nome: 'Conta Teste', grupo: 'conta', classe: 'Conta corrente', dias: { '2025-01': '2025-01-10' }, valores: { '2024-12': 300, '2025-01': 400 }, ...x });
+test('vencido: conta até o mês anterior e sai do mês do vencimento em diante', async () => {
+  const { vencidoEm, ultimoValor } = await import('./patrimonio.js');
+  assert.equal(vencidoEm(vInv(), '2025-01', '2025-01-15'), false); // no dia, ainda não
+  assert.equal(vencidoEm(vInv(), '2025-01', '2025-01-16'), true);
+  assert.equal(vencidoEm(vInv(), '2024-12', '2025-01-16'), false);
+  assert.equal(resumoMes([vInv(), vCta()], '2024-12').liquido, 1500);
+  assert.equal(resumoMes([vInv(), vCta()], '2025-01').liquido, 400);
+  assert.equal(resumoMes([vInv(), vCta()], '2025-06').liquido, 400);
+  assert.deepEqual(alocacao([vInv()], '2025-01'), []);
+  assert.deepEqual(evolucao([vInv(), vCta()], '2025-01').map(x => x.investido), [1200, 0]);
+  assert.equal(ultimoValor(vInv(), '2025-03').valor, 1210);
+});
+test('vencer não vira prejuízo no rendimento do mês, nem resgate ou lucro dos outros', async () => {
+  const { movimentosDoMes } = await import('./patrimonio.js');
+  const o = vInv({ id: 'o', fim: '', valores: { '2024-12': 500, '2025-01': 505 } });
+  assert.equal(rendimentoEstimado([vInv(), o], '2025-01', 0, 0).rend, 5);
+  // o lançamento que devolveu o dinheiro (sem valor final, perto do último saldo) não conta; outro resgate, sim
+  assert.deepEqual(movimentosDoMes([vInv(), o], '2025-01', [1195, 50], '2025-02-01'), { aportes: 0, resgates: 50 });
+  // reaplicado num investimento novo: é aporte, não rendimento
+  const novo = vInv({ id: 'n', inicio: '2025-01-15', fim: '', aplicado: 1190, valores: { '2025-01': 1190 } });
+  const its = [vInv({ final: { valor: 1190, para: 'N', paraId: 'n' } }), o, novo], mv = movimentosDoMes(its, '2025-01', [1190, -1190], '2025-02-01');
+  assert.deepEqual(mv, { aportes: 1190, resgates: 0 });
+  assert.equal(rendimentoEstimado(its, '2025-01', mv.aportes, mv.resgates).rend, 5);
+});
+test('histórico: último saldo, ganho e o que falta informar', async () => {
+  const { arquivados } = await import('./patrimonio.js');
+  const [a, b, c] = arquivados([vInv({ id: '1', fim: '2025-01-13', valores: { '2024-12': 1200, '2025-01': 0 } }), vInv({ id: '2', fim: '2025-01-14', final: { valor: 1190, para: 'X', paraId: 'x' }, aportes: [{ data: '2024-05-01', valor: 100 }] }), vInv({ id: '3' }), vInv({ id: '4', fim: '2025-09-01' })], '2025-01', '2025-01-20');
+  assert.deepEqual([a.item.id, a.pendente, a.ultimo.valor, a.ganho], ['3', true, 1210, null]);
+  assert.deepEqual([b.item.id, b.pendente, b.ganho], ['2', false, 90]);
+  assert.deepEqual([c.item.id, c.pendente, c.ultimo.valor], ['1', false, 1200]); // já zerado: sem aviso
+});
+test('encerrar: soma na conta, no dia do vencimento, sem somar duas vezes', async () => {
+  const { encerrarVencido, saldoDestino } = await import('./patrimonio.js');
+  const hoje = '2025-02-03', de = (its, id) => its.find(i => i.id === id);
+  assert.equal(saldoDestino(vCta(), 1190, '2025-01-15', hoje).somar, true);
+  assert.equal(saldoDestino(vCta({ dias: { '2025-01': '2025-01-15' } }), 1190, '2025-01-15', hoje).somar, false);
+  assert.equal(saldoDestino(vCta({ valores: { '2025-02': 9 }, dias: {} }), 1190, '2025-01-15', hoje).somar, false);
+  let r = encerrarVencido([vInv(), vCta()], 'v', 1190, { tipo: 'item', id: 'c', somar: true }, hoje);
+  assert.equal(de(r, 'c').valores['2025-01'], 1590); assert.equal(de(r, 'c').dias['2025-01'], '2025-01-15'); assert.equal(de(r, 'c').valores['2024-12'], 300);
+  assert.deepEqual(de(r, 'v').final, { valor: 1190, para: 'Conta Teste', paraId: 'c' });
+  r = encerrarVencido([vInv(), vCta()], 'v', 1190, { tipo: 'item', id: 'c', somar: false }, hoje);
+  assert.equal(de(r, 'c').valores['2025-01'], 400);
+  // saldo de um mês mais novo, marcado pela pessoa: soma nele e mantém o dia
+  r = encerrarVencido([vInv(), vCta({ valores: { '2025-02': 50 }, dias: { '2025-02': '2025-02-02' } })], 'v', 1190, { tipo: 'item', id: 'c', somar: true }, hoje);
+  assert.equal(de(r, 'c').valores['2025-02'], 1240); assert.equal(de(r, 'c').dias['2025-02'], '2025-02-02');
+});
+test('encerrar: reaplicação vira aporte uma vez só; conta e investimento novos', async () => {
+  const { encerrarVencido, saldoDestino } = await import('./patrimonio.js');
+  const hoje = '2025-02-03', o = vInv({ id: 'o', fim: '', valores: { '2024-12': 500 }, aportes: [{ data: '2024-12-05', valor: 10, somado: '2024-12' }] }), de = (its, id) => its.find(i => i.id === id);
+  let r = encerrarVencido([vInv(), o], 'v', 1190, { tipo: 'item', id: 'o', somar: true }, hoje);
+  assert.equal(de(r, 'o').valores['2025-01'], 1690);
+  assert.deepEqual(de(r, 'o').aportes, [{ data: '2024-12-05', valor: 10, somado: '2024-12' }, { data: '2025-01-15', valor: 1190, somado: '2025-01' }]);
+  assert.equal(saldoDestino(de(r, 'o'), 1190, '2025-01-15', hoje).trava, 'registrado');
+  assert.equal(saldoDestino(vInv({ id: 'o', fim: '', inicio: '2025-01-16' }), 1, '2025-01-15', hoje).trava, 'comecou');
+  assert.equal(saldoDestino(vInv({ id: 'o', fim: '', aplicado: 0 }), 1, '2025-01-15', hoje).trava, 'semInicio');
+  r = normalizarPatrimonio({ itens: encerrarVencido([vInv()], 'v', 1190, { tipo: 'investimento', nome: 'Novo', id: 'n' }, hoje) }).itens;
+  assert.deepEqual([de(r, 'n').inicio, de(r, 'n').aplicado, de(r, 'n').valores], ['2025-01-15', 1190, { '2025-01': 1190 }]);
+  assert.deepEqual(de(r, 'v').final, { valor: 1190, para: 'Novo', paraId: 'n' }); // o valor final sobrevive à leitura
+  r = normalizarPatrimonio({ itens: encerrarVencido([vInv()], 'v', 1190, { tipo: 'conta', nome: 'Nova', id: 'k' }, hoje) }).itens;
+  assert.deepEqual([de(r, 'k').classe, de(r, 'k').valores], ['Conta corrente', { '2025-01': 1190 }]);
+  assert.equal(normalizarPatrimonio({ itens: [vInv({ final: { valor: null } })] }).itens[0].final, undefined);
 });

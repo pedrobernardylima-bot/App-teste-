@@ -15,7 +15,7 @@ import { CAT_TRANSF, ehMesmaTitularidade, juntarTitulares, definirTitulares, ehE
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, ehLinhaDeSaldo, ehReversaoDeCredito, pagoAoBanco, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes, numeroLivre, dataLivre } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
-  numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
+  ultimoValor, vencidoEm, arquivados, ganhoFinal, saldoDestino, encerrarVencido, movimentosDoMes, entraNoSaldo, numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
   REFERENCIAS, impostoPadrao, movimentosItem, diaDoSaldo,
 } from './patrimonio.js';
@@ -27,7 +27,7 @@ import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.56.0';
+const VERSAO = '2.58.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -164,7 +164,7 @@ async function carregar({ silencioso = false } = {}) {
   }
   st.carregou = true;
   render();
-  if (st.estado === 'ok') talvezInicio();
+  if (st.estado === 'ok') { talvezInicio(); avisarVencidos(); }
 }
 
 /** Meta de poupança em %: só se edita no gráfico Taxa de poupança (Dashboard); os indicadores apenas a mostram. */
@@ -2585,9 +2585,7 @@ function gastoMedioMensal(m) {
 
 /** Aplicações (saídas) e resgates (entradas) da categoria Investimentos no mês. */
 function movInvestimentos(m) {
-  let aportes = 0, resgates = 0;
-  for (const t of txDoMes(m)) if (t.categoria === 'Investimentos') { if (t.valor < 0) aportes -= t.valor; else resgates += t.valor; }
-  return { aportes: arred(aportes), resgates: arred(resgates) };
+  return movimentosDoMes(st.prefs.patrimonio.itens, m, txDoMes(m).filter(t => t.categoria === 'Investimentos').map(t => t.valor), hojeISO());
 }
 
 // ---- consultor de investimentos (contas em investidor.js; taxas em taxas.json, gravado todo dia útil pelo GitHub)
@@ -2649,7 +2647,6 @@ function textoSugestao(s) {
   const n = `<b>${esc(s.nome || '')}`;
   const meses = x => `${numero(x, 1)} ${x >= 0.95 && x < 1.05 ? 'mês' : 'meses'}`;
   switch (s.id) {
-    case 'vencido': return `${n} venceu em ${dataBR(s.data)}</b> com ${moeda(s.valor)}. O dinheiro costuma parar de render: reaplique e atualize o saldo.`;
     case 'vence': return `${n} vence ${s.dias === 0 ? 'hoje' : `em ${numero(s.dias)} ${s.dias === 1 ? 'dia' : 'dias'}`}</b> (${dataBR(s.data)}). Compare opções abaixo antes de renovar ${moeda(s.valor)}.`;
     case 'conferir': return `${n}: o rendimento não bate com o contratado.</b> Medi ${s.medido === null ? 'prejuízo' : `${pct1(s.medido, 0)} do CDI`} e você informou ${numero(s.contratado, s.contratado % 1 ? 1 : 0)}%. Confira o saldo e se falta algum aporte ou resgate.`;
     case 'rendePouco': return `${n} rende ${s.pct === null ? 'menos que zero' : `${pct1(s.pct, 0)} do CDI`}.</b> A 100% do CDI você teria ${moeda(s.perda)} a mais. ${s.livre
@@ -2756,9 +2753,12 @@ async function salvarPatrimonio(itens, msg) {
 
 /** Movimento da conta nos lançamentos depois do dia do saldo informado, até o fim do mês m (no máximo hoje). */
 function movDesdeSaldo(c, m) {
+  // o dinheiro de um investimento vencido, já somado ao saldo, também vem no extrato (às vezes no dia útil seguinte)
+  const finais = st.prefs.patrimonio.itens.filter(i => i.final?.paraId === c.item.id);
+  const jaSomado = t => finais.some(i => Math.abs(i.final.valor - t.valor) < 0.005 && t.data >= i.fim && diasEntre(i.fim, t.data) <= 5);
   const hoje = hojeISO(), fim = m < mesISO() ? `${m}-31` : hoje, dia = diaDoSaldo(c.item, c.mesRef, hoje);
   const ks = chavesCartao(), nomes = new Set([c.item.nome, c.item.instituicao].filter(Boolean).map(chaveConta));
-  const ts = st.tx.filter(t => t.data > dia && t.data <= fim && tipoDin(t, ks) && nomes.has(chaveConta(t.conta)));
+  const ts = st.tx.filter(t => t.data > dia && t.data <= fim && tipoDin(t, ks) && nomes.has(chaveConta(t.conta)) && !jaSomado(t));
   const ent = arred(ts.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0)), sai = arred(-ts.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0));
   return { dia, n: ts.length, ent, sai, estimado: arred(c.valor + ent - sai) };
 }
@@ -2903,18 +2903,20 @@ function renderPatrimonio() {
   if (st.patEditando && pat.itens.length) { renderPatrimonioEdicao(rasc?.valores || {}); return; }
   st.patEditando = false;
 
-  const r = resumoMes(pat.itens, m);
+  const r = resumoMes(pat.itens, m), arq = arquivados(pat.itens, m);
   if (!r.temDados) {
     const ini = primeiroMes(pat.itens);
     $('#view').innerHTML = `
       <section class="card">
         <h2 class="sec">Patrimônio e investimentos</h2>
-        ${ini ? `<p class="texto"><strong>Não há valores até ${esc(nomeMes(m))}.</strong> O primeiro registro é de ${esc(nomeMes(ini))}.</p>
+        ${arq.length ? `<p class="texto"><strong>Seus investimentos já venceram.</strong> Eles estão no histórico e não somam nos totais.</p>
+          <div class="btns"><button class="btn btn-prim" data-acao="pat-novo">Adicionar item</button></div>`
+        : ini ? `<p class="texto"><strong>Não há valores até ${esc(nomeMes(m))}.</strong> O primeiro registro é de ${esc(nomeMes(ini))}.</p>
           <div class="btns"><button class="btn" data-acao="ir-mes" data-mes="${ini}">Ir para ${esc(nomeMes(ini))}</button><button class="btn btn-prim" data-acao="pat-novo">Adicionar item</button></div>`
         : `<p class="texto"><strong>Registre o que você tem e o que deve.</strong> Contas, investimentos (CDB, Tesouro, ações, FIIs, previdência, cripto), bens como imóvel e carro, e dívidas como financiamentos.</p>
           <p class="texto">Uma vez por mês, atualize os saldos. O app mostra o patrimônio líquido, quanto ele cresceu, como seus investimentos estão divididos, quanto renderam descontando os aportes e se a reserva de emergência cobre seus gastos.</p>
           <div class="btns"><button class="btn btn-prim" data-acao="pat-novo">Adicionar primeiro item</button></div>`}
-      </section>`;
+      </section>${historicoInvHTML(arq)}`;
     return;
   }
 
@@ -2945,8 +2947,7 @@ function renderPatrimonio() {
         ${liq.map(f => `<div class="orc-item"><span class="orc-cab"><span class="orc-nome">${esc(f.nome)}</span><span class="orc-val"><b>${moeda(f.valor)}</b> · ${numero(Math.round(f.pct * 100))}%</span></span><span class="orc-trilha"><span class="orc-fill ${f.id === 'rapida' ? 'pat-fill' : f.id === 'sem' ? 'liq-sem' : 'liq-fill'}" style="--w:${(f.pct * 100).toFixed(1)}%"></span></span></div>`).join('')}
       </div>
       ${venc.length ? `<h3 class="sub-sec">Vencimentos nos próximos 6 meses</h3>
-        ${venc.map(x => `<button class="venc ${x.vencido ? 'venc-ja' : ''}" data-acao="pat-editar" data-id="${esc(x.item.id)}"><span class="venc-nome">${esc(x.item.nome)}<span class="nota" style="margin:0;display:block">${x.vencido ? `venceu em ${dataBR(x.fim)}` : x.dias === 0 ? 'vence hoje' : `vence em ${dataBR(x.fim)} · ${x.dias === 1 ? 'amanhã' : `daqui a ${numero(x.dias)} dias`}`}</span></span><span class="item-val">${moeda(x.valor)}</span></button>`).join('')}
-        ${venc.some(x => x.vencido) ? '<p class="nota">Vencido: o dinheiro já deve ter caído na conta. Atualize o valor para 0 ou para o novo investimento.</p>' : ''}` : ''}
+        ${venc.map(x => `<button class="venc" data-acao="pat-editar" data-id="${esc(x.item.id)}"><span class="venc-nome">${esc(x.item.nome)}<span class="nota" style="margin:0;display:block">${x.dias === 0 ? 'vence hoje' : `vence em ${dataBR(x.fim)} · ${x.dias === 1 ? 'amanhã' : `daqui a ${numero(x.dias)} dias`}`}</span></span><span class="item-val">${moeda(x.valor)}</span></button>`).join('')}` : ''}
       <p class="nota">A liquidez diz em quanto tempo o dinheiro volta para a conta depois do resgate. "Mais de 30 dias" inclui o que só sai no vencimento. Edite um investimento para informar liquidez e vencimento.</p>
     </section>` : '';
   const linhasGrupo = g => r.linhas.filter(l => l.item.grupo === g).sort((a, b) => b.valor - a.valor);
@@ -2961,7 +2962,8 @@ function renderPatrimonio() {
         <div class="kpi"><div class="kpi-rot">Contas e bens</div><div class="kpi-val">${moeda(arred(r.grupos.conta + r.grupos.bem))}</div><div class="kpi-sub">contas ${moeda(r.grupos.conta)} · bens ${moeda(r.grupos.bem)}</div></div>
         <div class="kpi"><div class="kpi-rot">Dívidas</div><div class="kpi-val ${r.dividas ? 'neg' : ''}">${r.dividas ? `-${moeda(r.dividas)}` : moeda(0)}</div>${r.ativos ? `<div class="kpi-sub">${numero(r.dividas / r.ativos * 100)}% do que você tem</div>` : ''}</div>
       </div>
-      <div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>
+      ${avisosVencidosHTML(arq, m)}
+      ${arq.some(x => x.pendente && x.item.fim.startsWith(m)) ? '' : `<div class="alerta alerta-${alerta[0]}"><span>${alerta[1]}</span></div>`}
       ${r.nRepetidos && !futuro ? `<p class="nota">${numero(r.nRepetidos)} ${r.nRepetidos === 1 ? 'item está' : 'itens estão'} com o último valor informado, não o de ${esc(nomeMesSo(m))}. <button class="link" data-acao="pat-atualizar">Atualizar saldos</button></p>` : ''}
     </section>
 
@@ -2981,10 +2983,10 @@ function renderPatrimonio() {
         ${aloc.map(a => `<div class="orc-item"><span class="orc-cab"><span class="orc-nome">${esc(a.classe)}</span><span class="orc-val"><b>${moeda(a.valor)}</b> · ${numero(Math.round(a.pct * 100))}%</span></span><span class="orc-trilha"><span class="orc-fill pat-fill" style="--w:${(a.pct * 100).toFixed(1)}%"></span></span></div>`).join('')}
       </div>
       <div class="kpi-row">
-        <div class="kpi"><div class="kpi-rot">Aplicado no mês</div><div class="kpi-val">${moeda(mov.aportes)}</div><div class="kpi-sub">${mov.resgates ? `resgatado ${moeda(mov.resgates)} · ` : ''}categoria Investimentos</div></div>
+        <div class="kpi"><div class="kpi-rot">Aplicado no mês</div><div class="kpi-val">${moeda(mov.aportes)}</div><div class="kpi-sub">${mov.resgates ? `resgatado ${moeda(mov.resgates)} · ` : ''}aportes e lançamentos</div></div>
         <div class="kpi"><div class="kpi-rot">Rendimento estimado</div><div class="kpi-val ${rend ? clsValor(rend.rend) : ''}">${rend ? moedaSinal(rend.rend) : '—'}</div><div class="kpi-sub">${rend ? `${numero(rend.pct * 100, 2)}% no mês` : `atualize ${esc(nomeMesSo(m))} e ${esc(nomeMesSo(ant))}`}</div></div>
       </div>
-      <p class="nota">Rendimento estimado = saldo dos investimentos agora − saldo do mês anterior − o que você aplicou + o que resgatou. Para entrar na conta, lance as aplicações como saída e os resgates como entrada, na categoria Investimentos.</p>
+      <p class="nota">Rendimento estimado = saldo dos investimentos agora − saldo do mês anterior − o que você aplicou + o que resgatou. Entram os aportes e resgates registrados em cada investimento e os lançamentos da categoria Investimentos; o que está nos dois conta uma vez.</p>
     </section>` : ''}
 
     ${liqHTML}
@@ -3023,7 +3025,8 @@ function renderPatrimonio() {
           <span class="item-val ${(g === 'divida' && l.valor) || l.valor < 0 ? 'neg' : ''}">${g === 'divida' && l.valor ? '-' : ''}${moeda(l.valor)}${ganhoHTML(l)}</span>
         </button>`).join('')}`).join('')}
       <div class="btns" style="margin-top:12px"><button class="btn btn-prim btn-peq" data-acao="pat-novo">Adicionar item</button></div>
-    </section>`;
+    </section>
+    ${historicoInvHTML(arq)}`;
 
   pintarConsultor();
   if (!futuro && !taxas && taxasEstado !== 'erro') carregarTaxas();
@@ -3049,7 +3052,7 @@ function renderPatrimonioEdicao(rasc) {
       <h2 class="sec">Atualizar saldos · ${esc(nomeMes(m))}</h2>
       <p class="texto">Informe quanto cada item vale agora (o saldo da corretora, do banco ou quanto falta pagar na dívida). Deixe em branco para manter o último valor informado. Nos investimentos, prefira o saldo bruto, antes do imposto.</p>
       ${ORDEM_GRUPOS.map(g => {
-        const itens = st.prefs.patrimonio.itens.filter(i => i.grupo === g);
+        const itens = st.prefs.patrimonio.itens.filter(i => i.grupo === g && !vencidoEm(i, m));
         if (!itens.length) return '';
         return `<h3 class="sub-sec">${GRUPOS[g].nome}</h3><div class="orc-form">${itens.map(i => {
           const l = porId.get(i.id);
@@ -3115,13 +3118,16 @@ function abrirPat(item = null, cc = false) {
   f.ref.value = item ? item.ref || '' : 'bruto';
   $('#patAportes').innerHTML = (item?.aportes || []).map(linhaAporte).join('');
   ajustarFormInv();
-  const v = item ? valorNoMes(item, st.mes) : null;
+  const v = item ? ultimoValor(item, st.mes) : null;
   f.valor.value = v ? formatarValorCampo(Math.abs(v.valor)) : '';
   f.negativo.checked = v?.valor < 0;
   f.agencia.value = item?.agencia || ''; f.numero.value = item?.numero || '';
   $('#patExtrato').hidden = !(cc && item);
   // num item novo, o valor do mês acompanha o valor aplicado até a pessoa mexer nele
   patCtx.valorManual = !!item;
+  // dia do saldo informado: separa o aporte que ele já inclui do que ainda falta somar
+  patCtx.mesSaldo = v?.mesRef || ''; patCtx.diaSaldo = v ? item.dias?.[v.mesRef] || '' : ''; patCtx.base = null;
+  somarAportes(false);
   $('#patHist').hidden = !item;
   if (item) {
     const hist = Object.entries(item.valores).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 6);
@@ -3132,11 +3138,51 @@ function abrirPat(item = null, cc = false) {
 }
 
 /** Uma linha de aporte ou resgate no formulário. */
-const linhaAporte = (a = null) => `<div class="aporte">
+const linhaAporte = (a = null) => `<div class="aporte" ${a ? `data-salvo="1" data-somado="${esc(a.somado || '')}"` : ''}>
   <select data-ap="tipo" aria-label="Aporte ou resgate"><option value="1">Aporte</option><option value="-1" ${a?.valor < 0 ? 'selected' : ''}>Resgate</option></select>
   <input data-ap="data" type="date" aria-label="Data" value="${esc(a?.data || '')}" max="${hojeISO()}">
   <input data-ap="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Valor em reais" value="${a ? esc(formatarValorCampo(Math.abs(a.valor))) : ''}">
-  <button type="button" class="btn-icone" data-ap="tirar" aria-label="Tirar esta linha">×</button></div>`;
+  <button type="button" class="btn-icone" data-ap="tirar" aria-label="Tirar esta linha">×</button>
+  <label class="aporte-soma" hidden><input type="checkbox" data-ap="somar"> <span></span></label></div>`;
+
+/**
+ * Saldo com os aportes e resgates: o app soma (ou desconta) os marcados e mostra a conta. base = saldo sem eles.
+ * Um aporte novo já vem marcado quando é do dia do saldo ou de depois; antes disso o saldo do banco já o inclui.
+ */
+function lerLinhasAporte() {
+  return [...document.querySelectorAll('#patAportes .aporte')].map(el => {
+    const c = n => el.querySelector(`[data-ap=${n}]`), v = parseValorBR(c('valor').value), data = c('data').value;
+    return { el, caixa: c('somar'), data, valor: v > 0 && data ? arred(v * Number(c('tipo').value)) : 0 };
+  });
+}
+function somarAportes(mudou = true) {
+  const f = $('#formPat'), x = patCtx, nota = $('#patConta');
+  nota.hidden = true;
+  if (!x || f.grupo.value !== 'investimento') return;
+  const ls = lerLinhasAporte();
+  for (const l of ls) {
+    const rot = l.caixa.closest('label'), cabe = l.valor && l.data.slice(0, 7) <= st.mes && l.data <= hojeISO();
+    rot.hidden = !cabe;
+    if (!cabe) { l.caixa.checked = false; continue; }
+    const depois = entraNoSaldo(l.data, x.diaSaldo, x.mesSaldo);
+    // até a pessoa escolher, o app decide: linha nova pela data; linha já salva, como ficou salva
+    if (!l.el.dataset.escolhido) l.caixa.checked = l.el.dataset.salvo ? !!l.el.dataset.somado && l.el.dataset.somado === x.mesSaldo : depois;
+    const tipo = l.valor > 0 ? 'Somar ao saldo' : 'Descontar do saldo';
+    rot.querySelector('span').textContent = l.caixa.checked ? tipo : `${tipo}: marque se o saldo ainda não inclui este ${l.valor > 0 ? 'aporte' : 'resgate'}`;
+  }
+  const marc = ls.filter(l => l.valor && l.caixa.checked), delta = arred(marc.reduce((s, l) => s + l.valor, 0));
+  if (x.base === null) { const v = parseValorBR(f.valor.value); x.base = Number.isFinite(v) ? arred(v - delta) : null; mudou = false; }
+  if (x.base === null) return;
+  const total = arred(x.base + delta);
+  if (mudou) { f.valor.value = formatarValorCampo(Math.max(0, total)); x.somou = true; }
+  if (!marc.length) return;
+  const ent = arred(marc.filter(l => l.valor > 0).reduce((s, l) => s + l.valor, 0)), sai = arred(ent - delta);
+  nota.hidden = false;
+  nota.classList.toggle('neg', total < 0);
+  nota.textContent = total < 0 ? `O resgate de ${moeda(sai)} é maior que o saldo de ${moeda(arred(x.base + ent))}. Confira o valor.`
+    : `Saldo ${moeda(x.base)}${ent ? ` + aporte ${moeda(ent)}` : ''}${sai ? ` − resgate ${moeda(sai)}` : ''} = ${moeda(total)}`;
+  nota.textContent = nota.textContent.replace(/R\$\s/g, 'R$\u00a0'); // o R$ não se separa do número na quebra de linha
+}
 /** Mostra só o que faz sentido: a taxa depende do tipo; bruto e líquido são iguais sem imposto. */
 function ajustarFormInv() {
   const f = $('#formPat'), inv = f.grupo.value === 'investimento', ix = f.indexador.value;
@@ -3148,7 +3194,7 @@ function ajustarFormInv() {
 }
 /** Lê os aportes do formulário. Linhas vazias são ignoradas; erro: { erro, campo }. */
 function lerAportes(inicio) {
-  const out = [];
+  const out = []; let soma = 0;
   for (const l of document.querySelectorAll('#patAportes .aporte')) {
     const c = n => l.querySelector(`[data-ap=${n}]`), data = c('data').value, txt = c('valor').value.trim();
     if (!data && !txt) continue;
@@ -3157,9 +3203,11 @@ function lerAportes(inicio) {
     if (!data) return { erro: 'Informe a data do aporte ou resgate.', campo: c('data') };
     if (data > hojeISO()) return { erro: 'O aporte ou resgate não pode ter data futura.', campo: c('data') };
     if (inicio && data < inicio) return { erro: `O aporte ou resgate não pode ser antes do início (${dataBR(inicio)}).`, campo: c('data') };
-    out.push({ data, valor: arred(v * Number(c('tipo').value)) });
+    const valor = arred(v * Number(c('tipo').value)), marcado = c('somar').checked;
+    if (marcado) soma += valor;
+    out.push({ data, valor, marcado, antes: l.dataset.somado || '' });
   }
-  return { lista: out.sort((a, b) => a.data.localeCompare(b.data)) };
+  return { lista: out.sort((a, b) => a.data.localeCompare(b.data)), soma: arred(soma) };
 }
 
 async function salvarPat(e) {
@@ -3177,6 +3225,7 @@ async function salvarPat(e) {
   if (!Number.isFinite(aplicado) || aplicado < 0) { err.textContent = 'Informe o valor inicial investido, como 10.000,00, ou deixe em branco.'; err.hidden = false; f.aplicado.focus(); return; }
   const falhou = (msg, campo) => { err.textContent = msg; err.hidden = false; campo.focus(); };
   const ap = inv ? lerAportes(f.inicio.value) : { lista: [] };
+  if (inv && patCtx?.somou && arred(patCtx.base + ap.soma) < 0) { falhou('O resgate é maior que o saldo. Confira o valor.', f.valor); return; }
   if (ap.erro) { falhou(ap.erro, ap.campo); return; }
   if (ap.lista.length && !(aplicado > 0 && f.inicio.value)) { falhou('Para usar aportes e resgates, informe também o valor inicial e a data de início.', aplicado > 0 ? f.inicio : f.aplicado); return; }
   const indexador = inv ? f.indexador.value : '', taxa = indexador ? lerTaxa(f.taxa.value || 'x') : 0;
@@ -3184,24 +3233,224 @@ async function salvarPat(e) {
   if (['cdimais', 'selic'].includes(indexador) && taxa > 30) { falhou('Essa taxa é alta demais para somar ao CDI ou à Selic. Se for 110% do CDI, escolha "Pós-fixado: % do CDI".', f.taxa); return; }
   const base = patCtx?.item || { id: gerarId(), valores: {} };
   // o investimento cujo saldo não foi mexido continua com o último informado: repetir o valor antigo como se fosse de hoje distorceria a rentabilidade
-  const antes = patCtx?.item && inv ? valorNoMes(patCtx.item, st.mes) : null;
+  const antes = patCtx?.item && inv ? ultimoValor(patCtx.item, st.mes) : null;
   const mesmoSaldo = antes && antes.valor === arred(v);
   const extras = inv ? { imposto: patCtx?.impManual ? f.imposto.value : '', indexador, taxa, aportes: ap.lista, ref: $('#patRefWrap').hidden ? base.ref || '' : f.ref.value }
     : corrente ? { agencia: numeroConta(f.agencia.value), numero: numeroConta(f.numero.value) } : {};
-  const definir = (i, m, val) => (mesmoSaldo ? i : definirValor(i, m, val, hojeISO()));
+  // saldo calculado pelo app: vale no dia do aporte mais novo (ou no do saldo, se for depois), não no dia em que foi digitado
+  const auto = inv && !!patCtx?.somou, somados = ap.lista.filter(a => a.marcado);
+  const diaAuto = patCtx?.digitou ? hojeISO() : [antes ? diaDoSaldo(patCtx.item, antes.mesRef, hojeISO()) : '', ...somados.map(a => a.data)].sort().at(-1) || hojeISO();
+  const definir = (i, m, val) => {
+    const n = mesmoSaldo ? i : definirValor(i, m, val, auto && diaAuto.startsWith(m) ? diaAuto : hojeISO());
+    if (inv) n.aportes = ap.lista.map(a => { const s = a.marcado && auto ? m : mesmoSaldo ? a.antes : ''; return { data: a.data, valor: a.valor, ...(s ? { somado: s } : {}) }; });
+    return n;
+  };
   const item = definir({ ...base, ...extras, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim(),
     liquidez: inv ? f.liquidez.value : '', inicio: inv ? f.inicio.value : '', fim: inv ? f.fim.value : '', aplicado: arred(aplicado) }, st.mes, v);
+  // vencimento corrigido para o futuro: volta para a lista, sem o valor final
+  const voltou = item.final && !(item.fim && item.fim < hojeISO()) ? item.final : null;
+  if (voltou) delete item.final;
   const itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
   $('#dlgPat').close();
-  await salvarPatrimonio(itens, patCtx?.item ? 'Item atualizado' : f.classList.contains('pat-cc') ? `"${nome}" adicionada aqui e no Patrimônio` : `"${nome}" adicionado ao patrimônio`);
+  await salvarPatrimonio(itens, voltou?.para ? `"${nome}" voltou para a lista. Confira o saldo de ${voltou.para}, que tinha recebido o dinheiro.` : patCtx?.item ? 'Item atualizado' : f.classList.contains('pat-cc') ? `"${nome}" adicionada aqui e no Patrimônio` : `"${nome}" adicionado ao patrimônio`);
+  avisarVencidos();
 }
 
-async function excluirPat() {
-  const item = patCtx?.item;
+async function excluirPat(item = patCtx?.item) {
   if (!item) return;
   if (!confirmar(`Excluir "${item.nome}" e todo o histórico de valores? Se você vendeu ou quitou, prefira informar valor 0 neste mês: o histórico dos meses anteriores fica preservado.`)) return;
   $('#dlgPat').close();
   await salvarPatrimonio(st.prefs.patrimonio.itens.filter(i => i.id !== item.id), 'Item excluído');
+}
+
+// ------------------------------------------------------------ investimentos vencidos
+
+const LS_VENC = 'fin:vencidos:v1';
+const adiados = () => { try { return JSON.parse(localStorage.getItem(LS_VENC) || '{}') || {}; } catch { return {}; } };
+let vencCtx = null; // { id, modo: 'aviso' | 'ficha' }
+const itemPat = id => st.prefs.patrimonio.itens.find(i => i.id === id);
+const semQuebra = t => t.replace(/R\$\s/g, 'R$\u00a0');
+
+/** Investimento que venceu e ainda tem saldo: pergunta quanto rendeu e para onde foi. Um por vez; "Lembrar depois" volta no dia seguinte. */
+function avisarVencidos() {
+  if (st.estado !== 'ok' || !lerInicio().visto || st.patEditando || document.querySelector('dialog[open]')) return;
+  if (document.activeElement?.matches?.('input,select,textarea')) return;
+  const ad = adiados(), x = arquivados(st.prefs.patrimonio.itens, mesISO()).filter(a => a.pendente && ad[a.item.id] !== hojeISO()).at(-1);
+  if (x) abrirVencido(x.item.id);
+}
+function adiarVencido() {
+  const vivos = new Set(st.prefs.patrimonio.itens.map(i => i.id));
+  const ad = Object.fromEntries(Object.entries({ ...adiados(), [vencCtx.id]: hojeISO() }).filter(([k]) => vivos.has(k)));
+  try { localStorage.setItem(LS_VENC, JSON.stringify(ad)); } catch { /* ignora */ }
+}
+const cabVenc = t => `<div class="sheet-cab"><h2 id="vcTitulo">${t}</h2><button type="button" class="btn-icone" data-vc="fechar" aria-label="Fechar">×</button></div>`;
+
+function abrirVencido(id) {
+  const x = arquivados(st.prefs.patrimonio.itens, mesISO()).find(a => a.item.id === id);
+  if (!x) return;
+  vencCtx = { id, modo: 'aviso' };
+  const itens = st.prefs.patrimonio.itens, hoje = hojeISO();
+  const contas = itens.filter(i => i.grupo === 'conta').sort((a, b) => ehContaCorrente(b) - ehContaCorrente(a) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const invs = itens.filter(i => i.grupo === 'investimento' && !vencidoEm(i, mesISO())).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const op = (v, nome, sub, ic = '') => `<label class="vc-op"><i ${ic} aria-hidden="true"></i><span><b>${esc(nome)}</b><small>${sub}</small></span><input type="radio" name="destino" value="${esc(v)}"></label>`;
+  $('#formVenc').innerHTML = `${cabVenc('Seu investimento venceu')}
+    <p class="texto"><b>${esc(x.item.nome)}</b> venceu em ${dataBR(x.item.fim)}.${x.ultimo ? ` Último saldo: <b>${semQuebra(moeda(x.ultimo.valor))}</b> em ${esc(nomeMes(x.ultimo.mesRef))}.` : ''}</p>
+    <label class="campo campo-valor"><span>Quanto você recebeu?</span><div class="valor-wrap"><span class="valor-rs">R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00"></div></label>
+    <fieldset class="vc-ops"><legend>Para onde foi o dinheiro?</legend>
+      ${contas.map(i => { const s = saldoDestino(i, 0, x.item.fim, hoje), k = corConta(i);
+        return op(i.id, i.nome, s.mesRef ? `${moeda(s.saldo)} · saldo de ${s.dia ? dataCurta(s.dia) : mesCurtoPat(s.mesRef)}` : 'sem saldo informado', k.fundo ? `style="background:${k.fundo}"` : `class="cc-${k.cls}"`); }).join('')}
+      ${op('__conta', 'Outra conta', 'cadastrar agora')}
+      ${op('__inv', 'Reapliquei em outro investimento', invs.length ? 'novo ou um que já existe' : 'cadastrar agora')}
+    </fieldset>
+    <label class="campo" id="vcInvWrap" hidden><span>Qual investimento?</span><select name="inv"><option value="">Cadastrar um novo</option>${invs.map(i => `<option value="${esc(i.id)}">${esc(i.nome)}</option>`).join('')}</select></label>
+    <label class="campo" id="vcNomeWrap" hidden><span id="vcNomeRot">Nome da conta</span><input name="nome" maxlength="60" autocomplete="off"></label>
+    <label class="aporte-soma vc-soma" id="vcSomaWrap" hidden><input type="checkbox" name="somar"> <span></span></label>
+    <p class="pat-conta" id="vcConta" aria-live="polite" hidden></p>
+    <p class="erro-campo" id="vcErro" role="alert" hidden></p>
+    <button type="submit" class="btn btn-prim vc-ok">Confirmar</button>
+    <p class="vc-pe"><button type="button" class="link" data-vc="depois">Lembrar depois</button></p>`;
+  const d = $('#dlgVenc');
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
+}
+
+/** Destino escolhido no aviso: { tipo, item?, nome } ou null. */
+function destinoVenc() {
+  const f = $('#formVenc'), v = f.destino?.value || '';
+  if (!v) return null;
+  if (v === '__conta') return { tipo: 'conta', nome: f.nome.value.trim() };
+  if (v === '__inv') return f.inv.value ? { tipo: 'item', item: itemPat(f.inv.value) } : { tipo: 'investimento', nome: f.nome.value.trim() };
+  return { tipo: 'item', item: itemPat(v) };
+}
+/** Mostra a conta antes de gravar. novoDestino: volta a marca de somar para a sugestão do app. */
+function atualizarVenc(novoDestino = false) {
+  const f = $('#formVenc'), d = destinoVenc(), x = itemPat(vencCtx.id), valor = parseValorBR(f.valor.value), tem = valor > 0, nota = $('#vcConta'), rot = $('#vcSomaWrap');
+  $('#vcErro').hidden = true;
+  $('#vcInvWrap').hidden = f.destino?.value !== '__inv';
+  $('#vcNomeWrap').hidden = !d || d.tipo === 'item';
+  $('#vcNomeRot').textContent = d?.tipo === 'investimento' ? 'Nome do investimento' : 'Nome da conta';
+  f.nome.placeholder = d?.tipo === 'investimento' ? 'Ex.: CDB Banco X 2028' : 'Ex.: Conta do dia a dia';
+  f.querySelector('.vc-ok').classList.toggle('vc-falta', !d || !(valor >= 0));
+  rot.hidden = nota.hidden = true;
+  if (!d) return;
+  if (d.tipo !== 'item') {
+    if (tem) { nota.hidden = false; nota.textContent = semQuebra(d.tipo === 'conta' ? `A conta começa com ${moeda(valor)}. Se ela já tinha dinheiro, atualize o saldo depois.` : `O investimento começa com ${moeda(valor)}, em ${dataBR(x.fim)}.`); }
+    return;
+  }
+  const s = saldoDestino(d.item, tem ? arred(valor) : 0, x.fim, hojeISO()), nome = d.item.nome;
+  if (novoDestino) f.somar.checked = s.somar;
+  if (s.trava) f.somar.checked = false;
+  rot.hidden = !!s.trava;
+  const de = s.dia ? dataCurta(s.dia) : s.mesRef ? mesCurtoPat(s.mesRef) : '';
+  rot.querySelector('span').textContent = f.somar.checked || !de ? 'Somar ao saldo' : `Somar ao saldo: marque se o saldo de ${de} ainda não inclui este valor`;
+  if (!tem) return;
+  nota.hidden = false;
+  nota.textContent = semQuebra(s.trava === 'semInicio' ? `Fica anotado só o destino. Para o app somar, informe antes o valor inicial e a data de início de ${nome}.`
+    : s.trava === 'comecou' ? `${nome} começou em ${dataBR(d.item.inicio)} e já conta com o valor inicial dele. O saldo não muda.`
+    : s.trava === 'registrado' ? `Este aporte já está registrado em ${nome}. O saldo não muda.`
+    : f.somar.checked ? `Saldo ${moeda(s.saldo)} + ${moeda(valor)} = ${moeda(arred(s.saldo + valor))}` : `O saldo de ${nome} não muda: ${moeda(s.saldo)}`);
+}
+
+async function salvarVenc(e) {
+  e.preventDefault();
+  const f = $('#formVenc'), falha = (m, c) => { $('#vcErro').textContent = m; $('#vcErro').hidden = false; c?.focus(); };
+  const x = itemPat(vencCtx.id), itens = st.prefs.patrimonio.itens;
+  if (!x) { $('#dlgVenc').close(); return; }
+  const valor = parseValorBR(f.valor.value);
+  if (!(valor >= 0)) { falha('Informe quanto você recebeu, como 10.500,00.', f.valor); return; }
+  if (vencCtx.modo === 'ficha') {
+    $('#dlgVenc').close();
+    await salvarPatrimonio(itens.map(i => (i.id === x.id ? { ...i, final: { para: '', paraId: '', ...i.final, valor: arred(valor) } } : i)), `Valor final de "${x.nome}" salvo`);
+    return;
+  }
+  const d = destinoVenc();
+  if (!d || (d.tipo === 'item' && !d.item)) { falha('Escolha para onde foi o dinheiro.', f.querySelector('[name=destino]')); return; }
+  if (d.tipo !== 'item') {
+    if (!d.nome) { falha(d.tipo === 'conta' ? 'Dê um nome à conta.' : 'Dê um nome ao investimento.', f.nome); return; }
+    const g = d.tipo === 'conta' ? 'conta' : 'investimento';
+    if (itens.some(i => i.id !== x.id && i.grupo === g && !vencidoEm(i, mesISO()) && semAcento(i.nome) === semAcento(d.nome))) { falha(`"${d.nome}" já existe. Escolha na lista.`, f.nome); return; }
+  }
+  const id = d.tipo === 'item' ? d.item.id : gerarId(), nome = d.tipo === 'item' ? d.item.nome : d.nome;
+  const novos = encerrarVencido(itens, x.id, valor, d.tipo === 'item' ? { tipo: 'item', id, somar: f.somar.checked } : { tipo: d.tipo, nome, id });
+  $('#dlgVenc').close();
+  await salvarPatrimonio(novos, `"${x.nome}" foi para o histórico. Destino: ${nome}`);
+  // investimento novo: abre para completar vencimento e taxa; os outros avisos vêm depois
+  if (d.tipo === 'investimento') abrirPat(itemPat(id)); else avisarVencidos();
+}
+
+/** Ficha de um investimento vencido: só consulta, com o valor final. */
+function abrirFichaVencido(id) {
+  const x = arquivados(st.prefs.patrimonio.itens, '9999-12').find(a => a.item.id === id);
+  if (!x) return;
+  vencCtx = { id, modo: 'ficha' };
+  const i = x.item, l = (a, b) => (b ? `<div><dt>${a}</dt><dd>${b}</dd></div>` : '');
+  $('#formVenc').innerHTML = `${cabVenc(esc(i.nome))}
+    <p class="vc-arq"><span class="etq etq-cinza">arquivado</span> só para consulta, não soma nos totais</p>
+    <dl class="cc-lido">${l('Banco e classe', esc([i.instituicao, i.classe].filter(Boolean).join(' · ')))}${l('Início', i.inicio && dataBR(i.inicio))}${l('Vencimento', dataBR(i.fim))}
+      ${l(i.aportes?.some(a => a.valor > 0) ? 'Investido, com aportes' : 'Valor investido', x.aplicado ? moeda(x.aplicado) : '')}${l(x.ultimo ? `Último saldo (${mesCurtoPat(x.ultimo.mesRef)})` : '', x.ultimo && moeda(x.ultimo.valor))}${l('Foi para', esc(x.final?.para || ''))}</dl>
+    ${x.pendente ? `<button type="button" class="btn btn-prim vc-ok" data-vc="informar">Informar valor recebido e destino</button>`
+    : `<label class="campo campo-valor"><span>Valor final recebido</span><div class="valor-wrap"><span class="valor-rs">R$</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${x.final ? esc(formatarValorCampo(x.final.valor)) : ''}"></div></label>
+      <div id="vcGanho" aria-live="polite"></div>
+      <p class="erro-campo" id="vcErro" role="alert" hidden></p>
+      <button type="submit" class="btn btn-prim vc-ok">Salvar valor final</button>`}
+    <p class="vc-pe vc-pe2"><button type="button" class="link" data-vc="corrigir">Corrigir o vencimento</button><button type="button" class="link" data-vc="excluir">Excluir</button></p>`;
+  if (!x.pendente) mostrarGanhoVenc();
+  const d = $('#dlgVenc');
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
+}
+function tempoEntre(a, b) {
+  const dias = diasEntre(a, b), meses = Math.round(dias / 30.44);
+  if (meses < 1) return dias === 1 ? '1 dia' : `${numero(dias)} dias`;
+  const an = Math.floor(meses / 12), me = meses % 12, p = (n, s, pl) => (n ? `${n} ${n === 1 ? s : pl}` : '');
+  return [p(an, 'ano', 'anos'), p(me, 'mês', 'meses')].filter(Boolean).join(' e ');
+}
+function mostrarGanhoVenc() {
+  const i = itemPat(vencCtx.id), valor = parseValorBR($('#formVenc').valor.value), g = ganhoFinal(i, valor), mudou = i.final?.para && Number.isFinite(valor) && Math.abs(valor - i.final.valor) >= 0.005;
+  $('#vcGanho').innerHTML = `${g.ganho === null ? `<p class="nota">${g.aplicado ? 'O que caiu na conta, já sem o imposto. O app calcula o ganho.' : 'O que caiu na conta, já sem o imposto. Sem o valor inicial, o app não calcula o ganho.'}</p>`
+    : `<div class="alerta alerta-${g.ganho < 0 ? 'crit' : 'ok'}"><span>${g.ganho < 0 ? 'Perda' : 'Ganho'} de <b>${semQuebra(moedaSinal(g.ganho))}</b> (${g.ganho > 0 ? '+' : ''}${numero(g.pct * 100, 1)}%)${i.inicio ? ` em ${tempoEntre(i.inicio, i.fim)}` : ''}.</span></div>`}
+    ${mudou ? `<p class="nota">Muda só o histórico. Se precisar, corrija também o saldo de ${esc(i.final.para)}.</p>` : ''}`;
+}
+function ligarVencidos() {
+  const d = $('#dlgVenc'), f = $('#formVenc');
+  f.addEventListener('submit', salvarVenc);
+  f.addEventListener('input', () => { if (vencCtx.modo === 'ficha') mostrarGanhoVenc(); else atualizarVenc(); });
+  f.addEventListener('change', e => { if (vencCtx.modo === 'aviso' && ['destino', 'inv'].includes(e.target.name)) { atualizarVenc(true); if (!$('#vcNomeWrap').hidden) f.nome.focus(); } });
+  const depois = () => { const aviso = vencCtx.modo === 'aviso'; if (aviso) adiarVencido(); d.close(); if (aviso) avisarVencidos(); };
+  d.addEventListener('cancel', e => { e.preventDefault(); depois(); });
+  f.addEventListener('click', e => {
+    const o = e.target.closest('[data-vc]')?.dataset.vc;
+    if (!o) return;
+    const item = itemPat(vencCtx.id);
+    if (o === 'informar') { abrirVencido(item.id); return; }
+    if (o === 'fechar' || o === 'depois') { depois(); return; }
+    d.close();
+    if (o === 'excluir') excluirPat(item);
+    if (o === 'corrigir') { abrirPat(item); $('#formPat').fim.focus(); }
+  });
+}
+
+/** Avisos no topo do Patrimônio: o que falta informar e o que venceu no mês. */
+function avisosVencidosHTML(arq, m) {
+  const pend = arq.filter(x => x.pendente), doMes = arq.filter(x => x.final?.para && x.item.fim.startsWith(m));
+  return pend.map(x => `<div class="alerta alerta-lim"><span><b>${esc(x.item.nome)}</b> venceu em ${dataBR(x.item.fim)} e não soma mais aqui. <button class="link" data-acao="venc-informar" data-id="${esc(x.item.id)}">Informar quanto recebeu e para onde foi</button></span></div>`).join('')
+    + doMes.map(x => `<div class="alerta alerta-neutro"><span><b>${esc(x.item.nome)}</b> venceu e foi para o histórico. Recebido: <b>${semQuebra(moeda(x.final.valor))}</b>. Destino: <b>${esc(x.final.para)}</b>.</span></div>`).join('');
+}
+function historicoInvHTML(arq) {
+  if (!arq.length) return '';
+  const com = arq.filter(x => x.final), g = com.filter(x => x.ganho !== null), soma = (l, f) => arred(l.reduce((s, x) => s + f(x), 0)), ganho = soma(g, x => x.ganho);
+  return `<section class="card pat-lista pat-hist" id="patHistorico">
+      <div class="sec-linha"><h2 class="sec">Histórico de investimentos</h2><span class="nota" style="margin:0">${numero(arq.length)} ${arq.length === 1 ? 'vencido' : 'vencidos'}</span></div>
+      <p class="nota" style="margin-top:0">Já venceram e não somam em nenhum total. Toque para consultar.</p>
+      ${com.length ? `<div class="vc-res"><div>Recebido<b>${moeda(soma(com, x => x.final.valor))}</b></div>${g.length ? `<div>Ganho<b class="${clsValor(ganho)}">${moedaSinal(ganho)}</b></div>` : ''}</div>` : ''}
+      ${arq.map(x => `<button class="item" data-acao="venc-ver" data-id="${esc(x.item.id)}">
+        <span class="item-ic" aria-hidden="true">${esc(x.item.classe.slice(0, 2))}</span>
+        <span class="item-meio"><span class="item-tit" style="display:block">${esc(x.item.nome)}</span>
+          <span class="item-sub" style="display:block">venceu ${dataBR(x.item.fim)}</span>
+          ${x.final ? (x.final.para ? `<span class="item-sub" style="display:block">foi para ${esc(x.final.para)}</span>` : '') : '<span class="item-sub" style="display:block"><span class="etq etq-amb">falta o valor final</span></span>'}</span>
+        <span class="item-val">${x.final ? `${moeda(x.final.valor)}${x.ganho === null ? '' : `<span class="pat-ganho ${clsValor(x.ganho)}">${moedaSinal(x.ganho).replace(/R\$\s*/, '')} (${x.ganho > 0 ? '+' : ''}${numero(x.pct * 100, 1)}%)</span>`}` : `—${x.ultimo ? `<span class="pat-ganho pat-am">último ${moeda(x.ultimo.valor)}</span>` : ''}`}</span>
+      </button>`).join('')}
+    </section>`;
 }
 
 // ------------------------------------------------------------ formulário
@@ -3551,7 +3800,7 @@ function mesclarPrefs(o) {
     const atuais = new Map(st.prefs.patrimonio.itens.map(i => [i.id, i]));
     for (const i of patImp.itens) {
       const a = atuais.get(i.id);
-      atuais.set(i.id, a ? { ...a, valores: { ...i.valores, ...a.valores } } : i);
+      atuais.set(i.id, a ? { ...a, valores: { ...i.valores, ...a.valores }, ...(i.final && !a.final && a.fim ? { final: i.final } : {}) } : i);
     }
     st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: [...atuais.values()] };
   }
@@ -3691,6 +3940,8 @@ const acoes = {
   },
   'inv-abrir': () => { const d = $('#dlgInv'); if (!d.open) d.showModal(); pintarConsultor(); d.scrollTop = 0; },
   'inv-tentar': () => { taxasEstado = ''; carregarTaxas(); pintarConsultor(); },
+  'venc-ver': b => abrirFichaVencido(b.dataset.id),
+  'venc-informar': b => abrirVencido(b.dataset.id),
   'pat-editar': b => { const i = st.prefs.patrimonio.itens.find(x => x.id === b.dataset.id); if (i) abrirPat(i); },
   'pat-atualizar': () => { st.patEditando = true; gravarRascunhoPat(null); renderPatrimonio(); window.scrollTo({ top: 0 }); },
   'pat-cancelar': () => { st.patEditando = false; gravarRascunhoPat(null); render(); },
@@ -5109,11 +5360,13 @@ function iniciar() {
     $('#dlgExtConta').close();
     if (o === 'outro') pedirExtratoConta(id); else if (o === 'mao') abrirPat(st.prefs.patrimonio.itens.find(i => i.id === id) || null, true);
   });
-  $('#patExcluir').addEventListener('click', excluirPat);
+  $('#patExcluir').addEventListener('click', () => excluirPat());
+  ligarVencidos();
   ligarConsultorInv();
   ligarSugestao();
   $('#patAporteMais').addEventListener('click', () => { $('#patAportes').insertAdjacentHTML('beforeend', linhaAporte()); $('#patAportes').lastElementChild.querySelector('[data-ap=data]').focus(); });
-  $('#patAportes').addEventListener('click', e => { if (e.target.closest('[data-ap=tirar]')) { e.target.closest('.aporte').remove(); $('#patAporteMais').focus(); } });
+  $('#patAportes').addEventListener('click', e => { if (e.target.closest('[data-ap=tirar]')) { e.target.closest('.aporte').remove(); $('#patAporteMais').focus(); somarAportes(); } });
+  $('#patAportes').addEventListener('input', e => { if (e.target.dataset.ap === 'somar') e.target.closest('.aporte').dataset.escolhido = '1'; somarAportes(); });
   for (const n of ['indexador', 'imposto']) $('#formPat')[n].addEventListener('change', () => { if (n === 'imposto' && patCtx) patCtx.impManual = true; ajustarFormInv(); });
   // o imposto acompanha a classe e o nome (LCI, LCA…) até a pessoa escolher
   const sugerirImposto = () => { const f = $('#formPat'); if (patCtx && !patCtx.impManual) f.imposto.value = impostoPadrao(f.classe.value, f.nome.value); ajustarFormInv(); };
@@ -5128,8 +5381,8 @@ function iniciar() {
   // a liquidez acompanha a classe até a pessoa escolher uma
   $('#formPat').classe.addEventListener('change', () => { const f = $('#formPat'); if (patCtx && !patCtx.liqManual) f.liquidez.value = liquidezPadrao(f.classe.value); });
   $('#formPat').liquidez.addEventListener('change', () => { if (patCtx) patCtx.liqManual = true; });
-  $('#formPat').aplicado.addEventListener('input', e => { const f = $('#formPat'); if (e.isTrusted && patCtx && !patCtx.valorManual) f.valor.value = f.aplicado.value; });
-  $('#formPat').valor.addEventListener('input', e => { if (patCtx && e.isTrusted) patCtx.valorManual = true; });
+  $('#formPat').aplicado.addEventListener('input', e => { const f = $('#formPat'); if (e.isTrusted && patCtx && !patCtx.valorManual) { const v = parseValorBR(f.aplicado.value); f.valor.value = f.aplicado.value; patCtx.base = Number.isFinite(v) ? v : null; if (lerLinhasAporte().some(l => l.valor)) somarAportes(); } });
+  $('#formPat').valor.addEventListener('input', e => { if (!patCtx || !e.isTrusted) return; patCtx.valorManual = true; patCtx.digitou = true; patCtx.somou = false; patCtx.diaSaldo = hojeISO(); patCtx.mesSaldo = st.mes; patCtx.base = null; somarAportes(false); });
 
   addEventListener('hashchange', () => {
     const a = location.hash.slice(1);
@@ -5151,7 +5404,7 @@ function iniciar() {
     if (document.visibilityState === 'visible' && store.pronto()) carregar({ silencioso: true });
   });
   setInterval(() => {
-    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open && !$('#dlgExtConta').open) {
+    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open && !$('#dlgExtConta').open && !$('#dlgVenc').open) {
       carregar({ silencioso: true });
     }
   }, 30000);
@@ -5167,7 +5420,7 @@ function iniciar() {
     let recarregou = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!tinhaControle || recarregou) return;
-      if ($('#dlgTx').open || $('#dlgPat').open || $('#dlgExtConta').open) return; // não perde o que está sendo digitado
+      if ($('#dlgTx').open || $('#dlgPat').open || $('#dlgExtConta').open || $('#dlgVenc').open) return; // não perde o que está sendo digitado
       recarregou = true;
       location.reload();
     });

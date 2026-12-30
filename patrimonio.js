@@ -7,7 +7,7 @@
 // imposto e indexador + taxa (o rendimento contratado). As contas com o CDI ficam em investidor.js.
 // O valor de um mês é o informado naquele mês ou, se faltar, o último informado antes dele.
 
-import { arred, somarMes } from './format.js';
+import { arred, somarMes, hojeISO } from './format.js';
 
 export const GRUPOS = {
   investimento: { nome: 'Investimentos', item: 'Investimento' },
@@ -84,7 +84,7 @@ function extrasInvestimento(i) {
     indexador, taxa: indexador ? taxa : 0,
     aportes: (Array.isArray(i.aportes) ? i.aportes : [])
       .filter(a => a && DATA.test(a.data || '') && Number.isFinite(Number(a.valor)) && Number(a.valor) !== 0)
-      .map(a => ({ data: a.data, valor: arred(Number(a.valor)) })).sort((a, b) => a.data.localeCompare(b.data)),
+      .map(a => ({ data: a.data, valor: arred(Number(a.valor)), ...(/^\d{4}-\d{2}$/.test(a.somado || '') ? { somado: a.somado } : {}) })).sort((a, b) => a.data.localeCompare(b.data)),
     dias: diasValidos(i.dias),
   };
 }
@@ -104,6 +104,13 @@ export function diaDoSaldo(item, mesRef, hoje = null) {
   return hoje && hoje < fim ? hoje : fim;
 }
 
+/** O que se recebeu num investimento vencido: { valor, para, paraId } (para = nome da conta ou do investimento que recebeu). */
+function finalValido(f) {
+  const valor = Number(f?.valor);
+  if (!f || f.valor === null || !Number.isFinite(valor) || valor < 0) return null;
+  return { valor: arred(valor), para: String(f.para || '').slice(0, 80), paraId: String(f.paraId || '') };
+}
+
 /** Patrimônio vazio / normaliza o que veio das preferências. */
 export function normalizarPatrimonio(p) {
   const itens = Array.isArray(p?.itens) ? p.itens.filter(i => i && i.id && GRUPOS[i.grupo]).map(i => ({
@@ -117,6 +124,7 @@ export function normalizarPatrimonio(p) {
     // quanto foi aplicado no início (0 = não informado)
     aplicado: i.grupo === 'investimento' && Number.isFinite(Number(i.aplicado)) && Number(i.aplicado) > 0 ? arred(Number(i.aplicado)) : 0,
     ...(i.grupo === 'investimento' ? extrasInvestimento(i) : {}),
+    ...(i.grupo === 'investimento' && DATA.test(i.fim || '') && finalValido(i.final) ? { final: finalValido(i.final) } : {}),
     ...(ehContaCorrente(i) ? { dias: diasValidos(i.dias), agencia: numeroConta(i.agencia), numero: numeroConta(i.numero) } : {}),
     valores: Object.fromEntries(Object.entries(i.valores || {})
       .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && (Number(v) >= 0 || ehContaCorrente(i)))
@@ -126,8 +134,17 @@ export function normalizarPatrimonio(p) {
   return { itens, metaMeses };
 }
 
-/** Valor do item no mês: { valor, mesRef } (mesRef < m quando repetido do último informado) ou null se ainda não existia. */
-export function valorNoMes(item, m) {
+/** Investimento já vencido (desde o dia seguinte ao vencimento), visto do mês do vencimento em diante. Antes dele, continua contando. */
+export const vencidoEm = (item, m, hoje = hojeISO()) => item.grupo === 'investimento' && !!item.fim && item.fim < hoje && m >= item.fim.slice(0, 7);
+
+/**
+ * Valor do item no mês: { valor, mesRef } (mesRef < m quando repetido do último informado) ou null se ainda não existia
+ * ou se já venceu (fica só no histórico). Todos os totais passam por aqui.
+ */
+export const valorNoMes = (item, m, hoje) => (item.fim && vencidoEm(item, m, hoje) ? null : ultimoValor(item, m));
+
+/** Último valor informado até o mês, mesmo de investimento vencido. */
+export function ultimoValor(item, m) {
   let ref = null;
   for (const k of Object.keys(item.valores)) if (k <= m && (!ref || k > ref)) ref = k;
   return ref ? { valor: item.valores[ref], mesRef: ref } : null;
@@ -192,7 +209,8 @@ export function alocacao(itens, m) {
  */
 export function rendimentoEstimado(itens, m, aportes, resgates) {
   const ant = somarMes(m, -1);
-  const inv = itens.filter(i => i.grupo === 'investimento');
+  // o que venceu neste mês sai dos dois lados: a saída do dinheiro não é prejuízo
+  const inv = itens.filter(i => i.grupo === 'investimento' && !vencidoEm(i, m));
   const atualizados = inv.filter(i => i.valores[m] !== undefined);
   if (!atualizados.length) return null;
   const tot = k => arred(inv.reduce((s, i) => s + (valorNoMes(i, k)?.valor || 0), 0));
@@ -263,6 +281,8 @@ export function definirValor(item, m, valor, dia = null) {
     novo.dias = { ...item.dias };
     if (dia.startsWith(m)) novo.dias[m] = dia; else delete novo.dias[m];
   }
+  // saldo novo, informado pela pessoa: já inclui os aportes, então nenhum fica marcado como somado pelo app
+  if (item.aportes) novo.aportes = item.aportes.map(({ data, valor: v }) => ({ data, valor: v }));
   return novo;
 }
 
@@ -289,16 +309,76 @@ export function resumoLiquidez(itens, m) {
 }
 
 /**
- * Investimentos com vencimento: os já vencidos (ainda com saldo) e os que vencem até `dias` depois de hoje.
- * @returns {{item, valor, fim, dias:number, vencido:boolean}[]} do mais próximo para o mais distante
+ * Investimentos que vencem de hoje até `dias` depois. Os já vencidos estão em arquivados().
+ * @returns {{item, valor, fim, dias:number}[]} do mais próximo para o mais distante
  */
 export function vencimentos(itens, hoje, dias = 180, m = hoje.slice(0, 7)) {
-  const dia = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
   return itens.filter(i => i.grupo === 'investimento' && i.fim)
-    .map(i => ({ item: i, valor: valorNoMes(i, m)?.valor || 0, fim: i.fim, dias: dia(i.fim) - dia(hoje) }))
+    .map(i => ({ item: i, valor: valorNoMes(i, m, hoje)?.valor || 0, fim: i.fim, dias: (Date.parse(i.fim) - Date.parse(hoje)) / 864e5 }))
     .filter(x => x.valor > 0 && x.dias <= dias)
-    .map(x => ({ ...x, vencido: x.dias < 0 }))
     .sort((a, b) => a.dias - b.dias);
+}
+
+/**
+ * Histórico: investimentos já vencidos no mês visto, do mais recente ao mais antigo.
+ * ultimo = último saldo acima de zero; pendente = ainda tem saldo no app e falta dizer quanto rendeu e para onde foi.
+ */
+export function arquivados(itens, m, hoje = hojeISO()) {
+  return itens.filter(i => vencidoEm(i, m, hoje)).map(item => {
+    const mesRef = Object.keys(item.valores).filter(k => item.valores[k] > 0).sort().at(-1);
+    return { item, ultimo: mesRef ? { valor: item.valores[mesRef], mesRef } : null, final: item.final || null, ...ganhoFinal(item),
+      pendente: !item.final && ultimoValor(item, '9999-12')?.valor > 0 };
+  }).sort((a, b) => b.item.fim.localeCompare(a.item.fim) || a.item.nome.localeCompare(b.item.nome, 'pt-BR'));
+}
+
+/** Ganho do investimento vencido, com o valor recebido: { aplicado, ganho, pct } (ganho null sem valor final ou inicial). */
+export function ganhoFinal(item, valor = item.final?.valor) {
+  if (!(item.aplicado > 0)) return { aplicado: 0, ganho: null, pct: null };
+  const { aplicado, resgatado } = movimentosItem(item, item.fim);
+  if (!Number.isFinite(valor)) return { aplicado, ganho: null, pct: null };
+  const ganho = arred(valor + resgatado - aplicado);
+  return { aplicado, ganho, pct: ganho / aplicado };
+}
+
+/**
+ * O que acontece com o saldo de quem recebe o dinheiro de um investimento vencido em `fim`:
+ * { saldo, dia, mesRef, somar, trava, aporte }. somar = sugestão: só quando o saldo informado é de antes do vencimento.
+ * trava = por que o app não mexe no investimento escolhido ('comecou' depois, 'semInicio', 'registrado'); aporte = registrar como aporte.
+ */
+export function saldoDestino(dest, valor, fim, hoje = hojeISO()) {
+  const v = valorNoMes(dest, hoje.slice(0, 7), hoje), dia = v ? dest.dias?.[v.mesRef] || '' : '';
+  const base = { saldo: v?.valor || 0, dia, mesRef: v?.mesRef || '', trava: '', aporte: false,
+    somar: !v || (dia ? dia < fim : v.mesRef <= fim.slice(0, 7)) };
+  if (dest.grupo !== 'investimento') return base;
+  if (!(dest.aplicado > 0 && dest.inicio)) return { ...base, somar: false, trava: 'semInicio' };
+  if (dest.inicio >= fim) return { ...base, somar: false, trava: 'comecou' };
+  if ((dest.aportes || []).some(a => Math.abs(a.valor - valor) < 0.005 && Math.abs(Date.parse(a.data) - Date.parse(fim)) <= 10 * 864e5)) return { ...base, somar: false, trava: 'registrado' };
+  return { ...base, aporte: true };
+}
+
+/**
+ * Encerra um investimento vencido: guarda o valor recebido e leva o dinheiro ao destino. Não cria lançamento: não é receita.
+ * destino: { tipo: 'item', id, somar } | { tipo: 'conta' | 'investimento', nome, id (do item novo) }
+ */
+export function encerrarVencido(itens, id, valor, destino, hoje = hojeISO()) {
+  const item = itens.find(i => i.id === id), v = arred(valor), fim = item.fim, mFim = fim.slice(0, 7);
+  let out = itens, para = '', paraId = '';
+  if (destino?.tipo === 'item') {
+    const d = itens.find(i => i.id === destino.id), s = saldoDestino(d, v, fim, hoje);
+    para = d.nome; paraId = d.id;
+    let novo = d;
+    const somar = destino.somar && !s.trava && v > 0;
+    const mes = s.mesRef > mFim ? s.mesRef : mFim, dia = s.dia > fim ? s.dia : fim;
+    if (somar) novo = definirValor(d, mes, s.saldo + v, dia.startsWith(mes) ? dia : null);
+    if (s.aporte && v > 0) novo = { ...novo, aportes: [...(d.aportes || []), { data: fim, valor: v, ...(somar ? { somado: mes } : {}) }].sort((a, b) => a.data.localeCompare(b.data)) };
+    out = out.map(i => (i.id === d.id ? novo : i));
+  } else if (destino) {
+    para = destino.nome; paraId = destino.id;
+    const comum = { id: destino.id, nome: destino.nome, valores: { [mFim]: v }, dias: { [mFim]: fim } };
+    out = [...out, destino.tipo === 'conta' ? { ...comum, grupo: 'conta', classe: CLASSE_CORRENTE, instituicao: '', liquidez: '', inicio: '', fim: '', aplicado: 0, agencia: '', numero: '' }
+      : { ...comum, grupo: 'investimento', classe: item.classe, instituicao: item.instituicao, liquidez: '', inicio: fim, fim: '', aplicado: v, ref: 'bruto', imposto: '', indexador: '', taxa: 0, aportes: [] }];
+  }
+  return out.map(i => (i.id === id ? { ...i, final: { valor: v, para, paraId } } : i));
 }
 
 /** Contas correntes com saldo no mês, da maior para a menor: { item, valor, mesRef, repetido, antes } o total e a variação. */
@@ -311,4 +391,36 @@ export function contasCorrentes(itens, m) {
   return { contas, total: arred(contas.reduce((s, c) => s + c.valor, 0)), 
     // só as contas que já existiam: cadastrar uma conta nova não é dinheiro que entrou
     dif: comAntes.length ? arred(comAntes.reduce((s, c) => s + c.valor - c.antes, 0)) : null, novas: contas.length - comAntes.length };
+}
+
+/**
+ * Um aporte ou resgate novo entra no saldo? Sim quando é do dia do saldo informado ou de depois; antes dele, o saldo do banco já o traz.
+ * @param {string} dia dia do saldo informado ('' = não se sabe: vale o mês dele)
+ */
+export const entraNoSaldo = (data, dia, mesRef) => (!mesRef ? true : dia ? data >= dia : data.slice(0, 7) >= mesRef);
+
+/**
+ * Dinheiro aplicado e resgatado no mês: os lançamentos da categoria Investimentos e os aportes e resgates registrados nos investimentos.
+ * O mesmo dinheiro costuma estar nos dois lugares: valores iguais contam uma vez e, do que sobra, vale o lado maior.
+ */
+export function movimentosDoMes(itens, m, lanc, hoje = null) {
+  const lado = (a, b) => {
+    const resto = b.slice(); let iguais = 0; const soltos = [];
+    for (const v of a) { const i = resto.findIndex(x => Math.abs(x - v) < 0.005); if (i >= 0) { resto.splice(i, 1); iguais += v; } else soltos.push(v); }
+    const soma = l => l.reduce((s, v) => s + v, 0);
+    return arred(iguais + Math.max(soma(soltos), soma(resto)));
+  };
+  // o que venceu no mês já saiu da conta: o lançamento que devolveu o dinheiro dele não é resgate dos outros
+  lanc = lanc.slice();
+  const reaplicado = [];
+  for (const { item, final, ultimo } of arquivados(itens, m, hoje || undefined).filter(x => x.item.fim.startsWith(m))) {
+    const ref = final?.valor || ultimo?.valor || 0, perto = lanc.map((v, i) => ({ i, d: Math.abs(v - ref) })).filter(x => lanc[x.i] > 0 && x.d <= ref * (final ? 0.0001 : 0.25)).sort((a, b) => a.d - b.d)[0];
+    if (perto) lanc.splice(perto.i, 1);
+    // reaplicado num investimento novo: o valor inicial dele é dinheiro que entrou, não rendimento
+    if (final?.valor && itens.some(i => i.id === final.paraId && i.grupo === 'investimento' && i.inicio === item.fim && i.valores[m] !== undefined)) reaplicado.push(final.valor);
+  }
+  // só o que o saldo do mês já reflete: o aporte de um item sem saldo atualizado ainda não mexeu no total
+  const reg = itens.filter(i => i.grupo === 'investimento' && i.valores[m] !== undefined && !vencidoEm(i, m, hoje || undefined))
+    .flatMap(i => (i.aportes || []).filter(a => a.data.startsWith(m) && a.data <= diaDoSaldo(i, m, hoje)).map(a => a.valor)).concat(reaplicado);
+  return { aportes: lado(reg.filter(v => v > 0), lanc.filter(v => v < 0).map(v => -v)), resgates: lado(reg.filter(v => v < 0).map(v => -v), lanc.filter(v => v > 0)) };
 }
