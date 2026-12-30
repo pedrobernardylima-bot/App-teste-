@@ -1198,3 +1198,5 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
 .campo.rec-per{display:flex;flex-direction:row;align-items:center;gap:10px;margin:10px 0 0;font-size:13px} .campo.rec-per select{flex:0 1 240px;width:auto;min-width:0;padding-top:8px;padding-bottom:8px}
 @media (max-width:400px){ .rec-tipos{gap:6px} .rec-tipo{padding:8px 7px} .rec-tipo b{font-size:11px;letter-spacing:-.03em} }
 .rec-mes{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:22px 4px 8px;padding-bottom:6px;border-bottom:1px solid var(--line);font-size:15px}
+.dup-acoes .btn{margin-right:4px}
+.imp-juntar{align-items:flex-start} .imp-juntar b{font-weight:600}

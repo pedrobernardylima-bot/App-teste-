@@ -118,6 +118,10 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Categoria do estorno**: um crédito no cartão usa as categorias de saída e já vem na categoria da compra que ele devolve,
   reconhecida pelo identificador do banco (OFX), pelo lugar e valor ou, no estorno parcial, só pelo lugar. Na aba Lançamentos,
   um aviso mostra os estornos do mês que estão em outra categoria e acerta com um toque (dá para desfazer em Voltar).
+- **Conferir e juntar**: um gasto no cartão lançado à mão (ou por foto) que também veio na fatura é apontado mesmo com nomes
+  diferentes: mesmo cartão e valor em até 3 dias; com o mesmo lugar, até 10 dias, até R$ 1,00 (e 2%) de diferença, ou o valor
+  inteiro de uma compra parcelada. Juntar deixa um só, com valor e data da fatura e o nome e a categoria da pessoa (dá para
+  desfazer em Voltar). Na importação, esses pares vêm marcados para juntar.
 - **Compras em duplicidade**: o app compara valor, data e lugar (até 3 dias de diferença) e, nas compras parceladas,
   o número da parcela (2/6 só duplica 2/6, até 45 dias de diferença). Avisa na importação, ao lançar e na aba
   Lançamentos (filtro Duplicados), onde dá para excluir os repetidos ou marcar "não é duplicidade".

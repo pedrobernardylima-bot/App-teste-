@@ -60,3 +60,32 @@ test('parcela com centavos de diferença (resto da divisão na 1ª parcela) aind
   assert.equal(folgaParcela(3), 2); assert.equal(folgaParcela(12), 11);
   assert.equal(compararDuplicidade(a, { ...b, valor: -186.60 }), null, '8 centavos em 3 parcelas não é resto de divisão');
 });
+
+test('lançado à mão × fatura: nome diferente, dias, centavos e parcelada pelo total', async () => {
+  const { compararManualFatura, paresManualFatura } = await import('./duplicados.js');
+  const m = (data, v, descricao, x = {}) => ({ id: `m${data}${descricao}`, data, valor: -v, descricao, categoria: 'Lazer', origem: 'manual', ...x });
+  const fa = (data, v, descricao, x = {}) => ({ id: `f${data}${descricao}`, data, valor: -v, descricao, categoria: 'Outros', origem: 'importado', ...x });
+  assert.match(compararManualFatura(m('2026-12-10', 87, 'Jantar'), fa('2026-12-10', 87, 'MP*CANTINA LUA')).motivo, /nomes diferentes, no mesmo dia/);
+  assert.equal(compararManualFatura(m('2026-12-10', 87, 'Jantar'), fa('2026-12-15', 87, 'MP*CANTINA LUA')), null);
+  assert.ok(compararManualFatura(m('2026-12-10', 87, 'Cantina'), fa('2026-12-17', 87, 'MP*CANTINA LUA')));
+  assert.ok(compararManualFatura(m('2026-12-10', 87, 'Cantina'), fa('2026-12-11', 86.9, 'MP*CANTINA LUA')));
+  assert.equal(compararManualFatura(m('2026-12-10', 87, 'Jantar'), fa('2026-12-10', 86.9, 'MP*CANTINA LUA')), null);
+  assert.equal(compararManualFatura(m('2026-12-10', 300, 'Loja Sol'), fa('2026-12-10', 100, 'LOJA SOL', { parcela: 1, parcelas: 3 })).total, true);
+  // compra de novembro que a fatura levou para dezembro
+  assert.ok(compararManualFatura(m('2026-11-28', 87, 'Cantina'), fa('2026-12-28', 87, 'MP*CANTINA LUA')));
+  assert.equal(compararManualFatura(m('2026-11-28', 87, 'Jantar'), fa('2026-12-28', 87, 'MP*CANTINA LUA')), null);
+  // um lançado à mão liga a uma linha só, a mais parecida
+  const ps = paresManualFatura([m('2026-12-10', 20, 'Cantina')], [fa('2026-12-10', 20, 'POSTO AZUL'), fa('2026-12-11', 20, 'CANTINA LUA')]);
+  assert.equal(ps.length, 1); assert.equal(ps[0].f.descricao, 'CANTINA LUA');
+});
+
+test('grupos: só junta lançado à mão com fatura no mesmo cartão, e respeita "não é duplicidade"', async () => {
+  const { gruposDuplicados, chavePar } = await import('./duplicados.js');
+  const a = { id: 'a', data: '2026-12-10', valor: -87, descricao: 'Jantar', conta: 'X', origem: 'manual' }, b = { id: 'b', data: '2026-12-10', valor: -87, descricao: 'CANTINA LUA', conta: 'X', origem: 'importado' };
+  const o = { cartaoDe: t => t.conta };
+  assert.equal(gruposDuplicados([a, b], new Set(), o).length, 1);
+  assert.equal(gruposDuplicados([a, b]).length, 0);
+  assert.equal(gruposDuplicados([a, { ...b, conta: 'Y' }], new Set(), o).length, 0);
+  assert.equal(gruposDuplicados([{ ...a, origem: 'importado' }, b], new Set(), o).length, 0);
+  assert.equal(gruposDuplicados([a, b], new Set([chavePar('a', 'b')]), o).length, 0);
+});
