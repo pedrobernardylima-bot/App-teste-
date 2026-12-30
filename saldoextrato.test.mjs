@@ -51,3 +51,13 @@ test('mesma conta: zeros e hífen não contam; sem número nunca casa', () => {
   assert.ok(!mesmaConta({ agencia: '1', numero: '123456' }, { agencia: '2', numero: '123456' }));
   assert.ok(!mesmaConta({ agencia: '', numero: '' }, { agencia: '', numero: '' }));
 });
+test('cooperativa de crédito: o número da cooperativa é a agência', () => {
+  const v = l => { const r = contaDoTexto(l, H); return [r.banco, r.agencia, r.numero, r.saldo, r.dia, r.faltam.join()]; };
+  const pe = ['Extrato (Período de 01/12/2026 a 15/12/2026)', '10/12/2026 TESTE -10,00 90,00', 'Saldo Atual R$ 90,00', 'Limite cheque especial R$ 500,00', 'Sicredi Fone'];
+  assert.deepEqual(v(['Associado: FULANO DE TAL', 'Cooperativa: 0456', 'Conta: 45678-9', ...pe]), ['Sicredi', '0456', '45678-9', 90, '2026-12-15', '']);
+  assert.deepEqual(v(['Cooperativa/Conta: 0456 / 45678-9', ...pe]).slice(1, 3), ['0456', '45678-9']);
+  assert.deepEqual(v(['Cooperativa   Conta', '0456   45678-9', ...pe]).slice(1, 3), ['0456', '45678-9']);
+  // com as duas no extrato, vale a agência; nome de cooperativa sem número não serve
+  assert.deepEqual(v(['Cooperativa: 0456 Agência: 12 Conta: 45678-9', ...pe]).slice(1, 3), ['12', '45678-9']);
+  assert.equal(v(['Cooperativa de Crédito Exemplo', 'Conta: 45678-9', ...pe])[5], 'agência');
+});

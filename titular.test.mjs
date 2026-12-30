@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ehDoTitular, juntarTitulares, titularDoCabecalho, partesNome, ehEntreContas, definirTitulares } from './titular.js';
+import { ehMesmaTitularidade, ehDoTitular, juntarTitulares, titularDoCabecalho, partesNome, ehEntreContas, definirTitulares } from './titular.js';
 import { totais } from './painel.js';
 
 const T = ['Ana Beatriz Moreira da Costa'];
@@ -56,4 +56,15 @@ test('mesma titularidade dita pelo banco vale sem nome; "entre contas" sozinho n
   const { ehMesmaTitularidade } = await import('./titular.js');
   for (const d of ['TED mesma titularidade', 'Transferência entre minhas contas', 'TRANSF CONTA PRÓPRIA']) assert.ok(ehMesmaTitularidade(d), d);
   for (const d of ['Transferência entre contas Joana', 'Pix enviado Carla']) assert.ok(!ehMesmaTitularidade(d), d);
+});
+
+test('cooperativas: "Associado" é o titular, e o Pix para ele mesmo é entre contas', () => {
+  const t = titularDoCabecalho(['Associado: ANA BEATRIZ MOREIRA', 'Cooperativa: 0456', 'Conta: 45678-9']);
+  assert.equal(t, 'ANA BEATRIZ MOREIRA');
+  assert.equal(titularDoCabecalho(['Associada: Ana Beatriz Moreira   Cooperativa: 0456']), 'Ana Beatriz Moreira');
+  assert.equal(titularDoCabecalho(['Cooperado(a): Rui Lopes']), 'Rui Lopes');
+  assert.equal(titularDoCabecalho(['Associado:', 'Cooperativa: 0456']), '');
+  // o banco põe o CPF antes do nome e corta o fim dele
+  assert.ok(ehMesmaTitularidade('PAGAMENTO PIX 00000000000 Ana Beatriz Morei', [t]));
+  assert.ok(!ehMesmaTitularidade('PAGAMENTO PIX 00000000000 Carlos Moreira', [t]));
 });

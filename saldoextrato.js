@@ -37,8 +37,10 @@ export function contaDoOFX(texto, hoje) {
 const BANCO_NUM = { 1: 'Banco do Brasil', 33: 'Santander', 77: 'Inter', 102: 'XP', 104: 'Caixa', 208: 'BTG', 237: 'Bradesco', 260: 'Nubank', 290: 'PagBank', 323: 'Mercado Pago', 336: 'C6', 341: 'Itaú', 348: 'XP', 380: 'PicPay', 748: 'Sicredi', 756: 'Sicoob' };
 
 const NUM = '(\\d[\\d.]*(?:\\s?-\\s?[\\dxX]{1,2})?)';
-const RE_JUNTAS = new RegExp(`\\bag(?:encia|\\.)?\\s*(?:/|e)\\s*(?:conta(?: corrente)?|cc|c/c)\\s*:?\\s*${NUM}\\s*(?:/|\\||\\s)\\s*${NUM}`);
+// nas cooperativas de crédito (Sicredi, Sicoob), o número da cooperativa é a agência
+const RE_JUNTAS = new RegExp(`\\b(?:ag(?:encia|\\.)?|coop(?:erativa|\\.)?)\\s*(?:/|e)\\s*(?:conta(?: corrente)?|cc|c/c)\\s*:?\\s*${NUM}\\s*(?:/|\\||\\s)\\s*${NUM}`);
 const RE_AG = new RegExp(`\\bag(?:encia)?\\b\\.?\\s*(?:n[o.]*\\s*)?[:\\-]?\\s*${NUM}`);
+const RE_COOP = new RegExp(`\\bcoop(?:erativa)?\\b\\.?(?:\\s*/\\s*(?:agencia|ag\\.?|pa|ua))?\\s*(?:n[o.]*\\s*)?[:\\-]?\\s*${NUM}`);
 const RE_CONTA = new RegExp(`(?:\\bconta(?: corrente| digital| pagamento| de pagamento)?|\\bc/c|\\bcc)\\s*(?:n[o.]*\\s*)?[:\\-]?\\s*${NUM}`);
 const DINHEIRO = '(-?\\s?(?:r\\$)?\\s?-?\\s?\\d{1,3}(?:\\.?\\d{3})*,\\d{2})\\s?([dc]\\b)?';
 const MOVIMENTO = /^\s*\d{2}[/.-]\d{2}([/.-]\d{2,4})?\b.*\d,\d{2}/; // linha com data e valor: é um lançamento, não o cabeçalho
@@ -49,15 +51,17 @@ export function contaDoTexto(linhas, hoje, lido = null) {
   // cabeçalho: até o primeiro lançamento
   const prim = norm.findIndex(l => MOVIMENTO.test(l)), topo = (prim > 0 ? norm.slice(0, prim) : uteis).slice(0, 25), tudo = topo.join('\n');
   if (/\bfatura\b/.test(tudo) && !/\bextrato\b/.test(tudo) || /pagamento minimo|limite total do cartao/.test(tudo)) return fechar({ recusa: 'cartao' }, hoje);
-  let agencia = '', numero = '';
+  let agencia = '', numero = '', coop = '';
   for (const [i, l] of topo.entries()) {
     const j = l.match(RE_JUNTAS);
     if (j) { agencia ||= j[1]; numero ||= j[2]; continue; }
     // rótulos numa linha e números na de baixo
-    if (/\bagencia\b.*\bconta\b/.test(l) && !/\d/.test(l)) { const n = (topo[i + 1] || '').match(new RegExp(`^\\D*${NUM}\\s+(?:\\|\\s*)?${NUM}`)); if (n) { agencia ||= n[1]; numero ||= n[2]; } continue; }
+    if (/\b(?:agencia|cooperativa)\b.*\bconta\b/.test(l) && !/\d/.test(l)) { const n = (topo[i + 1] || '').match(new RegExp(`^\\D*${NUM}\\s+(?:\\|\\s*)?${NUM}`)); if (n) { agencia ||= n[1]; numero ||= n[2]; } continue; }
     const s = l.replace(/\s*\|\s*/g, ' ').replace(/ {2,}/g, ' ');
     agencia ||= s.match(RE_AG)?.[1] || ''; numero ||= s.match(RE_CONTA)?.[1] || '';
+    coop ||= s.match(RE_COOP)?.[1] || '';
   }
+  agencia ||= coop; // se o extrato traz as duas, vale a que se chama agência
   // saldo: o do fim do período impresso; senão o da última linha do extrato; por último o disponível (sem limite do cheque especial)
   const impresso = re => { for (const l of uteis) { const m = l.match(new RegExp(`${re}[^\\d\\n]{0,45}?${DINHEIRO}`)); if (m && !/limite|cheque especial/.test(m[0])) { const v = numeroLivre(m[1]); if (Number.isFinite(v)) return m[2] === 'd' ? -Math.abs(v) : v; } } return NaN; };
   let saldo = impresso('\\bsaldo (?:final|atual|em conta|(?:disponivel )?no final)');

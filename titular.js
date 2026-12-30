@@ -54,13 +54,13 @@ const NAO_NOME = /\b(extrato|conta|contas|digital|corrente|poupanca|banco|bank|s
 
 /**
  * Nome do titular no cabeçalho do extrato: a primeira célula, antes da tabela, que é só um nome de pessoa
- * (2 a 8 palavras, só letras). Aceita "Nome: Fulano", "Titular: Fulano" e "Cliente: Fulano". '' se não achar.
+ * (2 a 8 palavras, só letras). Aceita "Nome: Fulano", "Titular: Fulano", "Cliente: Fulano" e, nas cooperativas, "Associado: Fulano". '' se não achar.
  * @param {string[]} linhas linhas do texto antes da tabela (células separadas por 3 espaços)
  */
 export function titularDoCabecalho(linhas = []) {
   for (const l of linhas) {
     for (let cel of String(l).split(/\s{3,}|\s\|\s/)) {
-      cel = cel.replace(/^\s*(nome|titular|cliente|correntista)\s*:\s*/i, '').trim();
+      cel = cel.replace(/^\s*(nome|titular|cliente|correntista|associad[oa]|cooperad[oa])(?:\(a\))?\s*:\s*/i, '').trim();
       if (!/^[A-Za-zÀ-ÿ' ]+$/.test(cel)) continue;
       const ws = cel.split(/\s+/);
       if (ws.length < 2 || ws.length > 8 || partesNome(cel).length < 2) continue;

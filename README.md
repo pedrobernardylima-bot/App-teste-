@@ -31,7 +31,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   Lê também o extrato de cartão de benefício com a data como título (Pluxee): cada lançamento precisa ter sinal de + ou −.
   Um crédito e a reversão dele vêm desmarcados, porque se anulam.
 - **Mesma titularidade**: Pix, TED e transferências entre contas da própria pessoa não são receita nem despesa. O
-  importador lê o nome do titular no cabeçalho do extrato em PDF (o OFX não traz; vale o nome já guardado) e mostra o
+  importador lê o nome do titular no cabeçalho do extrato em PDF (nas cooperativas, "Associado"; o OFX não traz; vale o nome já guardado) e mostra o
   campo "Titular das contas" para conferir ou digitar. Linha com o primeiro nome seguido de outra parte do nome
   ("PEDRO SILVA", "Pedro Augusto Silva De") leva a etiqueta "mesma titularidade" e, no extrato, vem desmarcada: é
   mostrada, mas não é lançada. Vale também quando o banco escreve "mesma titularidade" ou "contas próprias"; parentes com o mesmo sobrenome e outro primeiro nome não entram. Resumo e
@@ -192,7 +192,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   débito/Pix). Aparece na lista, nos filtros, no Resumo e na planilha. Na nuvem, rode o `schema.sql` atualizado uma vez.
 - **Conta Corrente**: o saldo de cada conta corrente num cartão com a cor do banco, o total, a fatia de cada uma e o saldo mês a
   mês. É o mesmo cadastro do Patrimônio (Contas e dinheiro › Conta corrente): o que muda numa aba muda na outra. A conta entra à
-  mão ou pelo extrato (PDF, OFX ou CSV), que só é aceito quando traz agência, número da conta e saldo; o app mostra o que leu e
+  mão ou pelo extrato (PDF, OFX ou CSV), que só é aceito quando traz agência (ou cooperativa, como no Sicredi e no Sicoob), número da conta e saldo; o app mostra o que leu e
   só grava depois da confirmação. O saldo não muda sozinho: os lançamentos feitos depois dele viram um saldo estimado, que não
   inclui pagamento de fatura nem transferência entre contas próprias. Aceita saldo negativo (cheque especial).
 - **Patrimônio e investimentos**: cadastre contas, investimentos (renda fixa, Tesouro, ações, FIIs, previdência, cripto…),

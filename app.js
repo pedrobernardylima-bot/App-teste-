@@ -27,7 +27,7 @@ import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.58.0';
+const VERSAO = '2.58.2';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2814,7 +2814,7 @@ function mostrarRecusaConta(m, alvo) {
   contaLida = { alvo };
   $('#formExtConta').innerHTML = `${cabConta('Este arquivo não serve')}
     <div class="alerta alerta-crit"><span>${m}</span></div>
-    <p class="texto">Só entram extratos de conta corrente que trazem <b>agência, número da conta e saldo</b>. Nada foi alterado.</p>
+    <p class="texto">Só entram extratos de conta corrente que trazem <b>agência (ou cooperativa), número da conta e saldo</b>. Nada foi alterado.</p>
     <p class="nota">No app ou site do banco, baixe o extrato da conta em PDF ou OFX. Se o banco não mostra esses dados no arquivo, informe o saldo à mão.</p>
     <div class="sheet-acoes"><button type="button" class="btn" data-cc="mao">Informar à mão</button><button type="button" class="btn btn-prim" data-cc="outro">Escolher outro arquivo</button></div>`;
   if (!$('#dlgExtConta').open) $('#dlgExtConta').showModal();
