@@ -9,12 +9,13 @@ import { processarPendentes, inferirPagamento, PAGAMENTOS } from './processament
 import { acharDuplicado, gruposDuplicados, chavePar, semelhanca, difCentavos, folgaParcela, paresManualFatura } from './duplicados.js';
 import { lerFaturaPDF, somaLida } from './pdffatura.js';
 import { lerExtratoPDF } from './pdfextrato.js';
+import { contaDoOFX, contaDoTexto, contaDoCSV, mesmaConta } from './saldoextrato.js';
 import { bancoDe, estiloBanco, tomDe } from './bancos.js';
 import { CAT_TRANSF, ehMesmaTitularidade, juntarTitulares, definirTitulares, ehEntreContas } from './titular.js';
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, ehLinhaDeSaldo, ehReversaoDeCredito, pagoAoBanco, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes, numeroLivre, dataLivre } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
-  GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
+  numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
   REFERENCIAS, impostoPadrao, movimentosItem, diaDoSaldo,
 } from './patrimonio.js';
@@ -26,8 +27,8 @@ import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.55.0';
-const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'patrimonio', 'ajustes'];
+const VERSAO = '2.56.0';
+const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -356,18 +357,18 @@ function render() {
   atualizarVoltar();
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
-  const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'patrimonio'].includes(st.aba);
+  const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'contas', 'patrimonio'].includes(st.aba);
   const recAno = st.aba === 'lancamentos' && recorte()?.per.length === 4 ? st.recorte.per : ''; // recorte do ano inteiro: o mês do topo não vale
   $('#mesNome').textContent = recAno ? `Ano de ${recAno}` : mesTela ? nomeMes(st.mes) : st.aba === 'dashboard' ? 'Dashboard Anual' : 'Ajustes';
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela || !!recAno;
-  $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio';
+  $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio' || st.aba === 'contas';
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
 
   if (st.aba !== 'patrimonio' && $('#dlgInv').open) $('#dlgInv').close();
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ painel: renderPainel, dashboard: renderDashboard, lancamentos: renderLancamentos, orcamento: renderOrcamento, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
+  ({ painel: renderPainel, dashboard: renderDashboard, lancamentos: renderLancamentos, orcamento: renderOrcamento, contas: renderContas, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
   if (st.aba === 'painel') view.insertAdjacentHTML('afterbegin', cartaoInicioHTML());
   restaurarRascunhos();
   if ($('#dobraRegras') && $('#rgTermo')?.value) $('#dobraRegras').open = true; // regra começada fica à vista
@@ -2750,6 +2751,149 @@ async function salvarPatrimonio(itens, msg) {
   render();
 }
 
+// ------------------------------------------------------------ Conta Corrente
+// Mesmo cadastro do Patrimônio (Contas e dinheiro › Conta corrente): o que muda aqui muda lá, e vice-versa.
+
+/** Movimento da conta nos lançamentos depois do dia do saldo informado, até o fim do mês m (no máximo hoje). */
+function movDesdeSaldo(c, m) {
+  const hoje = hojeISO(), fim = m < mesISO() ? `${m}-31` : hoje, dia = diaDoSaldo(c.item, c.mesRef, hoje);
+  const ks = chavesCartao(), nomes = new Set([c.item.nome, c.item.instituicao].filter(Boolean).map(chaveConta));
+  const ts = st.tx.filter(t => t.data > dia && t.data <= fim && tipoDin(t, ks) && nomes.has(chaveConta(t.conta)));
+  const ent = arred(ts.filter(t => t.valor > 0).reduce((s, t) => s + t.valor, 0)), sai = arred(-ts.filter(t => t.valor < 0).reduce((s, t) => s + t.valor, 0));
+  return { dia, n: ts.length, ent, sai, estimado: arred(c.valor + ent - sai) };
+}
+const corConta = item => { const b = bancoDe(item.nome) || bancoDe(item.instituicao); return b ? { cls: `bk bk-${b.id}`, estilo: estiloBanco(b), fundo: b.p } : { cls: `tom-${tomDe(item.nome)}`, estilo: '', fundo: '' }; };
+
+const finalConta = n => n.replace(/-/g, '').slice(-4);
+
+let contaLida = null;
+/** Pede o extrato. alvo: id da conta que a pessoa quer atualizar ('' = descobrir pelo número). */
+function pedirExtratoConta(alvo = '') { contaLida = { alvo }; const i = $('#arqConta'); i.value = ''; i.click(); }
+
+/** Lê só agência, conta e saldo. Sem os três, o arquivo é recusado e nada muda. */
+async function lerExtratoConta(arq) {
+  const alvo = contaLida?.alvo || '', falha = m => { mostrarRecusaConta(m, alvo); };
+  if (!arq) return;
+  if (arq.size > 8 * 1024 * 1024) return falha('O arquivo é grande demais (mais de 8 MB).');
+  const hoje = hojeISO();
+  let buf, r;
+  try { buf = await arq.arrayBuffer(); } catch { return falha('Não consegui abrir o arquivo.'); }
+  if (/\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' || new TextDecoder().decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-') {
+    toast('Lendo o extrato…');
+    try {
+      const { lerPDF } = await import('./leitorpdf.js'), lido = await lerPDF(buf), ext = lerExtratoPDF(lido.paginas, lido.linhas);
+      const ultimo = ext ? ext.linhas.slice(1).map(l => l[0].split('/').reverse().join('-')).sort().at(-1) : '';
+      r = contaDoTexto(lido.linhas, hoje, ext && { banco: ext.banco, saldoFinal: ext.quebras ? null : ext.saldoFinal, ultimo });
+    } catch (ex) {
+      if (ex.code === 'senha') { $('#toast').classList.remove('on'); $('#dlgSenhaPdf').dataset.para = 'conta'; $('#dlgSenhaPdf').showModal(); return; }
+      return falha(ex.message || 'Não consegui ler este PDF.');
+    }
+  } else {
+    if (/^(image|video|audio)\//.test(arq.type) || new Uint8Array(buf.slice(0, 4000)).includes(0) || /\.(xlsx?|zip|docx?)$/i.test(arq.name)) return falha('Este arquivo não é um extrato em PDF, OFX ou CSV.');
+    const texto = decodificar(buf);
+    r = ehOFX(texto) ? contaDoOFX(texto, hoje) : contaDoCSV(lerCSV(texto), hoje);
+  }
+  $('#toast').classList.remove('on');
+  if (r.recusa === 'cartao') return falha('Este arquivo é de cartão de crédito, não de conta corrente. A fatura entra em Lançamentos, no botão Importar arquivo.');
+  if (r.recusa === 'poupanca') return falha('Este extrato é de poupança, não de conta corrente. A poupança se cadastra no Patrimônio.');
+  if (r.faltam.length) return falha(`Não encontrei neste arquivo: <b>${r.faltam.join(', ').replace(/, ([^,]*)$/, ' e $1')}</b>.`);
+  const correntes = st.prefs.patrimonio.itens.filter(ehContaCorrente), dona = correntes.find(i => mesmaConta(i, r)), escolhida = correntes.find(i => i.id === alvo);
+  if (escolhida && dona?.id !== alvo && (dona || (escolhida.agencia && escolhida.numero))) {
+    return falha(`Este extrato é da agência ${esc(r.agencia)}, conta ${esc(r.numero)}${dona ? ` (${esc(dona.nome)})` : ''}, e não de <b>${esc(escolhida.nome)}</b>.`);
+  }
+  // sem o número cadastrado: sugere a conta do mesmo banco, quando só há uma; a pessoa confirma
+  const semNumero = correntes.filter(i => !(i.agencia && i.numero)), b = bancoDe(r.banco)?.id;
+  const doBanco = b ? semNumero.filter(i => (bancoDe(i.nome) || bancoDe(i.instituicao))?.id === b) : [];
+  contaLida = { ...r, alvo, certa: !!dona || !!escolhida, destino: dona?.id || escolhida?.id || (doBanco.length === 1 ? doBanco[0].id : ''), opcoes: semNumero };
+  renderConta();
+  if (!$('#dlgExtConta').open) $('#dlgExtConta').showModal();
+}
+const cabConta = t => `<div class="sheet-cab"><h2 id="ccTitulo">${t}</h2><button type="button" class="btn-icone" data-cc="fechar" aria-label="Fechar">×</button></div>`;
+function mostrarRecusaConta(m, alvo) {
+  $('#toast').classList.remove('on');
+  contaLida = { alvo };
+  $('#formExtConta').innerHTML = `${cabConta('Este arquivo não serve')}
+    <div class="alerta alerta-crit"><span>${m}</span></div>
+    <p class="texto">Só entram extratos de conta corrente que trazem <b>agência, número da conta e saldo</b>. Nada foi alterado.</p>
+    <p class="nota">No app ou site do banco, baixe o extrato da conta em PDF ou OFX. Se o banco não mostra esses dados no arquivo, informe o saldo à mão.</p>
+    <div class="sheet-acoes"><button type="button" class="btn" data-cc="mao">Informar à mão</button><button type="button" class="btn btn-prim" data-cc="outro">Escolher outro arquivo</button></div>`;
+  if (!$('#dlgExtConta').open) $('#dlgExtConta').showModal();
+}
+/** Confirmação: o que foi lido e em qual conta vai entrar. Nada é gravado antes de a pessoa confirmar. */
+function renderConta() {
+  const c = contaLida, item = st.prefs.patrimonio.itens.find(i => i.id === c.destino), m = c.dia.slice(0, 7);
+  const antes = item && item.valores[m] !== undefined ? { v: item.valores[m], d: item.dias?.[m] || '' } : null;
+  const maisNovo = item && Object.keys(item.valores).some(k => k > m), velho = antes?.d > c.dia;
+  $('#formExtConta').innerHTML = `${cabConta(item ? 'Atualizar saldo' : 'Nova conta corrente')}
+    <dl class="cc-lido"><div><dt>Banco</dt><dd>${esc(c.banco || 'não identificado')}</dd></div><div><dt>Agência</dt><dd>${esc(c.agencia)}</dd></div><div><dt>Conta</dt><dd>${esc(c.numero)}</dd></div>
+      <div class="cc-lido-saldo"><dt>Saldo em ${dataBR(c.dia)}</dt><dd class="${c.saldo < 0 ? 'neg' : ''}">${moeda(c.saldo)}</dd></div></dl>
+    ${c.certa ? `<p class="texto">Conta: <b>${esc(item.nome)}</b></p>` : c.opcoes.length ? `<label class="campo"><span>Em qual conta?</span><select name="destino"><option value="">Cadastrar como conta nova</option>${c.opcoes.map(i => `<option value="${esc(i.id)}" ${i.id === c.destino ? 'selected' : ''}>${esc(i.nome)}</option>`).join('')}</select></label>` : ''}
+    ${item ? '' : `<label class="campo"><span>Nome da conta</span><input name="nome" maxlength="60" autocomplete="off" value="${esc(c.nome ?? c.banco)}" placeholder="Ex.: Conta do dia a dia"></label>`}
+    ${velho ? `<div class="alerta alerta-lim"><span>Você já informou um saldo mais novo neste mês: ${moeda(antes.v)} em ${dataBR(antes.d)}. Se continuar, vale o do extrato.</span></div>`
+      : antes ? `<p class="nota">Saldo anterior em ${esc(nomeMes(m))}: ${moeda(antes.v)}${antes.d ? `, de ${dataBR(antes.d)}` : ''}.</p>` : ''}
+    ${maisNovo ? `<div class="alerta alerta-lim"><span>O extrato é de ${esc(nomeMes(m))} e você já tem saldo de um mês mais novo. Ele entra em ${esc(nomeMes(m))}, e o saldo atual não muda.</span></div>` : ''}
+    <p class="erro-campo" id="ccErro" role="alert" hidden></p>
+    <div class="sheet-acoes"><button type="button" class="btn" data-cc="fechar">Cancelar</button><button type="submit" class="btn btn-prim">${item ? 'Atualizar saldo' : 'Cadastrar conta'}</button></div>`;
+}
+async function salvarContaLida() {
+  const c = contaLida, itens = st.prefs.patrimonio.itens, item = itens.find(i => i.id === c.destino), m = c.dia.slice(0, 7);
+  const nome = item ? item.nome : $('#formExtConta').nome.value.trim();
+  if (!nome) { const e = $('#ccErro'); e.textContent = 'Dê um nome à conta.'; e.hidden = false; $('#formExtConta').nome.focus(); return; }
+  const base = item || { id: gerarId(), nome, grupo: 'conta', classe: CLASSE_CORRENTE, instituicao: c.banco && c.banco !== nome ? c.banco : '', liquidez: '', inicio: '', fim: '', aplicado: 0, valores: {} };
+  const novo = definirValor({ ...base, agencia: c.agencia, numero: c.numero }, m, c.saldo, c.dia);
+  $('#dlgExtConta').close(); st.mes = m;
+  await salvarPatrimonio(item ? itens.map(i => (i.id === item.id ? novo : i)) : [...itens, novo], `${nome}: saldo ${moeda(c.saldo)} em ${dataBR(c.dia)}. Também está no Patrimônio.`);
+}
+
+function renderContas() {
+  const m = st.mes, itens = st.prefs.patrimonio.itens, { contas, total, dif, novas } = contasCorrentes(itens, m), futuro = m > mesISO();
+  if (!contas.length) {
+    const ini = primeiroMes(itens.filter(ehContaCorrente));
+    $('#view').innerHTML = `<section class="card"><h2 class="sec">Conta Corrente</h2>
+      ${ini ? `<p class="texto"><strong>Não há saldo de conta corrente até ${esc(nomeMes(m))}.</strong> O primeiro é de ${esc(nomeMes(ini))}.</p>
+        <div class="btns"><button class="btn" data-acao="ir-mes" data-mes="${ini}">Ir para ${esc(nomeMes(ini))}</button><button class="btn btn-prim" data-acao="cc-nova">Adicionar conta</button></div>`
+      : `<p class="texto"><strong>Veja quanto você tem em cada banco.</strong> Cadastre suas contas correntes com o saldo de hoje. Elas entram sozinhas no Patrimônio, em Contas e dinheiro.</p>
+        <div class="btns"><button class="btn btn-prim" data-acao="cc-extrato">Importar saldo do extrato</button><button class="btn" data-acao="cc-nova">Adicionar à mão</button></div>
+        <p class="nota">O extrato pode ser PDF, OFX ou CSV e precisa trazer agência, conta e saldo.</p>`}</section>`;
+    return;
+  }
+  const ant = somarMes(m, -1), neg = contas.filter(c => c.valor < 0);
+  const positivos = contas.filter(c => c.valor > 0), somaPos = positivos.reduce((s, c) => s + c.valor, 0);
+  const velhas = futuro ? [] : contas.filter(c => c.repetido), evo = [];
+  const ini = primeiroMes(itens.filter(ehContaCorrente));
+  for (let k = m; k >= ini && evo.length < 6; k = somarMes(k, -1)) evo.unshift({ m: k, total: contasCorrentes(itens, k).total });
+  const maxEvo = Math.max(1, ...evo.map(x => Math.abs(x.total)));
+  const outras = resumoMes(itens, m).linhas.filter(l => l.item.grupo === 'conta' && !ehContaCorrente(l.item) && l.valor > 0);
+  $('#view').innerHTML = `
+    <section class="card cc-topo">
+      <p class="kpi-rot">Saldo em contas correntes${futuro ? ' (último informado)' : ''}</p>
+      <p class="kpi-big ${total < 0 ? 'neg' : ''}"><span class="conta-num" id="kCC">${moeda(total)}</span></p>
+      <p class="nota cc-sub">${contas.length === 1 ? '1 conta' : `${numero(contas.length)} contas`}${dif === null || futuro ? '' : ` · <b class="${clsValor(dif)}">${dif ? moedaSinal(dif) : 'igual'}</b> em relação a ${esc(nomeMes(ant))}${novas ? `, sem contar ${novas === 1 ? 'a conta nova' : 'as contas novas'}` : ''}`}</p>
+      ${positivos.length > 1 ? `<div class="cc-faixa" role="img" aria-label="${esc(positivos.map(c => `${c.item.nome} ${numero(Math.round(c.valor / somaPos * 100))}%`).join(', '))}">${positivos.map(c => { const k = corConta(c.item); return `<span class="${k.fundo ? '' : `cc-${k.cls}`}" style="flex:${c.valor} 1 0;${k.fundo ? `background:${k.fundo}` : ''}"></span>`; }).join('')}</div>
+      <p class="cc-leg">${positivos.map(c => { const k = corConta(c.item); return `<span><i class="${k.fundo ? '' : `cc-${k.cls}`}" style="${k.fundo ? `background:${k.fundo}` : ''}"></i>${esc(c.item.nome)} <b>${numero(Math.round(c.valor / somaPos * 100))}%</b></span>`; }).join('')}</p>` : ''}
+      ${neg.length ? `<div class="alerta alerta-crit"><span><b>${esc(neg.map(c => c.item.nome).join(', '))}</b> ${neg.length === 1 ? 'está' : 'estão'} no negativo. O cheque especial cobra juros por dia.</span></div>` : ''}
+      ${velhas.length ? `<div class="alerta alerta-lim"><span>${velhas.length === 1 ? `O saldo de <b>${esc(velhas[0].item.nome)}</b> é` : `${numero(velhas.length)} saldos são`} de um mês anterior. Toque na conta para atualizar.</span></div>` : ''}
+    </section>
+    <section class="card">
+      <div class="sec-linha"><h2 class="sec">Suas contas</h2><span class="nota" style="margin:0">Toque para atualizar o saldo</span></div>
+      <div class="cc-grade">
+        ${contas.map(c => { const k = corConta(c.item), mv = futuro ? { n: 0, dia: diaDoSaldo(c.item, c.mesRef, hojeISO()) } : movDesdeSaldo(c, m);
+          return `<div class="cc-item"><button class="cartao cc-cartao ${k.cls}" style="${k.estilo}" data-acao="cc-editar" data-id="${esc(c.item.id)}" aria-label="${esc(`${c.item.nome}, saldo ${moedaSinal(c.valor)}. Atualizar`)}">
+            <span class="cartao-topo"><span class="cartao-nome">${esc(c.item.nome)}</span></span>
+            <span class="cartao-num cartao-txt">${esc(c.item.agencia && c.item.numero ? `ag. ${c.item.agencia} · conta •••• ${finalConta(c.item.numero)}` : 'conta corrente')}</span>
+            <span class="cartao-pe"><span class="cartao-total cc-saldo">${moeda(c.valor)}</span><span class="cartao-n">${c.valor < 0 ? 'no negativo · ' : ''}${c.item.dias?.[c.mesRef] ? `saldo de ${dataCurta(mv.dia)}` : `saldo de ${mesCurtoPat(c.mesRef)}`}</span></span></button>
+            ${mv.n ? `<div class="cc-mov"><span>Depois disso, nos lançamentos: <b class="pos">+${moeda(mv.ent)}</b> <b class="neg">−${moeda(mv.sai)}</b></span><span>Saldo estimado <b>${moeda(mv.estimado)}</b> <button class="link" data-acao="cc-usar" data-id="${esc(c.item.id)}">Usar este saldo</button></span></div>` : ''}</div>`; }).join('')}
+      </div>
+      <div class="cc-botoes"><button class="btn btn-prim" data-acao="cc-extrato">Importar saldo do extrato</button><button class="btn" data-acao="cc-nova">Adicionar à mão</button></div>
+      <p class="nota">O extrato pode ser PDF, OFX ou CSV e precisa trazer agência, conta e saldo. Só o saldo entra aqui.</p>
+      <p class="nota">As mesmas contas aparecem no Patrimônio, em Contas e dinheiro (${moeda(resumoMes(itens, m).grupos.conta)}${outras.length ? `, com ${esc(outras.map(l => `${l.item.nome} ${moeda(l.valor)}`).join(' e '))}` : ''}). O que você muda aqui muda lá, e vice-versa. O saldo estimado não inclui pagamento de fatura nem transferência entre contas suas: confira com o banco antes de usar.</p>
+    </section>
+    ${evo.length > 1 ? `<section class="card"><h2 class="sec">Saldo mês a mês</h2>
+      <div class="bars">${evo.map(x => `<button class="bar ${x.m === m ? 'bar-atual' : ''}" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(x.total)}"><span class="bar-nome">${mesCurtoPat(x.m)}</span><span class="bar-trilha"><span class="bar-fill ${x.total >= 0 ? 'pat' : ''}" style="--w:${(Math.abs(x.total) / maxEvo * 100).toFixed(1)}%"></span></span><span class="bar-val ${x.total < 0 ? 'neg' : ''}">${moeda(x.total)}</span></button>`).join('')}</div>
+      <p class="nota">Mês sem atualização repete o último saldo de cada conta. Toque num mês para abrir.</p></section>` : ''}`;
+  contaAte($('#kCC'), total, 'cc', moeda);
+}
+
 function renderPatrimonio() {
   const pat = st.prefs.patrimonio;
   const m = st.mes;
@@ -2876,7 +3020,7 @@ function renderPatrimonio() {
             <span class="item-tit" style="display:block">${esc(l.item.nome)}</span>
             <span class="item-sub" style="display:block">${l.repetido ? `<span class="etq etq-cinza">valor de ${mesCurtoPat(l.mesRef)}</span>` : ''}${l.item.fim && l.item.fim < hojeISO() && l.valor > 0 ? '<span class="etq etq-amb">vencido</span>' : ''}${esc([l.item.classe, l.item.ref === 'liquido' ? 'saldo líquido' : '', l.item.instituicao, LIQUIDEZ[l.item.liquidez], l.item.fim ? `${l.item.fim < hojeISO() ? 'venceu' : 'vence'} ${dataBR(l.item.fim)}` : ''].filter(Boolean).join(' · '))}${l.item.aplicado && l.valor > 0 ? `<span style="display:block">aplicado ${moeda(movimentosItem(l.item, diaDoSaldo(l.item, l.mesRef, hojeISO())).aplicado)}</span>` : ''}</span>
           </span>
-          <span class="item-val ${g === 'divida' && l.valor ? 'neg' : ''}">${g === 'divida' && l.valor ? '-' : ''}${moeda(l.valor)}${ganhoHTML(l)}</span>
+          <span class="item-val ${(g === 'divida' && l.valor) || l.valor < 0 ? 'neg' : ''}">${g === 'divida' && l.valor ? '-' : ''}${moeda(l.valor)}${ganhoHTML(l)}</span>
         </button>`).join('')}`).join('')}
       <div class="btns" style="margin-top:12px"><button class="btn btn-prim btn-peq" data-acao="pat-novo">Adicionar item</button></div>
     </section>`;
@@ -2937,18 +3081,24 @@ function preencherClassesPat(grupo, atual) {
   $('#patInvWrap').hidden = grupo !== 'investimento';
   const sel = $('#formPat').classe;
   sel.innerHTML = CLASSES[grupo].map(c => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  $('#patNumWrap').hidden = $('#patNegWrap').hidden = !(grupo === 'conta' && sel.value === CLASSE_CORRENTE);
+  // com o mesmo nome da conta dos lançamentos, o app soma o movimento depois do saldo
+  if (grupo === 'conta') { $('#formPat').nome.setAttribute('list', 'listaContasPat'); $('#listaContasPat').innerHTML = contasDinheiro().filter(c => !c.sem).map(c => `<option value="${esc(c.conta)}">`).join(''); }
+  else $('#formPat').nome.removeAttribute('list');
   $('#patValorRot').textContent = `${grupo === 'divida' ? 'Quanto falta pagar' : 'Valor'} em ${nomeMes(st.mes)}`;
   $('#formPat').nome.placeholder = { investimento: 'Ex.: CDB Banco X, Tesouro Selic', conta: 'Ex.: Nubank, carteira', bem: 'Ex.: Apartamento, Carro', divida: 'Ex.: Financiamento do carro' }[grupo];
 }
 
-function abrirPat(item = null) {
+/** cc: aberto pela aba Conta Corrente, já com o tipo e a classe certos. */
+function abrirPat(item = null, cc = false) {
   const f = $('#formPat');
   f.reset();
   patCtx = { item };
   $('#patErro').hidden = true;
-  $('#patTitulo').textContent = item ? 'Editar item' : 'Novo item';
+  $('#patTitulo').textContent = cc ? (item ? 'Atualizar conta corrente' : 'Nova conta corrente') : item ? 'Editar item' : 'Novo item';
+  f.classList.toggle('pat-cc', cc);
   $('#patExcluir').hidden = !item;
-  const grupo = item?.grupo || 'investimento';
+  const grupo = item?.grupo || (cc ? 'conta' : 'investimento');
   f.grupo.value = grupo;
   preencherClassesPat(grupo, item?.classe);
   f.nome.value = item?.nome || '';
@@ -2966,7 +3116,10 @@ function abrirPat(item = null) {
   $('#patAportes').innerHTML = (item?.aportes || []).map(linhaAporte).join('');
   ajustarFormInv();
   const v = item ? valorNoMes(item, st.mes) : null;
-  f.valor.value = v ? formatarValorCampo(v.valor) : '';
+  f.valor.value = v ? formatarValorCampo(Math.abs(v.valor)) : '';
+  f.negativo.checked = v?.valor < 0;
+  f.agencia.value = item?.agencia || ''; f.numero.value = item?.numero || '';
+  $('#patExtrato').hidden = !(cc && item);
   // num item novo, o valor do mês acompanha o valor aplicado até a pessoa mexer nele
   patCtx.valorManual = !!item;
   $('#patHist').hidden = !item;
@@ -2975,7 +3128,7 @@ function abrirPat(item = null) {
     $('#patHist').innerHTML = hist.length ? `Últimos valores: ${hist.map(([k, x]) => `${mesCurtoPat(k)} ${moeda(x)}`).join(' · ')}` : '';
   }
   $('#dlgPat').showModal();
-  if (!item) f.nome.focus();
+  if (!item) f.nome.focus(); else if (cc) { f.valor.focus(); f.valor.select(); }
 }
 
 /** Uma linha de aporte ou resgate no formulário. */
@@ -2987,6 +3140,7 @@ const linhaAporte = (a = null) => `<div class="aporte">
 /** Mostra só o que faz sentido: a taxa depende do tipo; bruto e líquido são iguais sem imposto. */
 function ajustarFormInv() {
   const f = $('#formPat'), inv = f.grupo.value === 'investimento', ix = f.indexador.value;
+  $('#patNumWrap').hidden = $('#patNegWrap').hidden = !(f.grupo.value === 'conta' && f.classe.value === CLASSE_CORRENTE);
   $('#patTaxaWrap').hidden = !ix;
   $('#patTaxaRot').textContent = { cdi: '% do CDI', cdimais: 'CDI + (% ao ano)', selic: 'Selic + (% ao ano)', pre: '% ao ano', ipca: 'IPCA + (% ao ano)' }[ix] || 'Taxa';
   f.taxa.placeholder = { cdi: '110', cdimais: '1,5', selic: '0,05', pre: '13,5', ipca: '7,2' }[ix] || '';
@@ -3013,9 +3167,10 @@ async function salvarPat(e) {
   const f = $('#formPat');
   const err = $('#patErro');
   const nome = f.nome.value.trim();
-  const v = parseValorBR(f.valor.value);
+  const lido = parseValorBR(f.valor.value), corrente = f.grupo.value === 'conta' && f.classe.value === CLASSE_CORRENTE;
+  const v = corrente && f.negativo.checked ? -Math.abs(lido) : lido;
   if (!nome) { err.textContent = 'Dê um nome ao item.'; err.hidden = false; f.nome.focus(); return; }
-  if (!Number.isFinite(v) || v < 0) { err.textContent = 'Informe o valor, como 15.000,00 (pode ser 0).'; err.hidden = false; f.valor.focus(); return; }
+  if (!Number.isFinite(v) || (v < 0 && !corrente)) { err.textContent = 'Informe o valor, como 15.000,00 (pode ser 0).'; err.hidden = false; f.valor.focus(); return; }
   const inv = f.grupo.value === 'investimento';
   if (inv && f.inicio.value && f.fim.value && f.fim.value < f.inicio.value) { err.textContent = 'O vencimento não pode ser antes da data de início.'; err.hidden = false; f.fim.focus(); return; }
   const aplicado = inv && f.aplicado.value.trim() ? parseValorBR(f.aplicado.value) : 0;
@@ -3031,13 +3186,14 @@ async function salvarPat(e) {
   // o investimento cujo saldo não foi mexido continua com o último informado: repetir o valor antigo como se fosse de hoje distorceria a rentabilidade
   const antes = patCtx?.item && inv ? valorNoMes(patCtx.item, st.mes) : null;
   const mesmoSaldo = antes && antes.valor === arred(v);
-  const extras = inv ? { imposto: patCtx?.impManual ? f.imposto.value : '', indexador, taxa, aportes: ap.lista, ref: $('#patRefWrap').hidden ? base.ref || '' : f.ref.value } : {};
+  const extras = inv ? { imposto: patCtx?.impManual ? f.imposto.value : '', indexador, taxa, aportes: ap.lista, ref: $('#patRefWrap').hidden ? base.ref || '' : f.ref.value }
+    : corrente ? { agencia: numeroConta(f.agencia.value), numero: numeroConta(f.numero.value) } : {};
   const definir = (i, m, val) => (mesmoSaldo ? i : definirValor(i, m, val, hojeISO()));
   const item = definir({ ...base, ...extras, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim(),
     liquidez: inv ? f.liquidez.value : '', inicio: inv ? f.inicio.value : '', fim: inv ? f.fim.value : '', aplicado: arred(aplicado) }, st.mes, v);
   const itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
   $('#dlgPat').close();
-  await salvarPatrimonio(itens, patCtx?.item ? 'Item atualizado' : `"${nome}" adicionado ao patrimônio`);
+  await salvarPatrimonio(itens, patCtx?.item ? 'Item atualizado' : f.classList.contains('pat-cc') ? `"${nome}" adicionada aqui e no Patrimônio` : `"${nome}" adicionado ao patrimônio`);
 }
 
 async function excluirPat() {
@@ -3524,6 +3680,15 @@ const acoes = {
   'orc-sugerir': () => abrirSugestao(),
   'orc-sug-dispensar': () => { dispensarSug(); renderOrcamento(); toast('A sugestão continua em Editar orçamento'); },
   'pat-novo': () => abrirPat(),
+  'cc-nova': () => abrirPat(null, true),
+  'cc-extrato': () => pedirExtratoConta(),
+  'cc-editar': b => { const i = st.prefs.patrimonio.itens.find(x => x.id === b.dataset.id); if (i) abrirPat(i, true); },
+  'cc-usar': async b => {
+    const c = contasCorrentes(st.prefs.patrimonio.itens, st.mes).contas.find(x => x.item.id === b.dataset.id);
+    if (!c) return;
+    const { estimado } = movDesdeSaldo(c, st.mes), dia = st.mes < mesISO() ? diaDoSaldo({ dias: {} }, st.mes) : hojeISO();
+    await salvarPatrimonio(st.prefs.patrimonio.itens.map(i => (i.id === c.item.id ? definirValor(i, st.mes, estimado, dia) : i)), `${c.item.nome}: saldo ${moeda(estimado)}. Dá para desfazer com Voltar.`);
+  },
   'inv-abrir': () => { const d = $('#dlgInv'); if (!d.open) d.showModal(); pintarConsultor(); d.scrollTop = 0; },
   'inv-tentar': () => { taxasEstado = ''; carregarTaxas(); pintarConsultor(); },
   'pat-editar': b => { const i = st.prefs.patrimonio.itens.find(x => x.id === b.dataset.id); if (i) abrirPat(i); },
@@ -3532,7 +3697,7 @@ const acoes = {
   'pat-salvar-saldos': async () => {
     const vals = rascunhoPatAtual();
     const erro = $('#patSaldosErro');
-    const ruins = Object.entries(vals).filter(([, t]) => t.trim() && !(parseValorBR(t) >= 0));
+    const ruins = Object.entries(vals).filter(([id, t]) => t.trim() && !(parseValorBR(t) >= 0 || (parseValorBR(t) < 0 && ehContaCorrente(st.prefs.patrimonio.itens.find(i => i.id === id)))));
     if (ruins.length) {
       const nome = st.prefs.patrimonio.itens.find(i => i.id === ruins[0][0])?.nome;
       erro.textContent = `Valor inválido em "${nome}". Use números, como 12.500,00.`; erro.hidden = false;
@@ -3860,7 +4025,7 @@ async function abrirExtrato(arq, opts = {}) {
       const ext = lerExtratoPDF(lido.paginas, lido.linhas);
       pdf = ext ? { ...ext, tipo: 'extrato' } : { ...lerFaturaPDF(lido.linhas), tipo: 'fatura' };
     } catch (ex) {
-      if (ex.code === 'senha') { $('#toast').classList.remove('on'); $('#dlgSenhaPdf').showModal(); return { status: 'erro', motivo: 'PDF com senha' }; }
+      if (ex.code === 'senha') { $('#toast').classList.remove('on'); $('#dlgSenhaPdf').dataset.para = ''; $('#dlgSenhaPdf').showModal(); return { status: 'erro', motivo: 'PDF com senha' }; }
       return falha(ex.message || 'Não consegui ler este PDF.');
     }
     if (pdf.linhas.length < 2) return falha('Não encontrei lançamentos neste PDF. Ele precisa ser o extrato ou a fatura gerada pelo banco (com texto), não uma foto ou digitalização. Se não der, use o CSV ou OFX.');
@@ -4723,7 +4888,7 @@ function ligarImp() {
   // PDF com senha: passo a passo para salvar uma cópia sem senha pelo navegador
   $('#dlgSenhaPdf').addEventListener('click', e => {
     if (e.target.closest('[data-fechar-senha]') || e.target === $('#dlgSenhaPdf')) $('#dlgSenhaPdf').close();
-    else if (e.target.closest('#spEscolher')) { $('#dlgSenhaPdf').close(); acoes['importar-arquivo'](); }
+    else if (e.target.closest('#spEscolher')) { const d = $('#dlgSenhaPdf'), conta = d.dataset.para === 'conta'; d.close(); if (conta) pedirExtratoConta(contaLida?.alvo); else acoes['importar-arquivo'](); }
   });
 }
 
@@ -4933,6 +5098,17 @@ function iniciar() {
   });
   $('#formPat').addEventListener('submit', salvarPat);
   $('#patFechar').addEventListener('click', () => $('#dlgPat').close());
+  $('#patExtratoBtn').addEventListener('click', () => { const id = patCtx?.item?.id || ''; $('#dlgPat').close(); pedirExtratoConta(id); });
+  $('#arqConta').addEventListener('change', e => lerExtratoConta(e.target.files[0]));
+  $('#formExtConta').addEventListener('submit', e => { e.preventDefault(); salvarContaLida(); });
+  $('#formExtConta').addEventListener('input', e => { if (e.target.name === 'nome') contaLida.nome = e.target.value; });
+  $('#formExtConta').addEventListener('change', e => { if (e.target.name === 'destino') { contaLida.destino = e.target.value; renderConta(); } });
+  $('#formExtConta').addEventListener('click', e => {
+    const o = e.target.closest('[data-cc]')?.dataset.cc, id = contaLida?.alvo || '';
+    if (!o) return;
+    $('#dlgExtConta').close();
+    if (o === 'outro') pedirExtratoConta(id); else if (o === 'mao') abrirPat(st.prefs.patrimonio.itens.find(i => i.id === id) || null, true);
+  });
   $('#patExcluir').addEventListener('click', excluirPat);
   ligarConsultorInv();
   ligarSugestao();
@@ -4975,7 +5151,7 @@ function iniciar() {
     if (document.visibilityState === 'visible' && store.pronto()) carregar({ silencioso: true });
   });
   setInterval(() => {
-    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open) {
+    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open && !$('#dlgExtConta').open) {
       carregar({ silencioso: true });
     }
   }, 30000);
@@ -4991,7 +5167,7 @@ function iniciar() {
     let recarregou = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!tinhaControle || recarregou) return;
-      if ($('#dlgTx').open || $('#dlgPat').open) return; // não perde o que está sendo digitado
+      if ($('#dlgTx').open || $('#dlgPat').open || $('#dlgExtConta').open) return; // não perde o que está sendo digitado
       recarregou = true;
       location.reload();
     });

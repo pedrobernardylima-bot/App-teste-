@@ -24,6 +24,10 @@ export const CLASSES = {
   divida: ['Financiamento imobiliário', 'Financiamento de veículo', 'Empréstimo', 'Cartão de crédito', 'Outras dívidas'],
 };
 
+export const CLASSE_CORRENTE = 'Conta corrente';
+/** Conta corrente: aparece na aba Conta Corrente e em Contas e dinheiro. É a única que pode ter saldo negativo (cheque especial). */
+export const ehContaCorrente = i => i?.grupo === 'conta' && i.classe === CLASSE_CORRENTE;
+
 export const CLASSE_RESERVA = 'Reserva de emergência';
 
 /** Em quanto tempo o dinheiro de um investimento volta para a conta. */
@@ -68,6 +72,9 @@ export function impostoPadrao(classe, nome = '') {
   return 'regressivo';
 }
 
+/** Número de agência ou de conta: só dígitos, hífen e o X do verificador. */
+export const numeroConta = s => String(s || '').toUpperCase().replace(/[^\dX-]/g, '').slice(0, 20);
+const diasValidos = dias => Object.fromEntries(Object.entries(dias || {}).filter(([m, d]) => DATA.test(d || '') && d.startsWith(m)));
 function extrasInvestimento(i) {
   const taxa = Number(i.taxa);
   const indexador = INDEXADORES[i.indexador] && Number.isFinite(taxa) && taxa >= 0 && taxa <= 1000 ? i.indexador : '';
@@ -78,7 +85,7 @@ function extrasInvestimento(i) {
     aportes: (Array.isArray(i.aportes) ? i.aportes : [])
       .filter(a => a && DATA.test(a.data || '') && Number.isFinite(Number(a.valor)) && Number(a.valor) !== 0)
       .map(a => ({ data: a.data, valor: arred(Number(a.valor)) })).sort((a, b) => a.data.localeCompare(b.data)),
-    dias: Object.fromEntries(Object.entries(i.dias || {}).filter(([m, d]) => DATA.test(d || '') && d.startsWith(m))),
+    dias: diasValidos(i.dias),
   };
 }
 
@@ -110,8 +117,9 @@ export function normalizarPatrimonio(p) {
     // quanto foi aplicado no início (0 = não informado)
     aplicado: i.grupo === 'investimento' && Number.isFinite(Number(i.aplicado)) && Number(i.aplicado) > 0 ? arred(Number(i.aplicado)) : 0,
     ...(i.grupo === 'investimento' ? extrasInvestimento(i) : {}),
+    ...(ehContaCorrente(i) ? { dias: diasValidos(i.dias), agencia: numeroConta(i.agencia), numero: numeroConta(i.numero) } : {}),
     valores: Object.fromEntries(Object.entries(i.valores || {})
-      .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && Number(v) >= 0)
+      .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && (Number(v) >= 0 || ehContaCorrente(i)))
       .map(([m, v]) => [m, arred(Number(v))])),
   })) : [];
   const metaMeses = [3, 6, 12].includes(Number(p?.metaMeses)) ? Number(p.metaMeses) : 6;
@@ -250,8 +258,8 @@ export function resumoAplicado(itens, m) {
 
 /** Grava o valor do mês num item (devolve um item novo); dia = quando o saldo foi consultado. */
 export function definirValor(item, m, valor, dia = null) {
-  const novo = { ...item, valores: { ...item.valores, [m]: arred(Math.max(0, valor)) } };
-  if (dia && item.grupo === 'investimento') {
+  const novo = { ...item, valores: { ...item.valores, [m]: arred(ehContaCorrente(item) ? valor : Math.max(0, valor)) } };
+  if (dia && (item.grupo === 'investimento' || ehContaCorrente(item))) {
     novo.dias = { ...item.dias };
     if (dia.startsWith(m)) novo.dias[m] = dia; else delete novo.dias[m];
   }
@@ -291,4 +299,16 @@ export function vencimentos(itens, hoje, dias = 180, m = hoje.slice(0, 7)) {
     .filter(x => x.valor > 0 && x.dias <= dias)
     .map(x => ({ ...x, vencido: x.dias < 0 }))
     .sort((a, b) => a.dias - b.dias);
+}
+
+/** Contas correntes com saldo no mês, da maior para a menor: { item, valor, mesRef, repetido, antes } o total e a variação. */
+export function contasCorrentes(itens, m) {
+  const ant = somarMes(m, -1);
+  const contas = itens.filter(ehContaCorrente).map(item => ({ item, v: valorNoMes(item, m), antes: valorNoMes(item, ant)?.valor ?? null }))
+    .filter(x => x.v).map(({ item, v, antes }) => ({ item, valor: v.valor, mesRef: v.mesRef, repetido: v.mesRef !== m, antes }))
+    .sort((a, b) => b.valor - a.valor || a.item.nome.localeCompare(b.item.nome, 'pt-BR'));
+  const comAntes = contas.filter(c => c.antes !== null);
+  return { contas, total: arred(contas.reduce((s, c) => s + c.valor, 0)), 
+    // só as contas que já existiam: cadastrar uma conta nova não é dinheiro que entrou
+    dif: comAntes.length ? arred(comAntes.reduce((s, c) => s + c.valor - c.antes, 0)) : null, novas: contas.length - comAntes.length };
 }

@@ -91,10 +91,12 @@ export function lerExtratoPDF(paginas, texto = []) {
     const lim = Math.max(8, Math.min(passo * 0.62, 26));
     const desc = new Map(linhas.map(l => [l, []]));
     const naLinha = c => linhas.find(l => Math.abs(l.y - c.y) <= 2.5);
+    // valor mais largo que o título da coluna (alinhado à direita) começa antes dela: célula só de dinheiro nunca é descrição
+    const ehValor = c => c.x < geo.limDesc - 2 && c.x > geo.descX + 2 && dinheiroCelula(c.str) !== null && !!naLinha(c);
     const ultima = linhas.at(-1), soltos = [];
     let quebradas = false;
     for (const c of corpo) {
-      if (c.x < geo.descX - 2 || c.x >= geo.limDesc - 2) continue;
+      if (c.x < geo.descX - 2 || c.x >= geo.limDesc - 2 || ehValor(c)) continue;
       let alvo = naLinha(c);
       if (!alvo) {
         let d = Infinity;
@@ -110,7 +112,7 @@ export function lerExtratoPDF(paginas, texto = []) {
     if (pend.length && !desc.get(prim).some(c => c.y > prim.y + 2.5)) desc.get(prim).push(...pend.map(c => ({ ...c, y: prim.y + 1000 + c.y })));
     pend = quebradas ? soltos : [];
     for (const l of linhas) {
-      const resto = corpo.filter(c => Math.abs(c.y - l.y) <= 2.5 && c.x >= geo.limDesc - 2).sort((a, b) => a.x - b.x);
+      const resto = corpo.filter(c => Math.abs(c.y - l.y) <= 2.5 && (c.x >= geo.limDesc - 2 || ehValor(c))).sort((a, b) => a.x - b.x);
       const din = resto.map(c => ({ c, v: dinheiroCelula(c.str) })).filter(x => x.v !== null);
       if (!din.length) continue;
       let valor, saldo = null;

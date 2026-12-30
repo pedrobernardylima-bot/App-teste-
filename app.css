@@ -335,7 +335,7 @@ div.pz-item{cursor:default}
 .cartao.bk .cartao-num,.cartao.bk .cartao-n{opacity:1}
 .cartao.bk .cartao-est{border-color:color-mix(in srgb,var(--bk-t) 35%,transparent)}
 .cartao.bk .cartao-est-v b{color:var(--bk-e)}
-.tom-0{--c1:#1B1B1E;--c2:#3C3A40}.tom-1{--c1:#5A1020;--c2:#7A1828}.tom-2{--c1:#262B33;--c2:#474E5A}.tom-3{--c1:#4A3A3E;--c2:#6B5559}
+.tom-0,.cc-tom-0{--c1:#1B1B1E;--c2:#3C3A40}.tom-1,.cc-tom-1{--c1:#5A1020;--c2:#7A1828}.tom-2,.cc-tom-2{--c1:#262B33;--c2:#474E5A}.tom-3,.cc-tom-3{--c1:#4A3A3E;--c2:#6B5559}
 /* contas: um quadro por conta, com a cor do banco no topo e entradas e saídas lado a lado */
 .contas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin:0 0 12px}
 .conta{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}
@@ -509,11 +509,13 @@ details.guia[open] summary::before{transform:rotate(90deg)}
 .tab.on{color:var(--acc-t)}
 .tab.on::before{content:"";position:absolute;top:0;left:32%;right:32%;height:3px;border-radius:0 0 3px 3px;background:var(--accent)}
 /* celular: a largura acompanha o nome da aba, para a letra poder ser maior */
+/* tablet: com 7 abas e os nomes inteiros, a largura também segue o nome */
+@media (max-width:899px){ .tab{flex:1 1 auto} }
 @media (max-width:680px){ .tab{flex:1 1 auto;min-width:44px;font-size:12.5px;letter-spacing:-.02em} }
 .rot-curto{display:none}
 @media (max-width:680px){ .tab .rot-longo{display:none} .tab .rot-curto{display:inline} }
 @media (max-width:380px){ .tab{font-size:11.8px;letter-spacing:-.03em} .tab svg{width:26px;height:26px} }
-@media (max-width:340px){ .tab{font-size:10.6px;letter-spacing:-.035em} .tab svg{width:25px;height:25px} }
+@media (max-width:340px){ .tab{font-size:9.8px;letter-spacing:-.04em;min-width:38px} .tab svg{width:25px;height:25px} }
 .tab-badge{position:absolute;top:8px;left:calc(50% + 8px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;
   background:var(--amb);color:var(--on-amb,#fff);font-size:10.5px;line-height:18px;text-align:center}
 .fab{position:fixed;z-index:25;right:max(16px, env(safe-area-inset-right));bottom:calc(var(--tabs-h) + 14px + env(safe-area-inset-bottom));
@@ -1200,3 +1202,28 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
 .rec-mes{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:22px 4px 8px;padding-bottom:6px;border-bottom:1px solid var(--line);font-size:15px}
 .dup-acoes .btn{margin-right:4px}
 .imp-juntar{align-items:flex-start} .imp-juntar b{font-weight:600}
+/* ---------- conta corrente ---------- */
+.cc-sub{margin:2px 0 0}
+.cc-faixa{display:flex;gap:2px;height:14px;border-radius:99px;overflow:hidden;margin:14px 0 8px}
+.cc-faixa span{min-width:4px}
+.cc-leg{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;font-size:12.5px;color:var(--muted)}
+.cc-leg span{display:inline-flex;align-items:center;gap:5px} .cc-leg b{color:var(--fg);font-weight:600}
+.cc-leg i{width:10px;height:10px;border-radius:3px;box-shadow:0 0 0 1px var(--line)}
+.cc-tom-0,.cc-tom-1,.cc-tom-2,.cc-tom-3{background:var(--c2)}
+.cc-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:10px}
+.cc-item{display:flex;flex-direction:column;min-width:0}
+.cartao.cc-cartao{width:100%;min-height:122px}
+.cartao-total.cc-saldo{font-size:22px}
+.cc-mov{display:flex;flex-direction:column;gap:3px;padding:8px 4px 0;font-size:12.5px;color:var(--muted)}
+.cc-mov b{font-weight:600;white-space:nowrap} .cc-mov b:not(.pos):not(.neg){color:var(--fg)}
+.pat-cc .seg4,.pat-cc #patClasseWrap{display:none}
+.pat-neg{display:flex;align-items:center;gap:8px;font-size:13.5px;margin:-4px 0 12px}
+.pat-neg[hidden]{display:none}
+.cc-botoes{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px} .cc-botoes .btn{flex:1 1 180px}
+.cc-lido{margin:0 0 14px;border:1px solid var(--line);border-radius:12px;padding:4px 14px}
+.cc-lido div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-top:1px solid var(--line2)} .cc-lido div:first-child{border-top:0}
+.cc-lido dt{color:var(--muted);font-size:13.5px} .cc-lido dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.cc-lido-saldo dd{font-size:20px}
+.pat-extrato .btn{width:100%} .pat-extrato[hidden]{display:none}
+.pat-ou{display:flex;align-items:center;gap:10px;margin:12px 0;font-size:12.5px;color:var(--muted)} .pat-ou::before,.pat-ou::after{content:"";flex:1;height:1px;background:var(--line)}
+#patNumWrap[hidden]{display:none}
