@@ -24,11 +24,12 @@ import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMe
 import { compraDoEstorno, estornosForaDaCategoria } from './estornos.js';
 import { preverOrcamento, sugerirOrcamento } from './orcador.js';
 import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './grafpainel.js';
-import { normalizarAgenda, valorEm, reajustar, ocorrencia, doMes as doMesAg, acharLancamento, ligados, programados, cobertosNoMes, automaticas, marcarOc, marcarFatura, juntarAgendas, dataNoMes } from './agenda.js';
+import { corteEm, mudarDe, encerrarEm, itemEm, normalizarAgenda, valorEm, reajustar, ocorrencia, doMes as doMesAg, acharLancamento, ligados, programados, cobertosNoMes, automaticas, marcarOc, marcarFatura, juntarAgendas, dataNoMes } from './agenda.js';
+import { MAX_PASSOS, marcaTx, anotarPrefs, prefsDiferentes, mudouDepois, voltarPrefs, chaveDe, lerPassos, gravarPassos } from './historico.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.61.0';
+const VERSAO = '2.62.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'pagar', 'receber', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -38,18 +39,45 @@ let conf = lerConf();
 /*
  * Voltar: cada ação da pessoa (um toque, uma escolha, um envio) abre um passo. O que essa ação grava guarda,
  * antes, a versão anterior de cada lançamento e dos ajustes; "Voltar" regrava essas versões e apaga o que ela criou.
- * Gravações automáticas (avisos processados ao abrir o app) não entram.
+ * Gravações automáticas (avisos processados ao abrir o app) não entram. As últimas 15 ações ficam guardadas no aparelho
+ * (historico.js) e continuam valendo depois de fechar o app. "Avançar" refaz o que o Voltar desfez, até a pessoa
+ * fazer uma ação nova.
  */
-const hist = { passos: [], aberto: null, ate: 0, pausa: 0, tx: new Map(), prefs: '{}' };
+const hist = { passos: [], refazer: [], chave: null, fila: Promise.resolve(), lendo: null, aberto: null, ate: 0, pausa: 0, tx: new Map(), prefs: '{}' };
 const abrirPasso = () => { hist.aberto = null; hist.ate = Date.now() + 30000; };
 function passoAtual() {
   if (hist.pausa || Date.now() > hist.ate) return null;
   if (!hist.aberto) {
-    hist.aberto = { tx: new Map(), prefs: undefined };
+    hist.aberto = { tx: new Map(), dep: new Map() };
     hist.passos.push(hist.aberto);
-    if (hist.passos.length > 30) hist.passos.shift();
+    if (hist.passos.length > MAX_PASSOS) hist.passos.shift();
   }
   return hist.aberto;
+}
+/** Lugar dos dados: o histórico de uma conta nunca é usado em outra. */
+const chaveHist = () => (store instanceof NuvemStore ? `nuvem|${conf.url}|${store.userId}` : 'local');
+let histAgendado = false;
+function guardarHist() {
+  if (histAgendado || !hist.chave || hist.lendo) return; // ainda lendo o que estava guardado: grava tudo junto no fim
+  histAgendado = true;
+  queueMicrotask(() => { histAgendado = false; if (hist.chave) gravarPassos(hist.chave, hist.passos, hist.refazer); });
+}
+function esquecerHist() { hist.passos = []; hist.refazer = []; hist.aberto = null; hist.chave = null; hist.lendo = null; gravarPassos('', [], []); }
+/** Ao abrir o app (ou entrar em outra conta): traz as últimas ações deste lugar de dados, sem segurar a abertura. */
+function abrirHist() {
+  const k = chaveHist();
+  if (hist.chave === k) return;
+  if (hist.chave) { hist.passos = []; hist.refazer = []; }
+  hist.chave = k;
+  const lendo = hist.lendo = lerPassos(k).then(l => {
+    if (hist.lendo !== lendo) return; // trocou de conta enquanto lia
+    hist.lendo = null;
+    const novos = hist.passos.length;
+    hist.passos = [...l.passos, ...hist.passos].slice(-MAX_PASSOS);
+    if (!novos) hist.refazer = l.refazer;
+    atualizarVoltar();
+    if (novos) guardarHist();
+  });
 }
 /** Fotografa o que está gravado: é daqui que sai a "versão anterior" de cada passo. */
 function fotografar() { hist.tx = new Map(st.tx.map(t => [t.id, JSON.stringify(t)])); hist.prefs = JSON.stringify(st.prefs); }
@@ -63,10 +91,11 @@ function comHistorico(s) {
     if (dentro) return fn(...a);
     dentro++;
     try { registrar(...a); const r = await fn(...a); depois(...a); return r; }
-    finally { dentro--; atualizarVoltar(); }
+    finally { dentro--; atualizarVoltar(); guardarHist(); }
   };
-  const gravou = l => { for (const t of l) hist.tx.set(t.id, JSON.stringify({ ...JSON.parse(hist.tx.get(t.id) || '{}'), ...t })); };
-  const saiu = ids => { for (const id of ids) hist.tx.delete(id); };
+  const anotar = (id, t) => { const p = hist.pausa ? null : hist.aberto; if (p?.tx.has(id)) p.dep.set(id, marcaTx(t)); };
+  const gravou = l => { for (const t of l) { const n = { ...JSON.parse(hist.tx.get(t.id) || '{}'), ...t }; hist.tx.set(t.id, JSON.stringify(n)); anotar(t.id, n); } };
+  const saiu = ids => { for (const id of ids) { hist.tx.delete(id); anotar(id, null); } };
   // cada método chama o original; quando um chama o outro por dentro, o de dentro passa direto
   s.salvarTransacoes = embrulhar(o.salvar, l => antes(l.map(t => t.id)), gravou);
   s.salvarTransacao = embrulhar(o.um, t => antes([t.id]), t => gravou([t]));
@@ -76,7 +105,7 @@ function comHistorico(s) {
     const novo = JSON.stringify(p);
     if (novo === hist.prefs) return;
     const passo = passoAtual();
-    if (passo && passo.prefs === undefined) passo.prefs = hist.prefs;
+    if (passo) anotarPrefs(passo, JSON.parse(hist.prefs), p);
   }, p => { hist.prefs = JSON.stringify(p); });
   return s;
 }
@@ -161,6 +190,7 @@ async function carregar({ silencioso = false } = {}) {
     }
     st.estado = 'ok'; st.erro = '';
     fotografar();
+    abrirHist();
     aviso = await rodarAgenda();
   } catch (e) {
     st.estado = 'erro'; st.erro = e.message || String(e);
@@ -183,7 +213,7 @@ async function salvarPrefs() {
 function trocarStore(novaConf) {
   conf = novaConf; salvarConf(conf);
   store = comHistorico(criarStore(conf));
-  hist.passos = []; hist.aberto = null; // outro lugar de dados: o histórico do anterior não vale aqui
+  esquecerHist(); // outro lugar de dados: o histórico do anterior não vale aqui
   st.token = '';
   return carregar();
 }
@@ -196,58 +226,78 @@ function descreverPasso(p) {
   for (const [id, v] of p.tx) { if (v === null) { if (hist.tx.has(id)) cri++; } else if (!hist.tx.has(id)) exc++; else if (hist.tx.get(id) !== v) alt++; }
   const n = (k, txt) => `${txt} de ${numero(k)} ${k === 1 ? 'lançamento' : 'lançamentos'}`;
   const partes = [cri && n(cri, 'inclusão'), exc && n(exc, 'exclusão'), alt && n(alt, 'alteração')].filter(Boolean);
-  if (p.prefs !== undefined && !partes.length) {
-    const a = JSON.parse(p.prefs), b = JSON.parse(hist.prefs);
-    const mudou = k => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
+  if (p.prefs && !partes.length) {
+    const ks = new Set(prefsDiferentes(p, JSON.parse(hist.prefs)).map(chaveDe)), mudou = k => ks.has(k);
     partes.push(mudou('orcamento') || mudou('orcamentoMes') ? 'mudança no orçamento' : mudou('agenda') ? 'mudança em contas a pagar e recebimentos' : mudou('patrimonio') ? 'mudança no patrimônio'
       : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : mudou('metaPoupanca') ? 'mudança na meta de poupança' : 'mudança nos ajustes');
   }
   return partes.join(' e ') || 'última ação';
 }
 /** Tira do fim da pilha os passos que não mudaram nada (ex.: salvar sem alterar). */
-function limparPassosVazios() {
-  while (hist.passos.length) {
-    const p = hist.passos.at(-1);
-    const algo = (p.prefs !== undefined && p.prefs !== hist.prefs) || [...p.tx].some(([id, v]) => (v === null ? hist.tx.has(id) : hist.tx.get(id) !== v));
+function limparVazios(pilha) {
+  while (pilha.length) {
+    const p = pilha.at(-1);
+    const algo = prefsDiferentes(p, JSON.parse(hist.prefs)).length || [...p.tx].some(([id, v]) => (v === null ? hist.tx.has(id) : hist.tx.get(id) !== v));
     if (algo) break;
-    hist.passos.pop(); if (hist.aberto === p) hist.aberto = null;
+    pilha.pop(); if (hist.aberto === p) hist.aberto = null;
   }
 }
+/** Os dois botões aparecem juntos e não mudam de lugar: tocar várias vezes seguidas no Voltar nunca cai no Avançar. */
 function atualizarVoltar() {
-  const b = $('#btnVoltar');
+  const b = $('#btnVoltar'), a = $('#btnAvancar');
   if (!b) return;
-  limparPassosVazios();
-  const p = hist.passos.at(-1);
-  b.hidden = !p;
-  if (p) { const d = `Voltar: desfazer ${descreverPasso(p)}`; b.title = d; b.setAttribute('aria-label', d); }
+  limparVazios(hist.passos);
+  if (hist.aberto && hist.passos.at(-1) === hist.aberto) hist.refazer = []; // ação nova: não há mais o que refazer
+  limparVazios(hist.refazer);
+  const p = hist.passos.at(-1), r = hist.refazer.at(-1);
+  const por = (e, txt) => { e.hidden = !p && !r; e.disabled = !txt; e.title = txt; e.setAttribute('aria-label', txt || (e === b ? 'Voltar: nada para desfazer' : 'Avançar: nada para refazer')); };
+  por(b, p ? `Voltar: desfazer ${descreverPasso(p)}` : '');
+  por(a, r ? `Avançar: refazer ${r.desc || 'última ação desfeita'}` : '');
 }
-async function desfazer() {
-  limparPassosVazios();
-  const p = hist.passos.pop();
-  if (hist.aberto === p) hist.aberto = null;
-  if (!p) { toast('Nada para desfazer.'); return; }
-  const desc = descreverPasso(p);
-  hist.pausa++;
+/** Um de cada vez: tocar várias vezes seguidas desfaz (ou refaz) várias ações, na ordem. */
+const desfazer = () => (hist.fila = hist.fila.then(() => trocarPasso(false)));
+const refazer = () => (hist.fila = hist.fila.then(() => trocarPasso(true)));
+/** Desfaz o último passo e guarda o contrário dele na outra pilha; refazer é o mesmo caminho no sentido oposto. */
+async function trocarPasso(refaz) {
+  hist.pausa++; hist.aberto = null; hist.ate = 0;
+  let p = null;
+  const de = () => (refaz ? hist.refazer : hist.passos), para = () => (refaz ? hist.passos : hist.refazer);
   try {
-    const apagar = [], voltar = [];
+    // lê de novo antes: outro aparelho pode ter mudado alguma coisa depois
+    await carregar({ silencioso: true });
+    if (st.estado !== 'ok') throw new Error(st.erro || 'Não foi possível ler os dados agora.');
+    await hist.lendo;
+    limparVazios(de());
+    p = de().pop();
+    if (!p) { toast(refaz ? 'Nada para refazer.' : 'Nada para desfazer.'); return; }
+    const desc = (refaz && p.desc) || descreverPasso(p), prefs = JSON.parse(hist.prefs), dep = mudouDepois(p, id => (hist.tx.has(id) ? JSON.parse(hist.tx.get(id)) : null), prefs);
+    if ((dep.tx.length || dep.prefs.length) && !confirmar(`${refaz ? 'Refazer' : 'Desfazer'} ${desc}? Parte disso mudou de novo depois, em outro aparelho ou por um lançamento automático. Ao continuar, ${refaz ? 'a sua ação é refeita' : 'volta a versão de antes da sua ação'} e essa mudança se perde.`)) { de().push(p); return; }
+    const volta = { tx: new Map(), dep: new Map(), desc }; // o contrário deste passo
+    const apagar = [], gravar = [];
     for (const [id, v] of p.tx) {
-      if (v === null) { if (hist.tx.has(id)) apagar.push(id); }
-      else if (hist.tx.get(id) !== v) voltar.push(JSON.parse(v));
+      const agora = hist.tx.get(id) ?? null;
+      if (agora === v) continue;
+      if (v === null) apagar.push(id); else gravar.push(JSON.parse(v));
+      volta.tx.set(id, agora); volta.dep.set(id, marcaTx(v === null ? null : JSON.parse(v)));
     }
     if (apagar.length) await store.excluirTransacoes(apagar);
-    if (voltar.length) {
+    if (gravar.length) {
       // no aparelho a gravação mescla campos: apaga antes para voltar exatamente como era
-      if (store instanceof LocalStore) await store.excluirTransacoes(voltar.map(t => t.id));
-      await store.salvarTransacoes(voltar);
+      if (store instanceof LocalStore) await store.excluirTransacoes(gravar.map(t => t.id));
+      await store.salvarTransacoes(gravar);
     }
-    if (p.prefs !== undefined) await store.salvarPrefs(JSON.parse(p.prefs));
+    if (p.prefs) { const novo = voltarPrefs(p, prefs); await store.salvarPrefs(novo); anotarPrefs(volta, prefs, novo); }
+    para().push(volta);
+    if (para().length > MAX_PASSOS) para().shift();
     st.sel.clear();
     await carregar({ silencioso: true });
-    toast(`Desfeito: ${desc}`);
+    limparVazios(de());
+    const n = de().length;
+    toast(`${refaz ? 'Refeito' : 'Desfeito'}: ${desc}${n ? `. Dá para ${refaz ? 'avançar' : 'voltar'} mais ${numero(n)}` : ''}`);
   } catch (e) {
-    hist.passos.push(p); // não deu: o passo continua para tentar de novo
+    if (p) de().push(p); // não deu: o passo continua para tentar de novo
     toast(e.message, true);
-  } finally { hist.pausa--; atualizarVoltar(); }
+  } finally { hist.pausa--; atualizarVoltar(); guardarHist(); }
 }
 
 /** Copia os lançamentos para o mês seguinte (mesmo dia), sem repetir o que já está lá e sem mexer em parcelas. */
@@ -1989,7 +2039,7 @@ function notasHTML() {
       // o texto e o botão mudam com as caixas marcadas na lista (atualizarMover)
       barra = `<div class="cartao-mover" id="contaMover">
         <span class="mover-txt"><span id="moverTxt" aria-live="polite"></span><small id="moverDica"></small>
-          <label id="moverTodosWrap" hidden><input type="checkbox" id="moverTodos"><span>Incluir os outros meses (${numero(todas)} ao todo)</span></label></span>
+          <label id="moverTodosWrap" hidden><input type="checkbox" id="moverTodos"><span>Só os programados daqui para frente (${numero(programadosDaConta(sel).length)})</span></label></span>
         <span class="cartao-mover-acao"><select data-conta-destino aria-label="Conta de destino"><option value="">${outras.length ? 'Escolha a conta' : 'Nenhuma outra conta'}</option>${outras.map(c => `<option value="${esc(c.k)}">${esc(c.nome)}</option>`).join('')}${sel.sem ? '' : '<option value="sem">Sem conta informada</option>'}<option value="__nova">＋ Adicionar conta…</option></select>
         <button class="btn btn-peq" data-acao="nota-mover" id="moverBtn">Passar</button><button class="btn btn-peq btn-perigo" data-acao="nota-excluir" id="moverExcluir">Excluir</button></span>
       </div>`;
@@ -2004,12 +2054,14 @@ function notasHTML() {
     <button class="btn btn-peq contas-add" data-acao="nota-nova">＋ Adicionar conta</button>`;
 }
 
-/** O que o botão Passar leva: só os marcados na lista; sem marcar, os da lista na tela (mês aberto); "outros meses" só a pedido. */
+/** Lançamentos da conta que ainda não aconteceram: depois de hoje e do mês aberto em diante. O que já passou nunca entra. */
+const programadosDaConta = c => txDaConta(c, st.tipoDin).filter(t => t.data > hojeISO() && t.data.slice(0, 7) >= st.mes);
+/** O que Passar e Excluir levam: só os marcados; sem marcar, os da lista na tela (mês aberto); a série programada, só a pedido e só para frente. */
 function alvoMover() {
   const marcados = st.tx.filter(t => st.sel.has(t.id));
   if (marcados.length) return { modo: 'sel', lista: marcados };
   const origem = contasDinheiro().find(c => c.k === st.contaDin);
-  if ($('#moverTodos')?.checked && origem) return { modo: 'todos', lista: txDaConta(origem, st.tipoDin) };
+  if ($('#moverTodos')?.checked && origem) return { modo: 'todos', lista: programadosDaConta(origem) };
   return { modo: 'mes', lista: filtrados() };
 }
 function atualizarMover() {
@@ -2021,10 +2073,10 @@ function atualizarMover() {
   const qt = n === 1 ? `a ${NOME_TIPO[st.tipoDin][0]}` : `as ${numero(n)} ${NOME_TIPO[st.tipoDin][1]}`;
   $('#moverTxt').innerHTML = modo === 'sel' ? `Passar <b>${n === 1 ? `a ${NOME_TIPO[st.tipoDin][0]} marcada` : `as ${numero(n)} ${NOME_TIPO[st.tipoDin][1]} marcadas`}</b> para:`
     : !n ? `Nenhuma ${NOME_TIPO[st.tipoDin][0]}${esc(de)}${parcial} em ${esc(mes)}.`
-      : `Passar <b>${qt}${parcial}${esc(de)}, ${modo === 'todos' ? 'de todos os meses' : `só de ${esc(mes)}`}</b>, para:`;
+      : `Passar <b>${qt}${parcial}${esc(de)}, ${modo === 'todos' ? `${n === 1 ? 'programada' : 'programadas'} daqui para frente` : `só de ${esc(mes)}`}</b>, para:`;
   $('#moverDica').textContent = modo === 'mes' && n > 1 ? 'Para passar ou excluir só algumas, marque as caixas na lista abaixo.' : '';
-  const total = origem ? txDaConta(origem, st.tipoDin).length : 0;
-  $('#moverTodosWrap').hidden = modo === 'sel' || (modo === 'mes' && total <= n);
+  const adiante = !!origem && programadosDaConta(origem).some(t => t.data.slice(0, 7) > st.mes);
+  $('#moverTodosWrap').hidden = modo === 'sel' || (modo === 'mes' && !adiante);
   $('#moverBtn').disabled = !n;
   $('#moverBtn').textContent = n ? `Passar ${numero(n)}` : 'Passar';
   $('#moverExcluir').disabled = !n;
@@ -2955,7 +3007,7 @@ function contasAPagar(m) {
 /** Lançamento ligado a uma conta a pagar ou recebimento: id → etiqueta fixa/fixo ou variável. */
 function etiquetasAg() {
   const m = new Map();
-  for (const i of st.prefs.agenda.itens) for (const o of Object.values(i.oc)) if (o.st === 'ok' && o.tx) m.set(o.tx, `<span class="${i.varia ? 'et-v' : 'et-f'} et-tx">${i.varia ? 'variável' : i.tipo === 'pagar' ? 'fixa' : 'fixo'}</span>`);
+  for (const i of st.prefs.agenda.itens) for (const [mes, o] of Object.entries(i.oc)) if (o.st === 'ok' && o.tx) m.set(o.tx, `<span class="${itemEm(i, mes).varia ? 'et-v' : 'et-f'} et-tx">${itemEm(i, mes).varia ? 'variável' : i.tipo === 'pagar' ? 'fixa' : 'fixo'}</span>`);
   return m;
 }
 const somaAg = l => arred(l.reduce((s, o) => s + o.valor, 0));
@@ -3062,8 +3114,8 @@ function abrirDlgAg(html) { $('#formAg').innerHTML = html; const d = $('#dlgAg')
 const falhaAg = (m, c) => { const e = $('#agErro'); e.textContent = m; e.hidden = false; c?.focus(); };
 
 function abrirItemAg(tipo, id = '', m = st.mes) {
-  const i = id ? agItem(id) : null, pg = tipo === 'pagar', mes = i ? m : st.mes < mesISO() ? mesISO() : st.mes, o = i && ocorrencia(i, m);
-  agCtx = { modo: i ? 'editar' : 'nova', tipo, id, m: mes };
+  const i = id ? agItem(id) : null, pg = tipo === 'pagar', mes = i ? corteEm(i, m) : st.mes < mesISO() ? mesISO() : st.mes, o = i && ocorrencia(i, mes), aberto = i && ocorrencia(i, m)?.st === 'aberta';
+  agCtx = { modo: i ? 'editar' : 'nova', tipo, id, m: mes, visto: m }; // editar: o primeiro mês que a mudança alcança
   const cats = categoriasDoTipo(st.prefs, AG[tipo].cat), cat = i?.categoria || (pg ? 'Moradia' : 'Salário'), lista = cats.includes(cat) || !i ? cats : [...cats, cat];
   const tp = (v, t, s) => `<label><input type="radio" name="varia" value="${v}" ${(i ? i.varia : false) === (v === '1') ? 'checked' : ''}><b>${t}</b><small>${s}</small></label>`;
   abrirDlgAg(`${cabAg(i ? `Editar ${i.nome}` : AG[tipo].nova)}
@@ -3079,7 +3131,7 @@ function abrirItemAg(tipo, id = '', m = st.mes) {
       <label class="campo"><span>${pg ? 'Sai de' : 'Entra em'}</span><select name="conta">${opcoesContaAg(i?.contaId, pg ? 'Decidir ao pagar' : 'Não informar')}</select></label></div>
     ${pg ? `<label class="aporte-soma" id="agAuto"><input type="checkbox" name="auto" ${i?.auto ? 'checked' : ''}> <span>Débito automático: no vencimento, dar como paga e descontar da conta</span></label>` : ''}
     <p class="pat-conta" id="agTxt" aria-live="polite"></p>
-    ${i ? `<p class="vc-pe vc-pe2 ag-mais">${o?.st === 'aberta' ? `<button type="button" class="link" data-ag="pular">Não tem em ${esc(nomeMes(mes).split(' ')[0])}</button>` : ''}${i.rep !== 'uma' && !(i.fim && i.fim < mes) ? '<button type="button" class="link" data-ag="parar">Parar de repetir</button>' : ''}<button type="button" class="link" data-ag="excluir">Excluir</button></p>` : ''}
+    ${i ? `<p class="vc-pe vc-pe2 ag-mais">${aberto ? `<button type="button" class="link" data-ag="pular">Não tem em ${esc(nomeMes(m).split(' ')[0])}</button>` : ''}${o && !(i.rep === 'uma' && o.st === 'ok') ? `<button type="button" class="link" data-ag="excluir">${i.rep === 'uma' || mes <= i.inicio ? 'Excluir' : `Excluir de ${esc(nomeMes(mes).split(' ')[0])} em diante`}</button>` : ''}</p>` : ''}
     ${peAg(i ? 'Salvar' : pg ? 'Salvar conta' : 'Programar')}`);
   textoItemAg();
 }
@@ -3090,7 +3142,7 @@ function textoItemAg() {
   if (pg) $('#agAuto').hidden = varia;
   if (!i) { $('#agParc').hidden = rep !== 'parc'; $('#agFim').hidden = rep !== 'mes'; }
   const v = parseValorBR(f.valor.value), novo = i && v > 0 && Math.abs(v - valorEm(i, agCtx.m)) >= 0.005 && i.rep !== 'uma';
-  $('#agTxt').textContent = (novo ? `O novo valor vale de ${nomeMes(agCtx.m)} em diante. ` : '') + (pg ? auto ? 'No vencimento, entra sozinha em Lançamentos. Se o banco não debitar, dá para desfazer.' : varia ? 'Entra nas projeções com o valor esperado. Ao pagar, você informa o valor certo.' : 'Fica "a pagar" até você confirmar. Entra nas projeções dos próximos meses.'
+  $('#agTxt').textContent = (i && i.rep !== 'uma' && i.inicio < agCtx.m ? `O que você mudar vale de ${nomeMes(agCtx.m)} em diante. O que veio antes fica como está. ` : novo ? `O novo valor vale de ${nomeMes(agCtx.m)} em diante. ` : '') + (pg ? auto ? 'No vencimento, entra sozinha em Lançamentos. Se o banco não debitar, dá para desfazer.' : varia ? 'Entra nas projeções com o valor esperado. Ao pagar, você informa o valor certo.' : 'Fica "a pagar" até você confirmar. Entra nas projeções dos próximos meses.'
     : varia ? 'No dia, o app pergunta quanto entrou. Até confirmar, fica fora do total e das projeções.' : 'No dia, entra sozinho em Lançamentos e no saldo da conta. Conta nas projeções dos próximos meses.');
 }
 async function salvarItemAg() {
@@ -3114,11 +3166,13 @@ async function salvarItemAg() {
     if (!(extra.parcela >= 1 && extra.parcela <= extra.parcelas)) return falhaAg('Confira o número desta parcela.', f.parcela);
   }
   let fim = '';
-  if (rep === 'mes' && f.meses.value.trim()) { const n = inteiroDe(f.meses); if (!(n >= 1 && n <= 480)) return falhaAg('Informe quantos meses, ou deixe vazio.', f.meses); fim = somarMes(inicio, n - 1); }
+  if (rep === 'mes' && f.meses.value.trim()) { const n = inteiroDe(f.meses); if (!(n >= 1 && n <= 480)) return falhaAg('Informe quantos meses, ou deixe vazio.', f.meses); fim = somarMes(inicio, n - 1);
+    const jaFoi = velho && velho.inicio < m ? mesesEntre(inicio, m) : 0;
+    if (n < jaFoi) return falhaAg(`Já se passaram ${numero(jaFoi)} meses. Informe ${numero(jaFoi)} ou mais.`, f.meses); }
   const comum = { nome, categoria: f.categoria.value, varia, auto: !varia && (!pg || auto), contaId, dia, inicio, fim };
   let novo;
   if (velho) {
-    novo = reajustar({ ...velho, ...comum }, m, arred(valor));
+    novo = reajustar(mudarDe(velho, m, comum), m, arred(valor));
     if (inicio !== velho.inicio) { novo.precos = [{ de: inicio, valor: arred(valor) }]; novo.oc = {}; } // só a de uma vez muda de mês, e só enquanto está em aberto
     if (novo.auto && !velho.auto) novo.criado = hojeISO(); // passou a ser automática agora: o que já venceu continua para confirmar
   } else novo = { id: gerarId(), tipo, rep, ...comum, ...extra, criado: hojeISO(), precos: [{ de: inicio, valor: arred(valor) }], oc: {} };
@@ -3132,21 +3186,18 @@ async function salvarItemAg() {
   toast(velho ? `"${nome}" atualizada` .replace('atualizada', pg ? 'atualizada' : 'atualizado') : pg ? `"${nome}" cadastrada` : `"${nome}" programado`);
 }
 async function mudarItemAg(acao) {
-  const { id, m } = agCtx, i = agItem(id); if (!i) return;
-  const ag = st.prefs.agenda, nMes = nomeMes(m).split(' ')[0];
-  if (acao === 'excluir' && !confirmar(`Excluir "${i.nome}"? Os lançamentos já feitos continuam no app.`)) return;
-  if (acao === 'pular') st.prefs.agenda = marcarOc(ag, id, m, { st: 'pulada' });
-  else if (acao === 'excluir') st.prefs.agenda = { ...ag, itens: ag.itens.filter(x => x.id !== id) };
+  const { id, m, visto } = agCtx, i = agItem(id); if (!i) return;
+  const ag = st.prefs.agenda, nMes = nomeMes(visto).split(' ')[0];
+  if (acao === 'pular') st.prefs.agenda = marcarOc(ag, id, visto, { st: 'pulada' });
   else {
-    // para no mês aberto; se ele ainda não foi pago, o último passa a ser o anterior
-    const ult = i.oc[m]?.st === 'ok' ? m : somarMes(m, -1);
-    if (!confirmar(`Parar de repetir "${i.nome}"? ${ult < i.inicio ? 'Ela sai da lista.' : `O último mês é ${nomeMes(ult)}.`}`.replace('Ela sai', 'Sai'))) return;
-    const feitas = i.rep === 'parc' ? { parcelas: i.parcela + mesesEntre(i.inicio, ult) } : { fim: ult };
-    st.prefs.agenda = { ...ag, itens: ult < i.inicio ? ag.itens.filter(x => x.id !== id) : ag.itens.map(x => (x.id === id ? { ...x, ...feitas } : x)) };
+    // só para frente: os meses anteriores, pagos ou não, continuam na lista
+    const fica = encerrarEm(i, m);
+    if (!confirmar(fica ? `Excluir "${i.nome}" de ${nomeMes(m)} em diante? Os meses anteriores e os lançamentos já feitos ficam como estão.` : `Excluir "${i.nome}"? Os lançamentos já feitos continuam no app.`)) return;
+    st.prefs.agenda = { ...ag, itens: fica ? ag.itens.map(x => (x.id === id ? fica : x)) : ag.itens.filter(x => x.id !== id) };
   }
   $('#dlgAg').close();
   await salvarPrefs(); render();
-  toast(acao === 'pular' ? `"${i.nome}" fora de ${nMes}` : acao === 'excluir' ? `"${i.nome}" ${i.tipo === 'pagar' ? 'excluída' : 'excluído'}` : `"${i.nome}" não se repete mais`);
+  toast(acao === 'pular' ? `"${i.nome}" fora de ${nMes}` : `"${i.nome}" ${i.tipo === 'pagar' ? 'excluída' : 'excluído'}${i.rep !== 'uma' && m > i.inicio ? ` de ${nomeMes(m)} em diante` : ''}`);
 }
 
 /** Vencimento da fatura de um cartão: informado uma vez, vale todo mês. */
@@ -3282,7 +3333,8 @@ async function rodarAgenda() {
     if (mudou) { st.prefs.agenda = ag; st.prefs.patrimonio = { ...st.prefs.patrimonio, itens }; await salvarPrefs(); }
     const auto = automaticas(st.prefs.agenda, hoje);
     if (!auto.length) return '';
-    hist.pausa++; // não é uma ação da pessoa: fica fora do Voltar
+    const solto = !hist.aberto; // veio de uma ação da pessoa (programar algo que vence hoje): o Voltar desfaz junto
+    if (solto) hist.pausa++; // não é uma ação da pessoa: fica fora do Voltar
     const feitas = [];
     try {
       for (const o of auto) {
@@ -3296,7 +3348,7 @@ async function rodarAgenda() {
         await gravarBaixaAg(o, { valor: o.valor, data: o.venc, contaId: conta?.id || '', somar: !!s?.mesRef && s.somar });
         feitas.push(o); st.tx = await store.listarTransacoes();
       }
-    } finally { hist.pausa--; fotografar(); }
+    } finally { if (solto) hist.pausa--; fotografar(); }
     if (!feitas.length) return '';
     const o = feitas[0];
     return feitas.length > 1 ? `${numero(feitas.length)} contas e recebimentos automáticos lançados` : `${o.item.nome}: ${moeda(o.valor)} ${o.item.tipo === 'pagar' ? 'em débito automático' : 'entrou'}${nomeDaConta(o.item.contaId) ? ` ${o.item.tipo === 'pagar' ? 'saiu de' : 'em'} ${nomeDaConta(o.item.contaId)}` : ''}`;
@@ -4059,8 +4111,8 @@ function abrirForm({ t = null, previaCap = null, captura = null, foto = null } =
   $('#escopoWrap').hidden = !emSerie;
   f.escopo.value = 'esta';
   if (emSerie) {
-    const seguintes = estaEProximas(t, st.tx).length - 1;
-    $('#escopoRot').textContent = `${t.recorrencia === 'mensal' ? 'Repetição' : 'Parcela'} ${t.parcela} de ${t.parcelas}${seguintes ? ` (${seguintes} ${seguintes === 1 ? 'próxima' : 'próximas'})` : ''}.${t.recorrencia === 'mensal' ? ' Aplicar a:' : ' A categoria vale para a compra toda. As outras mudanças valem para:'}`;
+    const seguintes = estaEProximas(t, st.tx, hojeISO()).length - 1;
+    $('#escopoRot').textContent = `${t.recorrencia === 'mensal' ? 'Repetição' : 'Parcela'} ${t.parcela} de ${t.parcelas}${seguintes ? ` (${seguintes} ${seguintes === 1 ? 'próxima' : 'próximas'})` : ''}.${t.recorrencia === 'mensal' ? ' Aplicar a:' : ' A categoria e o cartão valem também para as próximas parcelas; as que já passaram não mudam. O resto vale para:'}`;
     $('#escopoWrap').querySelector('input[value=seguintes]').disabled = !seguintes;
     $('#escopoWrap').querySelector('input[value=agendadas]').disabled = !agendadasDaSerie(t, st.tx, hojeISO()).length;
   }
@@ -4181,29 +4233,28 @@ async function salvarForm(e) {
   const rs = !antigo && !captura && foto == null ? serieDoFormulario() : null;
   if (rs?.erro) { err.textContent = rs.erro; err.hidden = false; f.repN.focus(); return; }
   // edição de série: "esta e as próximas" e "todas as agendadas" levam descrição, valor, categoria, conta e
-  // pagamento; a data muda só nesta. As que já aconteceram ficam como estão.
+  // pagamento; a data muda só nesta. As que já aconteceram ficam como estão, a não ser a que está aberta em "esta e as próximas".
   let lote = [t];
   if (antigo?.serie_id && (f.escopo.value === 'seguintes' || f.escopo.value === 'agendadas')) {
-    const alvo = f.escopo.value === 'agendadas' ? agendadasDaSerie(antigo, st.tx, hojeISO()) : estaEProximas(antigo, st.tx);
-    if (!alvo.some(x => x.id === antigo.id)) alvo.unshift(antigo);
+    const alvo = f.escopo.value === 'agendadas' ? agendadasDaSerie(antigo, st.tx, hojeISO()) : estaEProximas(antigo, st.tx, hojeISO());
     lote = alvo.map(x => x.id === antigo.id ? t
       : { ...x, descricao: t.descricao, valor: t.valor, categoria: t.categoria, conta: t.conta, pagamento: t.pagamento });
   }
-  // compra parcelada reclassificada: a categoria vale para todas as parcelas da compra, as que já passaram também
+  // compra parcelada reclassificada: a categoria vale para esta e para as próximas parcelas; as que já passaram não mudam
   let estendidas = 0;
   if (antigo?.serie_id && antigo.recorrencia !== 'mensal' && t.categoria !== antigo.categoria) {
     const noLote = new Set(lote.map(x => x.id));
-    for (const x of serieInteira(antigo, st.tx)) {
+    for (const x of agendadasDaSerie(antigo, st.tx, hojeISO())) {
       if (noLote.has(x.id)) continue;
       if (x.categoria !== t.categoria) { lote.push({ ...x, categoria: t.categoria }); estendidas++; }
     }
     lote = lote.map(x => ({ ...x, categoria: t.categoria }));
   }
-  // compra parcelada: todas as parcelas no mesmo cartão (as que já passaram também), qualquer que seja o "Aplicar a"
+  // compra parcelada: esta e as próximas parcelas no mesmo cartão, qualquer que seja o "Aplicar a"; as que já passaram não mudam
   let cartaoEstendido = 0;
   if (antigo?.serie_id && antigo.recorrencia !== 'mensal' && t.pagamento === 'credito') {
     const noLote = new Set(lote.map(x => x.id));
-    for (const x of serieInteira(antigo, st.tx)) {
+    for (const x of agendadasDaSerie(antigo, st.tx, hojeISO())) {
       if (noLote.has(x.id)) continue;
       if (x.conta !== t.conta || x.pagamento !== 'credito') { lote.push({ ...x, conta: t.conta, pagamento: 'credito' }); cartaoEstendido++; }
     }
@@ -4232,7 +4283,7 @@ async function salvarForm(e) {
       t.origem = 'captura'; t.captura_id = capFoto.id;
     }
     if (rs?.serie) await store.salvarTransacoes(rs.serie);
-    else if (lote.length > 1) await store.salvarTransacoes(lote);
+    else if (antigo) await store.salvarTransacoes(lote);
     else await store.salvarTransacao(t);
     if (captura) await store.atualizarCaptura(captura.id, { status: 'lancada', transacao_id: t.id, motivo: null });
     if (capFoto) await store.atualizarCaptura(capFoto.id, { status: 'lancada', transacao_id: t.id, motivo: null });
@@ -4247,8 +4298,8 @@ async function salvarForm(e) {
     if (t.valor > 0) try { localStorage.setItem(LS_CONTA_ENT, String(t.conta || '').trim()); } catch { /* ignora */ }
     if (t.pagamento && store.semPagamento) toast('Salvo, mas sem a forma de pagamento: rode o schema.sql atualizado no SQL Editor do Supabase para guardá-la.', true);
     else toast(rs?.serie ? `${numero(rs.serie.length)} lançamentos criados, de ${dataCurta(rs.serie[0].data)} a ${dataCurta(rs.serie.at(-1).data)} de ${rs.serie.at(-1).data.slice(0, 4)}`
-      : estendidas ? `Categoria ${t.categoria} aplicada a ${numero(lote.length)} parcelas desta compra`
-      : cartaoEstendido ? `Cartão ${rotuloCartao(nomeCartao(t.conta))} aplicado às ${numero(lote.length)} parcelas desta compra` : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
+      : estendidas ? `Categoria ${t.categoria} aplicada a ${numero(lote.length)} parcelas, desta em diante`
+      : cartaoEstendido ? `Cartão ${rotuloCartao(nomeCartao(t.conta))} aplicado a ${numero(lote.length)} parcelas, desta em diante` : lote.length > 1 ? `${numero(lote.length)} lançamentos atualizados` : antigo ? 'Lançamento atualizado' : 'Lançamento salvo');
     if (!antigo && !t.data.startsWith(st.mes)) st.mes = t.data.slice(0, 7);
     await carregar({ silencioso: true });
   } catch (ex) {
@@ -4261,7 +4312,7 @@ async function excluirForm() {
   if (!t) return;
   const escopo = t.serie_id ? $('#formTx').escopo.value : 'esta';
   const hoje = hojeISO();
-  const alvo = escopo === 'seguintes' ? estaEProximas(t, st.tx) : escopo === 'agendadas' ? agendadasDaSerie(t, st.tx, hoje) : [t];
+  const alvo = escopo === 'seguintes' ? estaEProximas(t, st.tx, hoje) : escopo === 'agendadas' ? agendadasDaSerie(t, st.tx, hoje) : [t];
   if (!alvo.length) { toast('Esta série não tem lançamentos agendados.', true); return; }
   const ficam = escopo === 'agendadas' ? agendadasDaSerie(t, st.tx, '0000').length - alvo.length : 0; // as que já aconteceram
   const periodo = `de ${dataCurta(alvo[0].data)} de ${alvo[0].data.slice(0, 4)} a ${dataCurta(alvo.at(-1).data)} de ${alvo.at(-1).data.slice(0, 4)}`;
@@ -4627,7 +4678,7 @@ const acoes = {
     const { modo, lista } = alvoMover();
     if (!lista.length) return;
     const qt = qtTipo(lista.length, st.tipoDin), fica = origem.k;
-    const quais = modo === 'todos' ? ', de todos os meses,' : modo === 'mes' ? `, só de ${nomeMes(st.mes)},` : '';
+    const quais = modo === 'todos' ? `, só ${lista.length === 1 ? 'a programada' : 'as programadas'} daqui para frente,` : modo === 'mes' ? `, só de ${nomeMes(st.mes)},` : '';
     if (!confirmar(`Passar ${qt} ${origem.sem ? 'sem conta' : `de ${origem.nome}`}${quais} para ${dest.nome}? Dá para desfazer com Voltar.`)) return;
     try {
       const ids = new Set(lista.map(t => t.id));
@@ -4639,15 +4690,15 @@ const acoes = {
       await carregar({ silencioso: true });
     } catch (ex) { toast(ex.message, true); }
   },
-  // exclui exatamente o que o texto ao lado diz: as marcadas, as do mês ou as de todos os meses
+  // exclui exatamente o que o texto ao lado diz: as marcadas, as do mês ou as programadas para frente
   'nota-excluir': async () => {
     const origem = contasDinheiro().find(c => c.k === st.contaDin), { modo, lista } = alvoMover();
     if (!origem || !lista.length) return;
     const n = lista.length, qt = qtTipo(n, st.tipoDin), ms = lista.map(t => t.data.slice(0, 7)).sort(), lig = ligados(st.prefs.agenda);
     const parcial = modo === 'mes' && (st.busca.trim() || st.filtroCat || diaFiltrado()) ? ' da lista' : '';
-    const quais = modo === 'todos' ? `, de TODOS os meses (${ms[0] === ms.at(-1) ? nomeMes(ms[0]) : `${nomeMes(ms[0])} a ${nomeMes(ms.at(-1))}`})` : modo === 'mes' ? `, só de ${nomeMes(st.mes)}` : n === 1 ? ' marcada' : ' marcadas';
+    const quais = modo === 'todos' ? `, só ${n === 1 ? 'a programada' : 'as programadas'} para frente (${ms[0] === ms.at(-1) ? nomeMes(ms[0]) : `${nomeMes(ms[0])} a ${nomeMes(ms.at(-1))}`})` : modo === 'mes' ? `, só de ${nomeMes(st.mes)}` : n === 1 ? ' marcada' : ' marcadas';
     const ag = lista.filter(t => lig.has(t.id)).length;
-    if (!confirmar(`Excluir ${modo === 'sel' ? `${qt}${quais}` : `${qt}${parcial} ${origem.sem ? 'sem conta' : `de ${origem.nome}`}${quais}`}? Total: ${moeda(Math.abs(lista.reduce((s, t) => s + t.valor, 0)))}.${ag ? ` ${numero(ag)} ${ag === 1 ? 'está ligada' : 'estão ligadas'} a Contas a pagar ou Recebimentos e ${ag === 1 ? 'volta' : 'voltam'} a ficar em aberto.` : ''} Dá para desfazer com Voltar enquanto o app estiver aberto.`)) return;
+    if (!confirmar(`Excluir ${modo === 'sel' ? `${qt}${quais}` : `${qt}${parcial} ${origem.sem ? 'sem conta' : `de ${origem.nome}`}${quais}`}? Total: ${moeda(Math.abs(lista.reduce((s, t) => s + t.valor, 0)))}.${modo === 'todos' ? ' O que já aconteceu não é excluído.' : ''}${ag ? ` ${numero(ag)} ${ag === 1 ? 'está ligada' : 'estão ligadas'} a Contas a pagar ou Recebimentos e ${ag === 1 ? 'volta' : 'voltam'} a ficar em aberto.` : ''} Dá para desfazer com Voltar.`)) return;
     try {
       await store.excluirTransacoes(lista.map(t => t.id));
       st.sel.clear();
@@ -4712,7 +4763,7 @@ const acoes = {
       else toast('Conta criada. Confirme pelo link no seu e-mail e depois toque em Entrar.');
     } catch (ex) { toast(ex.message, true); }
   },
-  sair: () => { store.sair(); st.token = ''; carregar(); },
+  sair: () => { store.sair(); esquecerHist(); st.token = ''; carregar(); },
 
   'apagar-token': async () => {
     if (!confirmar('Apagar a chave do Atalho? Os Atalhos que ainda usam essa chave param de funcionar.')) return;
@@ -4774,7 +4825,7 @@ const acoes = {
   },
   'apagar-local': async () => {
     if (!confirmar('Apagar todos os lançamentos, capturas e ajustes deste aparelho? Baixe um backup antes, se quiser guardar.')) return;
-    await new LocalStore().apagarTudo(); st.kpiAnt = {}; await carregar(); toast('Dados apagados');
+    await new LocalStore().apagarTudo(); esquecerHist(); st.kpiAnt = {}; await carregar(); toast('Dados apagados');
   },
 };
 
@@ -5513,7 +5564,7 @@ async function salvarImp(btn) {
   }));
   // parcela que já estava lançada: a fatura confirma o valor e liga à série; id, data e descrição ficam
   const atualizadas = marc.filter(r => r.status === 'agendada').map(r => ({ ...r.alvo, valor: r.valor, categoria: r.cat, ...serie(r), ...(noCartao ? { conta, pagamento: 'credito' } : {}) }));
-  // a categoria escolhida vale para a compra inteira: as parcelas que já estão no app seguem a mesma.
+  // a categoria escolhida vale para as próximas parcelas que já estão no app; as que já passaram não mudam.
   // No crédito, a compra parcelada inteira fica no cartão desta fatura (inclusive a que já estava no app).
   const lista = [...novos, ...atualizadas, ...futs];
   const noLote = new Set(lista.map(t => t.id));
@@ -5521,7 +5572,7 @@ async function salvarImp(btn) {
     const mudaCat = r.marcado && r.status !== 'existe';
     for (const t of st.tx) {
       if (t.serie_id !== r.serie || noLote.has(t.id)) continue;
-      const cat = mudaCat && t.categoria !== r.cat, car = noCartao && (t.conta !== conta || t.pagamento !== 'credito');
+      const cat = mudaCat && t.data > hojeISO() && t.categoria !== r.cat, car = noCartao && (t.conta !== conta || t.pagamento !== 'credito');
       if (cat || car) { lista.push({ ...t, ...(cat ? { categoria: r.cat } : {}), ...(car ? { conta, pagamento: 'credito' } : {}) }); noLote.add(t.id); }
     }
   }
@@ -5697,18 +5748,22 @@ function iniciar() {
   $('#txExcluir').addEventListener('click', excluirForm);
   $('#txRepetir').addEventListener('click', async () => { const t = formCtx?.t; if (t && await repetirProximoMes([t])) $('#dlgTx').close(); });
   $('#btnVoltar').addEventListener('click', () => desfazer());
+  $('#btnAvancar').addEventListener('click', () => refazer());
   document.addEventListener('click', e => { const b = e.target.closest('[data-inicio]'); if (b) { e.preventDefault(); acaoInicio(b.dataset.inicio); } });
   $('#iniNome').addEventListener('input', e => { st.nomeRascunho = e.target.value.replace(/\s+/g, ' ').trim().slice(0, 30); textosInicio(); });
   $('#iniNome').addEventListener('change', e => salvarNome(e.target.value));
   $('#iniNome').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
   $('#dlgInicio').addEventListener('close', () => { salvarNome($('#iniNome').value).then(() => { if (st.aba === 'painel') render(); }); }); // o cartão de primeiros passos aparece ao fechar
-  // cada gesto da pessoa abre um passo novo do Voltar (o próprio Voltar não conta)
+  // cada gesto da pessoa abre um passo novo do Voltar (Voltar e Avançar não contam)
   for (const ev of ['pointerdown', 'click', 'change', 'submit', 'keydown']) {
-    document.addEventListener(ev, e => { if (!e.target.closest?.('#btnVoltar, .toast')) abrirPasso(); }, true);
+    document.addEventListener(ev, e => { if (!e.target.closest?.('#btnVoltar, #btnAvancar, .toast')) abrirPasso(); }, true);
   }
   document.addEventListener('keydown', e => {
     const campo = e.target.closest?.('input, textarea, select, [contenteditable]');
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !campo && !document.querySelector('dialog[open]')) { e.preventDefault(); desfazer(); }
+    if (!(e.ctrlKey || e.metaKey) || campo || document.querySelector('dialog[open]')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); desfazer(); }
+    else if ((k === 'z' && e.shiftKey) || (k === 'y' && !e.shiftKey)) { e.preventDefault(); refazer(); }
   });
   $('#formTx').addEventListener('submit', salvarForm);
   // sugere a categoria enquanto digita, até a pessoa escolher uma

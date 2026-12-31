@@ -2,6 +2,7 @@
 // Sem DOM, testável no Node. Fica nas preferências (prefs.agenda): na nuvem, não precisa de tabela nova.
 //
 // item = { id, tipo: 'pagar' | 'receber', nome, categoria, varia, auto, rep: 'mes' | 'uma' | 'parc', inicio: 'AAAA-MM', dia, fim,
+//          antes: [{ ate: 'AAAA-MM', nome, categoria, varia, dia, contaId }] (como era até esse mês: uma alteração só vale para frente),
 //          parcela, parcelas, contaId, criado, precos: [{ de: 'AAAA-MM', valor }], oc: { 'AAAA-MM': ocorrência } }
 // ocorrência = { st: 'ok', tx, criou, valor, data, contaId } (paga ou recebida) | { st: 'pulada' } | { st: 'nao' } (automática que não aconteceu)
 // cartoes = { chave do cartão: { dia, contaId, mesmo, desde, oc } }: o vencimento da fatura e quando foi paga. O mês da fatura (e de oc) é
@@ -30,10 +31,12 @@ export function normalizarAgenda(a) {
     const rep = ['mes', 'uma', 'parc'].includes(i.rep) ? i.rep : 'uma', varia = !!i.varia;
     const precos = (Array.isArray(i.precos) ? i.precos : []).filter(p => p && MES.test(p.de || '') && positivo(p.valor)).map(p => ({ de: p.de, valor: arred(Number(p.valor)) })).sort((x, y) => x.de.localeCompare(y.de));
     const parcelas = rep === 'parc' ? Math.max(1, Math.min(480, Number(i.parcelas) || 1)) : 0;
+    const antes = (Array.isArray(i.antes) ? i.antes : []).filter(a => a && MES.test(a.ate || '') && diaValido(a.dia)).map(a => ({ ate: a.ate, nome: String(a.nome || '').slice(0, 80), categoria: String(a.categoria || 'Outros'), varia: !!a.varia, dia: Number(a.dia), contaId: String(a.contaId || '') })).sort((x, y) => x.ate.localeCompare(y.ate));
     return { id: String(i.id), tipo: i.tipo, nome: String(i.nome || '').slice(0, 80), categoria: String(i.categoria || 'Outros'), varia,
       // recebimento fixo entra sozinho; conta a pagar, só com débito automático e valor fixo
       auto: !varia && (i.tipo === 'receber' || !!i.auto), rep, inicio: i.inicio, dia: Number(i.dia), fim: rep === 'mes' && MES.test(i.fim || '') ? i.fim : '',
       ...(rep === 'parc' ? { parcelas, parcela: Math.max(1, Math.min(parcelas, Number(i.parcela) || 1)) } : {}),
+      ...(antes.length ? { antes } : {}),
       contaId: String(i.contaId || ''), criado: DATA.test(i.criado || '') ? i.criado : `${i.inicio}-01`, precos, oc: ocValidas(i.oc) };
   }).filter(i => i.precos.length);
   const cartoes = {};
@@ -50,6 +53,40 @@ export function reajustar(item, m, valor) {
   return { ...item, precos: [...item.precos.filter(p => p.de < de), { de, valor: arred(valor) }] };
 }
 
+/** A conta como era no mês: nome, categoria, tipo, dia e conta de antes de uma alteração continuam valendo para trás. */
+export function itemEm(item, m) {
+  const a = item.antes?.find(x => m <= x.ate);
+  if (!a) return item;
+  const { ate, ...era } = a;
+  return { ...item, ...era };
+}
+/** Primeiro mês que uma alteração ou exclusão alcança: o mês pedido se estiver em aberto; senão, de hoje em diante, depois do último pago. */
+export function corteEm(item, m, hoje = hojeISO()) {
+  if (item.rep === 'uma') return item.inicio;
+  const paga = Object.keys(item.oc).filter(x => item.oc[x].st === 'ok').sort().at(-1) || '';
+  if (paga < m && ocorrencia(item, m)?.st === 'aberta') return m;
+  const c = m > hoje.slice(0, 7) ? m : hoje.slice(0, 7);
+  return paga >= c ? somarMes(paga, 1) : c; // o que já foi pago nunca muda
+}
+/** Muda a conta do mês `de` em diante; os meses anteriores guardam como era. */
+export function mudarDe(item, de, novo) {
+  const n = { ...item, ...novo }, campos = ['nome', 'categoria', 'varia', 'dia', 'contaId'];
+  if (item.rep === 'uma' || de <= item.inicio) { delete n.antes; return n; }
+  const antes = (item.antes || []).filter(a => a.ate < de);
+  if ((item.antes || []).length !== antes.length || campos.some(k => item[k] !== n[k])) {
+    const ate = somarMes(de, -1), era = itemEm(item, ate);
+    if (antes.at(-1)?.ate !== ate) antes.push({ ate, ...Object.fromEntries(campos.map(k => [k, era[k]])) });
+  }
+  if (antes.length) n.antes = antes; else delete n.antes;
+  return n;
+}
+/** Tira a conta do mês `de` em diante. Devolve a conta encerrada no mês anterior, ou null se não sobra nenhum mês. */
+export function encerrarEm(item, de) {
+  if (item.rep === 'uma' || de <= item.inicio) return null;
+  const ult = somarMes(de, -1);
+  return item.rep === 'parc' ? { ...item, parcelas: Math.min(item.parcelas, item.parcela + mesNum(ult) - mesNum(item.inicio)) } : { ...item, fim: item.fim && item.fim < ult ? item.fim : ult };
+}
+
 /** A conta cai neste mês? Devolve a parcela (ou 0 quando não é parcelada) ou null. */
 function caiEm(item, m) {
   if (m < item.inicio) return null;
@@ -57,9 +94,10 @@ function caiEm(item, m) {
   if (item.rep === 'parc') { const p = item.parcela + mesNum(m) - mesNum(item.inicio); return p <= item.parcelas ? p : null; }
   return item.fim && m > item.fim ? null : 0;
 }
-export function ocorrencia(item, m) {
-  const parcela = caiEm(item, m);
+export function ocorrencia(inteiro, m) {
+  const parcela = caiEm(inteiro, m);
   if (parcela === null) return null;
+  const item = itemEm(inteiro, m);
   const oc = item.oc[m] || null, ok = oc?.st === 'ok';
   return { item, m, parcela, venc: dataNoMes(m, item.dia), valor: ok ? oc.valor : valorEm(item, m), st: ok ? 'ok' : oc?.st === 'pulada' ? 'pulada' : 'aberta', oc };
 }

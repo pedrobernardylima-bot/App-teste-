@@ -56,10 +56,10 @@ export function rotuloParcela(t) {
   return t?.serie_id && t.parcela && t.parcelas ? `${t.parcela}/${t.parcelas}` : '';
 }
 
-/** Lançamentos da mesma série a partir deste (inclusive), em ordem. */
-export function estaEProximas(t, todas) {
+/** Este lançamento e os próximos da série que ainda não aconteceram (depois de hoje), em ordem. */
+export function estaEProximas(t, todas, hoje = '') {
   if (!t?.serie_id) return [t];
-  return todas.filter(x => x.serie_id === t.serie_id && (x.parcela || 0) >= (t.parcela || 0))
+  return todas.filter(x => x.serie_id === t.serie_id && (x.id === t.id || ((x.parcela || 0) > (t.parcela || 0) && x.data > hoje)))
     .sort((a, b) => (a.parcela || 0) - (b.parcela || 0));
 }
 

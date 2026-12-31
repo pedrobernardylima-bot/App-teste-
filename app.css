@@ -880,6 +880,7 @@ details[open]>summary .conf-tit::after{transform:rotate(90deg)}
 .top-voltar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .top-voltar:active{background:var(--accent-s)}
 .top-voltar[hidden]{display:none}
+.top-voltar:disabled{border-color:var(--line);color:var(--faint);cursor:default;background:var(--surface)}
 .btn-repetir{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;margin:4px 0 10px}
 .btn-repetir svg,.sel-acoes .btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .btn-repetir[hidden]{display:none}
@@ -1092,14 +1093,16 @@ kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-b
   .top-modo,.top-dir:has(.top-voltar:not([hidden])) .top-modo{font-size:0;gap:0;width:auto;height:42px;padding:0 10px;display:flex;align-items:center;justify-content:center}
   .top-modo::before{width:9px;height:9px;flex:none}
   .top-modo::after{content:attr(data-curto);font-size:13px;font-weight:600;margin-left:6px}
-  .top-voltar{height:42px;padding:0 12px 0 9px;font-size:13.5px}
+  .top-dir{gap:6px}
+  .top-voltar{width:42px;height:42px;padding:0;justify-content:center}
+  .top-voltar span{display:none}
   .top-voltar svg{width:18px;height:18px}
   /* com Voltar na tela, a nuvem só fica se houver problema de conexão */
   .top-dir:has(.top-voltar:not([hidden])) .top-modo:not(.erro){display:none}
   .top-dir:has(.top-voltar:not([hidden])) .top-modo.erro{width:42px;padding:0}
   .top-dir:has(.top-voltar:not([hidden])) .top-modo.erro::after{content:none}
-  .top-dir:has(.top-modo.erro) .top-voltar{width:42px;padding:0;justify-content:center}
-  .top-dir:has(.top-modo.erro) .top-voltar span{display:none}
+  /* sem conexão não dá para refazer: o espaço fica para o aviso */
+  .top-dir:has(.top-modo.erro) #btnAvancar{display:none}
 }
 @media (max-width:388px){
   .top-mes{gap:4px}
@@ -1107,23 +1110,21 @@ kbd{font:600 12px var(--m);padding:1px 6px;border:1px solid var(--line);border-b
   .top-seta{width:40px;height:40px}
   .top-modo,.top-dir:has(.top-voltar:not([hidden])) .top-modo,.top-dir:has(.top-voltar:not([hidden])) .top-modo.erro{width:40px;height:40px;padding:0}
   .top-modo::after{content:none}
-  .top-voltar{height:40px;padding:0 9px 0 7px;font-size:12.5px;gap:3px}
-  .top-voltar svg{width:16px;height:16px}
+  .top-dir{gap:5px}
+  .top-voltar{width:40px;height:40px}
 }
 @media (max-width:350px){
   .top-mes h1{font-size:16.5px}
-  .top-voltar{width:40px;padding:0;justify-content:center}
-  .top-voltar span{display:none}
 }
-/* tela estreita com Voltar e problema de conexão juntos: aperta para o mês não ser cortado */
+/* tela estreita com dois botões à direita (Voltar e Avançar, ou Voltar e o aviso de conexão): aperta para o mês não ser cortado */
 @media (max-width:388px){
-  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-mes h1{font-size:16px}
-  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-seta{width:36px;height:36px}
+  .top-in:has(.top-voltar:not([hidden])) .top-mes h1{font-size:16px}
+  .top-in:has(.top-voltar:not([hidden])) .top-seta{width:36px;height:36px}
 }
 @media (max-width:350px){
-  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-mes{gap:3px}
-  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-mes h1{font-size:13.8px}
-  .top-in:has(.top-voltar:not([hidden])):has(.top-modo.erro) .top-seta{width:32px;height:32px}
+  .top-in:has(.top-voltar:not([hidden])) .top-mes{gap:3px}
+  .top-in:has(.top-voltar:not([hidden])) .top-mes h1{font-size:13.8px}
+  .top-in:has(.top-voltar:not([hidden])) .top-seta{width:32px;height:32px}
 }
 
 /* ---------- consultor de investimentos: janela aberta pelo botão da aba Patrimônio ---------- */

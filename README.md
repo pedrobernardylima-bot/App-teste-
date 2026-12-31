@@ -15,7 +15,10 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Ajustes**: o quadro "Regras de categoria" começa fechado, com o número de regras no título; toque para abrir.
 - **Voltar**: o botão Voltar no topo desfaz a última ação (lançar, editar, excluir, repetir, importar, mudar orçamento,
   regras, categorias ou patrimônio). Toque de novo para desfazer a anterior; no computador, Ctrl+Z (Cmd+Z no Mac) faz
-  o mesmo. O histórico vale enquanto o app está aberto.
+  o mesmo. As últimas 15 ações ficam guardadas no aparelho e valem mesmo depois de fechar o app (sair da conta ou apagar os
+  dados limpa a lista). Se algo mudou depois em outro aparelho, o app pergunta antes de desfazer.
+- **Avançar**: ao lado do Voltar, refaz o que ele desfez, um toque por ação (no computador, Ctrl+Y ou Ctrl+Shift+Z). Uma ação
+  nova limpa a lista do Avançar.
 - **Importar arquivo (PDF, CSV ou OFX)**: um botão só, na aba Lançamentos, no formulário Lançar e em Ajustes, para faturas e
   extratos, um ou vários de uma vez. O app reconhece qual é qual: extrato sempre abre a janela para conferir; fatura
   conferida entra direto. Em Ajustes, "Conferir sempre antes de importar" abre a janela em todos. Lê o OFX dos bancos
@@ -58,7 +61,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Compras parceladas na importação**: ao importar uma parcela (por exemplo 2/6), o app já agenda as próximas
   (3/6 a 6/6) na mesma série. Cada parcela tem identidade fixa (conta, loja, valor e número), então a fatura do mês
   seguinte, um arquivo importado duas vezes ou uma parcela já lançada à mão não viram lançamento duplicado. Mudar a
-  categoria de uma parcela muda a da compra inteira, na importação e na edição.
+  categoria de uma parcela muda também a das próximas, na importação e na edição; as que já passaram não mudam.
 - **Mês das despesas na importação**: ao abrir um CSV ou OFX, o app pergunta em qual mês as despesas entram (sugere o
   mês da maior parte das linhas). Linhas com data de outro mês passam para o mês escolhido, no mesmo dia, e tudo fica
   em ordem cronológica. Nas compras parceladas, a parcela do arquivo fica nesse mês e as seguintes vão uma por mês depois.
@@ -81,9 +84,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Resumo no filtro Todos**: a fileira de cartões (total do mês como na fatura) e, embaixo, um quadro por conta. Tocar num
   cartão abre o filtro Crédito com ele escolhido; tocar nas entradas ou saídas de uma conta abre o filtro Dinheiro nelas.
 - **Contas no filtro Dinheiro**: um quadro por conta, com as entradas e as saídas do mês em dinheiro, débito e Pix (os
-  estornos de cartão ficam no Crédito). Com uma conta escolhida, **Passar** e **Excluir** valem para os marcados, os do mês ou os de todos os meses. Os lançamentos sem conta ficam em "Sem conta informada", e as contas sem movimento
+  estornos de cartão ficam no Crédito). Com uma conta escolhida, **Passar** e **Excluir** valem para os marcados, os do mês ou, marcando a opção, só os programados daqui para frente: o que já aconteceu não entra. Os lançamentos sem conta ficam em "Sem conta informada", e as contas sem movimento
   no mês numa linha embaixo. Tocar num lado mostra só aqueles lançamentos e permite passá-los para outra
-  conta: os marcados na lista ou, sem marcar nada, os do mês aberto (os outros meses só entram marcando a opção). "+ Adicionar conta" cadastra uma conta; uma conta cadastrada sem lançamentos pode ser removida. As contas
+  conta: os marcados na lista ou, sem marcar nada, os do mês aberto (ou só os programados daqui para frente, marcando a opção). "+ Adicionar conta" cadastra uma conta; uma conta cadastrada sem lançamentos pode ser removida. As contas
   cadastradas aparecem no campo Conta do lançamento e vão no backup e na nuvem.
 - **Cores dos bancos**: 18 bancos aparecem nas duas cores da marca (`bancos.js`), reconhecidos pelo nome do cartão ou da
   conta; a cor do texto é escolhida pelo contraste. Banco sem paleta usa um dos quatro tons do app, sempre o mesmo para o
@@ -102,8 +105,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   No escuro, os gráficos usam tons próprios, conferidos para fundo escuro.
 - **Toda compra no crédito em um cartão**: no lançamento à mão, ao escolher "Cartão de crédito" o campo Conta vira
   Cartão, com os cartões do app (importados ou cadastrados) e "＋ Adicionar cartão…"; sem cartão, a compra não é salva.
-  O app sugere o último cartão usado. Compra parcelada fica no mesmo cartão em todas as parcelas: trocar o cartão de
-  uma parcela muda a compra inteira. Na importação de fatura (Crédito), o app pede o cartão da fatura (ou oferece o do
+  O app sugere o último cartão usado. Trocar o cartão ou a categoria de uma parcela vale para ela e para as
+  próximas; as que já passaram não mudam. Na importação de fatura (Crédito), o app pede o cartão da fatura (ou oferece o do
   arquivo OFX como novo) e lembra a escolha para a próxima. Compras antigas sem cartão aparecem em "Sem cartão
   informado", com um botão para vincular todas de uma vez; tocar num cartão permite juntá-lo a outro (mover as compras)
   e remover um cartão cadastrado que ficou sem compras. Os cartões cadastrados vão no backup e na nuvem.
@@ -183,7 +186,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   - *Quanto dá para gastar por dia*: o que resta em cada categoria do dia a dia, dividido pelos dias até o fim do mês.
 - **Parcelas e repetições**: ao lançar, escolha "Parcelado" (divide o total ou repete o valor da parcela) ou
   "Todo mês" e por quantos meses. As parcelas futuras aparecem como agendadas, entram no orçamento de cada mês
-  e no cartão "Já comprometido nos próximos meses". Editar ou excluir vale para uma parcela ou "esta e as próximas".
+  e no cartão "Já comprometido nos próximos meses". Editar ou excluir vale para uma parcela, "esta e as próximas" ou "todas as agendadas"; o que já aconteceu não muda.
   Na nuvem, rode o `schema.sql` atualizado uma vez (pode repetir, não apaga nada).
 - **Categorias de entrada próprias**: ao escolher Entrada, o lançamento mostra Salário, Rendimentos, Décimo terceiro e
   Férias (mais Transferências e Outros). Em Ajustes você cria categorias novas de saída ou de entrada.
@@ -198,7 +201,8 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Contas a pagar** (no celular, dentro de Contas): contas fixas, variáveis, de uma vez e parceladas. Ao pagar, o app pergunta valor, data e
   **de qual conta saiu**, mostra como fica o saldo, avisa se ele não cobre e só então cria a despesa. Com **débito automático**, a conta
   entra sozinha no vencimento. A fatura do cartão aparece com o total dos lançamentos (o dia do vencimento é informado uma vez; as compras de um mês vencem no mês seguinte, ou no mesmo, à escolha) e, ao
-  ser paga, só desconta da conta: as compras já são despesa. Tudo dá para desfazer.
+  ser paga, só desconta da conta: as compras já são despesa. Tudo dá para desfazer. Editar ou excluir uma conta que se repete
+  vale do mês em aberto em diante: os meses anteriores e o que já foi pago ficam como estavam (o mesmo vale em Recebimentos).
 - **Recebimentos**: o **fixo** entra sozinho no dia, em Lançamentos e no saldo da conta, e conta nas projeções; **Não caiu** desfaz. O
   **variável** só conta depois de confirmado. Mostra os próximos 6 meses: recebimentos fixos menos contas a pagar.
   Reajuste vale do mês em diante. O que já veio do extrato é ligado, não lançado de novo, e o extrato importado depois reconhece o que o
@@ -294,6 +298,7 @@ removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como i
 | `ocr.js`, `vendor/tesseract/` | Leitura de texto de imagens no aparelho (tesseract.js, Apache-2.0) |
 | `categorias.js` | Categorias e regras prontas |
 | `agenda.js` | Contas a pagar e recebimentos: quando caem, o que é automático e o que entra nas projeções |
+| `historico.js` | Histórico do Voltar: o que cada ação mudou, guardado no aparelho |
 | `processamento.js` | Histórico de capturas e regras de pagamento |
 | `store.js` | Armazenamento local (localStorage) e nuvem (Supabase via REST, sem bibliotecas) |
 | `grafico.js` | Gráfico de saldo acumulado (SVG) |

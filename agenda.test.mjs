@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizarAgenda, valorEm, reajustar, ocorrencia, doMes, acharLancamento, programados, automaticas, marcarOc, juntarAgendas, cobertosNoMes, descobertos } from './agenda.js';
+import { corteEm, mudarDe, encerrarEm, normalizarAgenda, valorEm, reajustar, ocorrencia, doMes, acharLancamento, programados, automaticas, marcarOc, juntarAgendas, cobertosNoMes, descobertos } from './agenda.js';
 import { aplicarPago, desfazerPago, definirValor, diaDoSaldo, normalizarPatrimonio, ajustarResgates, contasCorrentes } from './patrimonio.js';
 import { preverMes, proximosMeses, recorrentes } from './consultor.js';
 
@@ -113,4 +113,22 @@ test('programado cobre só um dos que se repetem', () => {
   assert.deepEqual(nomes([r('EMPRESA A', 5000, 5), r('EMPRESA B', 4600, 5)], [c('Salário', 5000, 5)]), ['EMPRESA B']); // dois salários em casa
   assert.deepEqual(nomes([r('CONDOMINIO', -900, 25, 'Moradia')], [c('Aluguel', -1000, 5, 'Moradia')]), ['CONDOMINIO']);
   assert.deepEqual(nomes([r('Freela', 500, 5)], [c('Salário', 5000, 5)]), ['Freela']);
+});
+
+test('alterar e excluir valem só para frente', () => {
+  const i = { id: 'x', tipo: 'pagar', nome: 'Internet', categoria: 'Moradia', varia: false, auto: false, rep: 'mes', inicio: '2026-01', dia: 10, fim: '', contaId: 'k', criado: '2026-01-01', precos: [{ de: '2026-01', valor: 100 }], oc: { '2026-01': { st: 'ok', tx: 't', criou: true, valor: 100, data: '2026-01-10', contaId: 'k' }, '2026-03': { st: 'ok', tx: 'u', criou: true, valor: 100, data: '2026-03-10', contaId: 'k' } } };
+  assert.equal(corteEm(i, '2026-03', '2026-03-20'), '2026-04'); // já paga: do próximo mês
+  assert.equal(corteEm(i, '2026-01', '2026-03-20'), '2026-04');
+  assert.equal(corteEm(i, '2026-02', '2026-03-20'), '2026-04'); // em aberto, mas há um mês pago depois
+  assert.equal(corteEm(i, '2026-06', '2026-03-20'), '2026-06');
+  const n = normalizarAgenda({ itens: [mudarDe(i, '2026-04', { nome: 'Fibra', dia: 20 })] }).itens[0];
+  assert.deepEqual(['2026-03', '2026-04'].map(m => { const o = ocorrencia(n, m); return [o.item.nome, o.venc]; }), [['Internet', '2026-03-10'], ['Fibra', '2026-04-20']]);
+  const n2 = mudarDe(n, '2026-06', { nome: 'Fibra 2' });
+  assert.deepEqual(['2026-02', '2026-05', '2026-06'].map(m => ocorrencia(n2, m).item.nome), ['Internet', 'Fibra', 'Fibra 2']);
+  assert.deepEqual(mudarDe(n2, '2026-05', { nome: 'Outra' }).antes.map(a => [a.ate, a.nome]), [['2026-03', 'Internet'], ['2026-04', 'Fibra']]);
+  const e = encerrarEm(n, '2026-04');
+  assert.ok(ocorrencia(e, '2026-03') && !ocorrencia(e, '2026-04'));
+  assert.equal(encerrarEm(i, '2026-01'), null);
+  const p = encerrarEm({ ...i, rep: 'parc', parcela: 3, parcelas: 10 }, '2026-04');
+  assert.ok(p.parcelas === 5 && ocorrencia(p, '2026-03').parcela === 5 && !ocorrencia(p, '2026-04'));
 });
