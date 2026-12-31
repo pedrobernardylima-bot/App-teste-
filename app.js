@@ -15,7 +15,7 @@ import { CAT_TRANSF, ehMesmaTitularidade, juntarTitulares, definirTitulares, ehE
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, ehLinhaDeSaldo, ehReversaoDeCredito, pagoAoBanco, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes, numeroLivre, dataLivre } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
-  ultimoValor, vencidoEm, arquivados, ganhoFinal, saldoDestino, encerrarVencido, movimentosDoMes, entraNoSaldo, numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
+  ajustarResgates, destinoResgate, ultimoValor, vencidoEm, arquivados, ganhoFinal, saldoDestino, encerrarVencido, movimentosDoMes, entraNoSaldo, numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
   REFERENCIAS, impostoPadrao, movimentosItem, diaDoSaldo,
 } from './patrimonio.js';
@@ -27,7 +27,7 @@ import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.58.2';
+const VERSAO = '2.59.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2755,7 +2755,7 @@ async function salvarPatrimonio(itens, msg) {
 function movDesdeSaldo(c, m) {
   // o dinheiro de um investimento vencido, já somado ao saldo, também vem no extrato (às vezes no dia útil seguinte)
   const finais = st.prefs.patrimonio.itens.filter(i => i.final?.paraId === c.item.id);
-  const jaSomado = t => finais.some(i => Math.abs(i.final.valor - t.valor) < 0.005 && t.data >= i.fim && diasEntre(i.fim, t.data) <= 5);
+  const jaSomado = t => (c.item.creditos || []).some(x => Math.abs(x.valor - t.valor) < 0.005 && t.data >= x.data && diasEntre(x.data, t.data) <= 5) || finais.some(i => Math.abs(i.final.valor - t.valor) < 0.005 && t.data >= i.fim && diasEntre(i.fim, t.data) <= 5);
   const hoje = hojeISO(), fim = m < mesISO() ? `${m}-31` : hoje, dia = diaDoSaldo(c.item, c.mesRef, hoje);
   const ks = chavesCartao(), nomes = new Set([c.item.nome, c.item.instituicao].filter(Boolean).map(chaveConta));
   const ts = st.tx.filter(t => t.data > dia && t.data <= fim && tipoDin(t, ks) && nomes.has(chaveConta(t.conta)) && !jaSomado(t));
@@ -3116,7 +3116,14 @@ function abrirPat(item = null, cc = false) {
   f.indexador.value = item?.indexador || '';
   f.taxa.value = item?.indexador ? String(item.taxa).replace('.', ',') : '';
   f.ref.value = item ? item.ref || '' : 'bruto';
-  $('#patAportes').innerHTML = (item?.aportes || []).map(linhaAporte).join('');
+  {
+    // quais resgates já estão somados no saldo de uma conta
+    const cred = item ? st.prefs.patrimonio.itens.flatMap(i => (i.creditos || []).filter(c => c.de === item.id).map(c => ({ ...c, id: i.id }))) : [];
+    $('#patAportes').innerHTML = (item?.aportes || []).map(a => {
+      const k = cred.findIndex(c => c.id === a.paraId && c.data === a.data && Math.abs(c.valor + a.valor) < 0.005);
+      return linhaAporte(a, k >= 0 && !!cred.splice(k, 1));
+    }).join('');
+  }
   ajustarFormInv();
   const v = item ? ultimoValor(item, st.mes) : null;
   f.valor.value = v ? formatarValorCampo(Math.abs(v.valor)) : '';
@@ -3138,12 +3145,57 @@ function abrirPat(item = null, cc = false) {
 }
 
 /** Uma linha de aporte ou resgate no formulário. */
-const linhaAporte = (a = null) => `<div class="aporte" ${a ? `data-salvo="1" data-somado="${esc(a.somado || '')}"` : ''}>
+const linhaAporte = (a = null, creditado = false) => `<div class="aporte" ${creditado ? 'data-creditado="1"' : ''} ${a ? `data-salvo="1" data-somado="${esc(a.somado || '')}"` : ''}>
   <select data-ap="tipo" aria-label="Aporte ou resgate"><option value="1">Aporte</option><option value="-1" ${a?.valor < 0 ? 'selected' : ''}>Resgate</option></select>
   <input data-ap="data" type="date" aria-label="Data" value="${esc(a?.data || '')}" max="${hojeISO()}">
   <input data-ap="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Valor em reais" value="${a ? esc(formatarValorCampo(Math.abs(a.valor))) : ''}">
   <button type="button" class="btn-icone" data-ap="tirar" aria-label="Tirar esta linha">×</button>
-  <label class="aporte-soma" hidden><input type="checkbox" data-ap="somar"> <span></span></label></div>`;
+  <label class="aporte-soma" hidden><input type="checkbox" data-ap="somar"> <span></span></label>
+  <div class="aporte-conta" hidden>
+    <label class="campo"><span>Para qual conta foi?</span><select data-ap="conta">${opcoesContaResgate(a)}</select></label>
+    <input data-ap="nova" maxlength="60" autocomplete="off" placeholder="Nome da conta nova" aria-label="Nome da conta nova" hidden>
+    <label class="aporte-soma" hidden><input type="checkbox" data-ap="somarConta" ${creditado ? 'checked' : ''}> <span></span></label>
+  </div></div>`;
+/** Contas que podem receber dinheiro: as correntes primeiro. */
+const contasDestino = () => st.prefs.patrimonio.itens.filter(i => i.grupo === 'conta').sort((a, b) => ehContaCorrente(b) - ehContaCorrente(a) || a.nome.localeCompare(b.nome, 'pt-BR'));
+function opcoesContaResgate(a) {
+  const cs = contasDestino(), op = (v, t, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(t)}</option>`;
+  return op('', a ? 'Não informada' : 'Escolha a conta', !a?.paraId) + cs.map(c => op(c.id, c.nome, c.id === a?.paraId)).join('')
+    + (a?.paraId && !cs.some(c => c.id === a.paraId) ? op(a.paraId, `${a.para || 'Conta'} (excluída)`, true) : '')
+    + op('__nova', '＋ Cadastrar outra conta') + (a ? '' : op('__nao', 'Não foi para uma conta minha'));
+}
+/** Resgates do formulário com a conta de destino: [{ data, valor, paraId, nova, somar }]. */
+function lerResgates() {
+  return [...document.querySelectorAll('#patAportes .aporte')].map(el => {
+    const c = n => el.querySelector(`[data-ap=${n}]`), v = parseValorBR(c('valor').value), data = c('data').value, conta = c('conta').value;
+    return { el, c, data, valor: v > 0 ? arred(v) : 0, conta, nova: conta === '__nova' ? c('nova').value.trim() : '', somar: c('somarConta').checked, resgate: c('tipo').value === '-1' };
+  });
+}
+/** Mostra a conta de cada resgate e como fica o saldo dela, antes de gravar. */
+function atualizarResgates() {
+  const nota = $('#patContaDest'), inv = $('#formPat').grupo.value === 'investimento', itens = st.prefs.patrimonio.itens;
+  nota.hidden = true;
+  const rs = lerResgates();
+  for (const r of rs) {
+    const bloco = r.el.querySelector('.aporte-conta'), rot = r.c('somarConta').closest('label'), conta = itens.find(i => i.id === r.conta), pronto = r.valor > 0 && r.data && r.data <= hojeISO();
+    bloco.hidden = !r.resgate;
+    r.c('nova').hidden = r.conta !== '__nova';
+    rot.hidden = !(r.resgate && conta && pronto);
+    if (rot.hidden) { if (r.resgate && !pronto && r.el.dataset.creditado) continue; r.c('somarConta').checked = false; continue; }
+    const s = saldoDestino(conta, r.valor, r.data, hojeISO());
+    if (!r.el.dataset.contaEscolhida) r.c('somarConta').checked = r.el.dataset.salvo && !r.el.dataset.contaMudou ? !!r.el.dataset.creditado : s.somar;
+    const de = s.dia ? dataCurta(s.dia) : s.mesRef ? mesCurtoPat(s.mesRef) : '';
+    rot.querySelector('span').textContent = r.c('somarConta').checked || !de ? `Somar ao saldo de ${conta.nome}` : `Somar ao saldo de ${conta.nome}: marque se o saldo de ${de} ainda não inclui este valor`;
+  }
+  if (!inv) return;
+  const depois = ajustarResgates(itens, patCtx?.item?.id || '-', resgatesSomados(lerResgates()), hojeISO()), m = mesISO();
+  const linhas = depois.map((d, k) => ({ d, a: valorNoMes(itens[k], m)?.valor || 0, b: valorNoMes(d, m)?.valor || 0 })).filter(x => x.d.grupo === 'conta' && x.a !== x.b)
+    .map(x => `${x.d.nome}: ${moeda(x.a)} ${x.b > x.a ? '+' : '−'} ${moeda(Math.abs(arred(x.b - x.a)))} = ${moeda(x.b)}`);
+  for (const r of rs) if (r.resgate && r.conta === '__nova' && r.valor) linhas.push(`${r.nova || 'Conta nova'}: começa com ${moeda(r.valor)}. Se ela já tinha dinheiro, atualize o saldo depois.`);
+  nota.hidden = !linhas.length;
+  nota.innerHTML = linhas.map(l => esc(semQuebra(l))).join('<br>');
+}
+const resgatesSomados = rs => rs.filter(r => r.resgate && r.somar && r.valor && r.data && !r.conta.startsWith('__')).map(r => ({ data: r.data, valor: r.valor, paraId: r.conta }));
 
 /**
  * Saldo com os aportes e resgates: o app soma (ou desconta) os marcados e mostra a conta. base = saldo sem eles.
@@ -3156,6 +3208,7 @@ function lerLinhasAporte() {
   });
 }
 function somarAportes(mudou = true) {
+  atualizarResgates();
   const f = $('#formPat'), x = patCtx, nota = $('#patConta');
   nota.hidden = true;
   if (!x || f.grupo.value !== 'investimento') return;
@@ -3204,8 +3257,12 @@ function lerAportes(inicio) {
     if (data > hojeISO()) return { erro: 'O aporte ou resgate não pode ter data futura.', campo: c('data') };
     if (inicio && data < inicio) return { erro: `O aporte ou resgate não pode ser antes do início (${dataBR(inicio)}).`, campo: c('data') };
     const valor = arred(v * Number(c('tipo').value)), marcado = c('somar').checked;
+    const conta = valor < 0 ? c('conta').value : '', nova = conta === '__nova' ? c('nova').value.trim() : '';
+    if (valor < 0 && !conta && !l.dataset.salvo) return { erro: 'Escolha para qual conta foi o resgate.', campo: c('conta') };
+    if (conta === '__nova' && !nova) return { erro: 'Dê um nome à conta que recebeu o resgate.', campo: c('nova') };
+    if (nova && contasDestino().some(i => semAcento(i.nome) === semAcento(nova))) return { erro: `"${nova}" já existe. Escolha na lista.`, campo: c('nova') };
     if (marcado) soma += valor;
-    out.push({ data, valor, marcado, antes: l.dataset.somado || '' });
+    out.push({ data, valor, marcado, antes: l.dataset.somado || '', conta, nova, somarConta: c('somarConta').checked, paraAntes: l.querySelector('[data-ap=conta]').selectedOptions[0]?.textContent.replace(/ \(excluída\)$/, '') });
   }
   return { lista: out.sort((a, b) => a.data.localeCompare(b.data)), soma: arred(soma) };
 }
@@ -3235,6 +3292,17 @@ async function salvarPat(e) {
   // o investimento cujo saldo não foi mexido continua com o último informado: repetir o valor antigo como se fosse de hoje distorceria a rentabilidade
   const antes = patCtx?.item && inv ? ultimoValor(patCtx.item, st.mes) : null;
   const mesmoSaldo = antes && antes.valor === arred(v);
+  // resgates: cadastra as contas novas e anota o destino de cada um
+  const novas = [];
+  for (const a of ap.lista) {
+    if (!a.conta || a.conta === '__nao') continue;
+    if (a.nova) {
+      let c = novas.find(x => semAcento(x.nome) === semAcento(a.nova));
+      if (!c) novas.push(c = { id: gerarId(), nome: a.nova, grupo: 'conta', classe: CLASSE_CORRENTE, instituicao: '', liquidez: '', inicio: '', fim: '', aplicado: 0, agencia: '', numero: '', valores: { [a.data.slice(0, 7)]: 0 }, dias: {} });
+      a.conta = c.id; a.somarConta = true; a.para = c.nome;
+    } else a.para = a.paraAntes;
+    a.paraId = a.conta;
+  }
   const extras = inv ? { imposto: patCtx?.impManual ? f.imposto.value : '', indexador, taxa, aportes: ap.lista, ref: $('#patRefWrap').hidden ? base.ref || '' : f.ref.value }
     : corrente ? { agencia: numeroConta(f.agencia.value), numero: numeroConta(f.numero.value) } : {};
   // saldo calculado pelo app: vale no dia do aporte mais novo (ou no do saldo, se for depois), não no dia em que foi digitado
@@ -3242,7 +3310,7 @@ async function salvarPat(e) {
   const diaAuto = patCtx?.digitou ? hojeISO() : [antes ? diaDoSaldo(patCtx.item, antes.mesRef, hojeISO()) : '', ...somados.map(a => a.data)].sort().at(-1) || hojeISO();
   const definir = (i, m, val) => {
     const n = mesmoSaldo ? i : definirValor(i, m, val, auto && diaAuto.startsWith(m) ? diaAuto : hojeISO());
-    if (inv) n.aportes = ap.lista.map(a => { const s = a.marcado && auto ? m : mesmoSaldo ? a.antes : ''; return { data: a.data, valor: a.valor, ...(s ? { somado: s } : {}) }; });
+    if (inv) n.aportes = ap.lista.map(a => { const s = a.marcado && auto ? m : mesmoSaldo ? a.antes : ''; return { data: a.data, valor: a.valor, ...(s ? { somado: s } : {}), ...destinoResgate(a) }; });
     return n;
   };
   const item = definir({ ...base, ...extras, nome, grupo: f.grupo.value, classe: f.classe.value, instituicao: f.instituicao.value.trim(),
@@ -3250,7 +3318,8 @@ async function salvarPat(e) {
   // vencimento corrigido para o futuro: volta para a lista, sem o valor final
   const voltou = item.final && !(item.fim && item.fim < hojeISO()) ? item.final : null;
   if (voltou) delete item.final;
-  const itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
+  let itens = patCtx?.item ? st.prefs.patrimonio.itens.map(i => (i.id === item.id ? item : i)) : [...st.prefs.patrimonio.itens, item];
+  if (inv) itens = ajustarResgates([...itens, ...novas], item.id, ap.lista.filter(a => a.paraId && a.somarConta).map(a => ({ data: a.data, valor: -a.valor, paraId: a.paraId })), hojeISO());
   $('#dlgPat').close();
   await salvarPatrimonio(itens, voltou?.para ? `"${nome}" voltou para a lista. Confira o saldo de ${voltou.para}, que tinha recebido o dinheiro.` : patCtx?.item ? 'Item atualizado' : f.classList.contains('pat-cc') ? `"${nome}" adicionada aqui e no Patrimônio` : `"${nome}" adicionado ao patrimônio`);
   avisarVencidos();
@@ -3290,7 +3359,7 @@ function abrirVencido(id) {
   if (!x) return;
   vencCtx = { id, modo: 'aviso' };
   const itens = st.prefs.patrimonio.itens, hoje = hojeISO();
-  const contas = itens.filter(i => i.grupo === 'conta').sort((a, b) => ehContaCorrente(b) - ehContaCorrente(a) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const contas = contasDestino();
   const invs = itens.filter(i => i.grupo === 'investimento' && !vencidoEm(i, mesISO())).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   const op = (v, nome, sub, ic = '') => `<label class="vc-op"><i ${ic} aria-hidden="true"></i><span><b>${esc(nome)}</b><small>${sub}</small></span><input type="radio" name="destino" value="${esc(v)}"></label>`;
   $('#formVenc').innerHTML = `${cabVenc('Seu investimento venceu')}
@@ -5366,6 +5435,15 @@ function iniciar() {
   ligarSugestao();
   $('#patAporteMais').addEventListener('click', () => { $('#patAportes').insertAdjacentHTML('beforeend', linhaAporte()); $('#patAportes').lastElementChild.querySelector('[data-ap=data]').focus(); });
   $('#patAportes').addEventListener('click', e => { if (e.target.closest('[data-ap=tirar]')) { e.target.closest('.aporte').remove(); $('#patAporteMais').focus(); somarAportes(); } });
+  $('#patAportes').addEventListener('input', e => {
+    const n = e.target.dataset.ap, l = e.target.closest('.aporte');
+    if (!['conta', 'nova', 'somarConta'].includes(n)) return;
+    e.stopImmediatePropagation();
+    if (n === 'somarConta') l.dataset.contaEscolhida = '1';
+    if (n === 'conta') { delete l.dataset.contaEscolhida; l.dataset.contaMudou = '1'; } // outra conta: volta à sugestão do app
+    atualizarResgates();
+    if (n === 'conta' && e.target.value === '__nova') l.querySelector('[data-ap=nova]').focus();
+  });
   $('#patAportes').addEventListener('input', e => { if (e.target.dataset.ap === 'somar') e.target.closest('.aporte').dataset.escolhido = '1'; somarAportes(); });
   for (const n of ['indexador', 'imposto']) $('#formPat')[n].addEventListener('change', () => { if (n === 'imposto' && patCtx) patCtx.impManual = true; ajustarFormInv(); });
   // o imposto acompanha a classe e o nome (LCI, LCA…) até a pessoa escolher

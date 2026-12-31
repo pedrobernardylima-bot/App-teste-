@@ -203,3 +203,41 @@ test('encerrar: reaplicação vira aporte uma vez só; conta e investimento novo
   assert.deepEqual([de(r, 'k').classe, de(r, 'k').valores], ['Conta corrente', { '2025-01': 1190 }]);
   assert.equal(normalizarPatrimonio({ itens: [vInv({ final: { valor: null } })] }).itens[0].final, undefined);
 });
+
+test('resgate vai para a conta: soma, repete sem somar de novo e desfaz como estava', async () => {
+  const { ajustarResgates } = await import('./patrimonio.js');
+  const hoje = '2025-02-03', c = vCta(), q = (valor, data = '2025-01-20', paraId = 'c') => ({ valor, data, paraId });
+  const inv = vInv({ fim: '' }), de = (l, id = 'c') => l.find(i => i.id === id);
+  let l = ajustarResgates([inv, c], 'v', [q(100)], hoje);
+  assert.deepEqual([de(l).valores['2025-01'], de(l).dias['2025-01']], [500, '2025-01-20']);
+  l = normalizarPatrimonio({ itens: l }).itens; // as marcas sobrevivem à leitura
+  assert.equal(de(ajustarResgates(l, 'v', [q(100)], hoje)).valores['2025-01'], 500);
+  assert.equal(de(ajustarResgates(l, 'v', [q(150)], hoje)).valores['2025-01'], 550); // valor corrigido
+  const v = de(ajustarResgates(l, 'v', [], hoje));
+  assert.deepEqual([v.valores, v.dias, v.creditos], [c.valores, c.dias, []]);
+  // dois resgates iguais no mesmo dia são dois; tirar o primeiro ou o segundo volta ao começo
+  const d = ajustarResgates([inv, c], 'v', [q(100), q(100)], hoje);
+  assert.equal(de(d).valores['2025-01'], 600);
+  const um = ajustarResgates(d, 'v', [q(100)], hoje); assert.equal(de(um).valores['2025-01'], 500);
+  assert.deepEqual(de(ajustarResgates(um, 'v', [], hoje)).dias, c.dias);
+  // primeiro saldo do mês criado pelo resgate: some junto com ele
+  const f = ajustarResgates([inv, c], 'v', [q(100, '2025-02-01'), q(30, '2025-02-02')], hoje); assert.equal(de(f).valores['2025-02'], 530);
+  const f1 = ajustarResgates(f, 'v', [q(30, '2025-02-02')], hoje); assert.equal(de(f1).valores['2025-02'], 430);
+  assert.deepEqual(de(ajustarResgates(f1, 'v', [], hoje)).valores, c.valores);
+  // troca de conta e resgates de outro investimento
+  const t = ajustarResgates([l[0], de(l), vCta({ id: 'k' })], 'v', [q(100, '2025-01-20', 'k')], hoje);
+  assert.deepEqual([de(t).valores['2025-01'], de(t, 'k').valores['2025-01']], [400, 500]);
+  assert.equal(de(ajustarResgates(l, 'outro', [], hoje)).valores['2025-01'], 500);
+});
+test('resgate: saldo novo do banco encerra a soma; o vencimento não apaga as marcas', async () => {
+  const { ajustarResgates, encerrarVencido } = await import('./patrimonio.js');
+  const hoje = '2025-02-03', de = (l, id = 'c') => l.find(i => i.id === id), q = [{ valor: 100, data: '2025-01-12', paraId: 'c' }];
+  let l = ajustarResgates([vInv(), vCta()], 'v', q, hoje);
+  const novo = l.map(i => (i.id === 'c' ? definirValor(i, '2025-01', 480, '2025-01-25') : i));
+  assert.equal(de(ajustarResgates(novo, 'v', [], hoje)).valores['2025-01'], 480);
+  l = encerrarVencido(l, 'v', 1000, { tipo: 'item', id: 'c', somar: true }, hoje);
+  assert.equal(de(l).valores['2025-01'], 1500); assert.equal(de(l).creditos.length, 1);
+  const p = normalizarPatrimonio({ itens: [vInv({ aportes: [{ data: '2024-05-01', valor: -10, para: 'Conta', paraId: 'c' }, { data: '2024-05-02', valor: 10, para: 'X', paraId: 'x' }] })] }).itens[0];
+  assert.deepEqual(p.aportes, [{ data: '2024-05-01', valor: -10, para: 'Conta', paraId: 'c' }, { data: '2024-05-02', valor: 10 }]);
+  assert.equal(definirValor(p, '2025-01', 5).aportes[0].paraId, 'c');
+});

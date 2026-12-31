@@ -84,7 +84,7 @@ function extrasInvestimento(i) {
     indexador, taxa: indexador ? taxa : 0,
     aportes: (Array.isArray(i.aportes) ? i.aportes : [])
       .filter(a => a && DATA.test(a.data || '') && Number.isFinite(Number(a.valor)) && Number(a.valor) !== 0)
-      .map(a => ({ data: a.data, valor: arred(Number(a.valor)), ...(/^\d{4}-\d{2}$/.test(a.somado || '') ? { somado: a.somado } : {}) })).sort((a, b) => a.data.localeCompare(b.data)),
+      .map(a => ({ data: a.data, valor: arred(Number(a.valor)), ...(/^\d{4}-\d{2}$/.test(a.somado || '') ? { somado: a.somado } : {}), ...destinoResgate(a) })).sort((a, b) => a.data.localeCompare(b.data)),
     dias: diasValidos(i.dias),
   };
 }
@@ -103,6 +103,13 @@ export function diaDoSaldo(item, mesRef, hoje = null) {
   const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
   return hoje && hoje < fim ? hoje : fim;
 }
+
+/** Conta que recebeu um resgate: { para: nome, paraId }, ou nada. */
+export const destinoResgate = a => (Number(a?.valor) < 0 && a.paraId ? { para: String(a.para || '').slice(0, 80), paraId: String(a.paraId) } : {});
+
+/** Resgates que o app somou ao saldo de uma conta: { de: id do investimento, data, valor, mes, criado, diaAntes }. Permitem desfazer. */
+const creditosValidos = l => (Array.isArray(l) ? l : []).filter(c => c && c.de && DATA.test(c.data || '') && Number(c.valor) > 0 && /^\d{4}-\d{2}$/.test(c.mes || ''))
+  .map(c => ({ de: String(c.de), data: c.data, valor: arred(Number(c.valor)), mes: c.mes, criado: !!c.criado, diaAntes: DATA.test(c.diaAntes || '') ? c.diaAntes : '' }));
 
 /** O que se recebeu num investimento vencido: { valor, para, paraId } (para = nome da conta ou do investimento que recebeu). */
 function finalValido(f) {
@@ -125,6 +132,7 @@ export function normalizarPatrimonio(p) {
     aplicado: i.grupo === 'investimento' && Number.isFinite(Number(i.aplicado)) && Number(i.aplicado) > 0 ? arred(Number(i.aplicado)) : 0,
     ...(i.grupo === 'investimento' ? extrasInvestimento(i) : {}),
     ...(i.grupo === 'investimento' && DATA.test(i.fim || '') && finalValido(i.final) ? { final: finalValido(i.final) } : {}),
+    ...(i.grupo === 'conta' && creditosValidos(i.creditos).length ? { creditos: creditosValidos(i.creditos) } : {}),
     ...(ehContaCorrente(i) ? { dias: diasValidos(i.dias), agencia: numeroConta(i.agencia), numero: numeroConta(i.numero) } : {}),
     valores: Object.fromEntries(Object.entries(i.valores || {})
       .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && (Number(v) >= 0 || ehContaCorrente(i)))
@@ -282,7 +290,8 @@ export function definirValor(item, m, valor, dia = null) {
     if (dia.startsWith(m)) novo.dias[m] = dia; else delete novo.dias[m];
   }
   // saldo novo, informado pela pessoa: já inclui os aportes, então nenhum fica marcado como somado pelo app
-  if (item.aportes) novo.aportes = item.aportes.map(({ data, valor: v }) => ({ data, valor: v }));
+  if (item.aportes) novo.aportes = item.aportes.map(a => ({ data: a.data, valor: a.valor, ...destinoResgate(a) }));
+  if (item.creditos) novo.creditos = item.creditos.filter(c => c.mes !== m);
   return novo;
 }
 
@@ -356,6 +365,46 @@ export function saldoDestino(dest, valor, fim, hoje = hojeISO()) {
   return { ...base, aporte: true };
 }
 
+// o dinheiro que chegou entra no saldo mais novo da conta: no mês dele, ou no mês em que chegou, se for depois
+const mesDoCredito = (s, data) => (s.mesRef > data.slice(0, 7) ? s.mesRef : data.slice(0, 7));
+function somarNoSaldo(d, valor, data, s) {
+  const mes = mesDoCredito(s, data), dia = s.dia > data ? s.dia : data;
+  const novo = definirValor(d, mes, s.saldo + valor, dia.startsWith(mes) ? dia : null);
+  if (d.creditos) novo.creditos = d.creditos; // não é saldo novo do banco: o que já foi somado continua podendo ser desfeito
+  return novo;
+}
+function creditar(conta, de, { data, valor }, hoje) {
+  const s = saldoDestino(conta, valor, data, hoje), mes = mesDoCredito(s, data);
+  return { ...somarNoSaldo(conta, valor, data, s), creditos: [...(conta.creditos || []), { de, data, valor, mes, criado: conta.valores[mes] === undefined, diaAntes: conta.dias?.[mes] || '' }] };
+}
+function descreditar(conta, c) {
+  const novo = { ...conta, valores: { ...conta.valores }, creditos: conta.creditos.filter(x => x !== c), ...(conta.dias ? { dias: { ...conta.dias } } : {}) };
+  const i = novo.creditos.findIndex(x => x.mes === c.mes), v = arred((conta.valores[c.mes] ?? 0) - c.valor);
+  novo.valores[c.mes] = ehContaCorrente(conta) ? v : Math.max(0, v);
+  if (i >= 0) { if (conta.creditos.indexOf(c) < conta.creditos.indexOf(novo.creditos[i])) novo.creditos[i] = { ...novo.creditos[i], criado: c.criado, diaAntes: c.diaAntes }; return novo; }
+  // era o único: a conta volta a ser como estava antes dele
+  if (c.criado) { delete novo.valores[c.mes]; if (novo.dias) delete novo.dias[c.mes]; }
+  else if (novo.dias) { if (c.diaAntes) novo.dias[c.mes] = c.diaAntes; else delete novo.dias[c.mes]; }
+  return novo;
+}
+
+/**
+ * Leva os resgates de um investimento às contas. querem: [{ data, valor (positivo), paraId }], os que devem estar somados.
+ * Soma os que faltam e desfaz os que foram apagados, mudados ou desmarcados. Saldo informado depois encerra a soma (não é mais desfeita).
+ */
+export function ajustarResgates(itens, de, querem, hoje = hojeISO()) {
+  const falta = querem.slice();
+  return itens.map(i => {
+    let conta = i;
+    for (const c of i.creditos || []) {
+      if (c.de !== de) continue;
+      const k = falta.findIndex(q => q.paraId === i.id && q.data === c.data && Math.abs(q.valor - c.valor) < 0.005);
+      if (k >= 0) falta.splice(k, 1); else conta = descreditar(conta, conta.creditos.find(x => x === c || (x.de === c.de && x.data === c.data && x.valor === c.valor && x.mes === c.mes)));
+    }
+    return conta;
+  }).map(i => falta.filter(q => q.paraId === i.id).reduce((conta, q) => creditar(conta, de, q, hoje), i));
+}
+
 /**
  * Encerra um investimento vencido: guarda o valor recebido e leva o dinheiro ao destino. Não cria lançamento: não é receita.
  * destino: { tipo: 'item', id, somar } | { tipo: 'conta' | 'investimento', nome, id (do item novo) }
@@ -367,9 +416,8 @@ export function encerrarVencido(itens, id, valor, destino, hoje = hojeISO()) {
     const d = itens.find(i => i.id === destino.id), s = saldoDestino(d, v, fim, hoje);
     para = d.nome; paraId = d.id;
     let novo = d;
-    const somar = destino.somar && !s.trava && v > 0;
-    const mes = s.mesRef > mFim ? s.mesRef : mFim, dia = s.dia > fim ? s.dia : fim;
-    if (somar) novo = definirValor(d, mes, s.saldo + v, dia.startsWith(mes) ? dia : null);
+    const somar = destino.somar && !s.trava && v > 0, mes = mesDoCredito(s, fim);
+    if (somar) novo = somarNoSaldo(d, v, fim, s);
     if (s.aporte && v > 0) novo = { ...novo, aportes: [...(d.aportes || []), { data: fim, valor: v, ...(somar ? { somado: mes } : {}) }].sort((a, b) => a.data.localeCompare(b.data)) };
     out = out.map(i => (i.id === d.id ? novo : i));
   } else if (destino) {

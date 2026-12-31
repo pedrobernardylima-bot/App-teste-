@@ -208,6 +208,9 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Aportes e resgates**: ao registrar um num investimento, o app soma ou desconta do saldo e mostra a conta; a rentabilidade passa
   a contar aquele dinheiro a partir da data dele. O que é de antes do dia do saldo informado vem desmarcado (o banco já incluiu).
   Apagar ou corrigir um aporte somado acerta o saldo; informar um saldo novo encerra a soma.
+  No resgate, o app pergunta **para qual conta foi** (uma cadastrada, uma nova ou nenhuma sua) e soma no saldo dela, sem criar
+  lançamento de receita. Se o saldo da conta é do dia do resgate ou de depois, a soma vem desmarcada. Corrigir, trocar a conta ou
+  apagar o resgate acerta a conta também, até a pessoa informar um saldo novo.
 - **Consultor de investimentos** (aba Patrimônio, botão **Consultor**, que mostra quantas sugestões há): compara cada investimento com o CDI, a poupança e a inflação do mesmo
   período, dá sugestões por regras fixas e projeta CDB, LCI/LCA, Tesouro e poupança já com imposto. Para comparar, informe
   em cada investimento o valor inicial, a data de início, os aportes e resgates e o saldo.
