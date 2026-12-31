@@ -15,7 +15,7 @@ import { CAT_TRANSF, ehMesmaTitularidade, juntarTitulares, definirTitulares, ehE
 import { decodificar, ehOFX, lerOFX, lerCSV, linhaCabecalho, adivinharMapa, assinatura, converterLinhas, ehPagamentoFatura, ehLinhaDeSaldo, ehReversaoDeCredito, pagoAoBanco, chaves, uuidDe, detectarParcela, descBase, chavesParcelas, mesSugerido, fixarNoMes, numeroLivre, dataLivre } from './importar.js';
 import { gerarSerie, rotuloParcela, estaEProximas, agendadasDaSerie, descreverSerie, somarMesesData, serieInteira } from './recorrencia.js';
 import {
-  ajustarResgates, destinoResgate, ultimoValor, vencidoEm, arquivados, ganhoFinal, saldoDestino, encerrarVencido, movimentosDoMes, entraNoSaldo, numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
+  aplicarPago, desfazerPago, pagoSomado, ajustarResgates, destinoResgate, ultimoValor, vencidoEm, arquivados, ganhoFinal, saldoDestino, encerrarVencido, movimentosDoMes, entraNoSaldo, numeroConta, ehContaCorrente, contasCorrentes, CLASSE_CORRENTE, GRUPOS, ORDEM_GRUPOS, CLASSES, normalizarPatrimonio, valorNoMes, primeiroMes, resumoMes, evolucao, alocacao,
   rendimentoEstimado, definirValor, reserva, LIQUIDEZ, liquidezPadrao, resumoLiquidez, vencimentos, ganhoDesdeAplicacao, resumoAplicado,
   REFERENCIAS, impostoPadrao, movimentosItem, diaDoSaldo,
 } from './patrimonio.js';
@@ -24,11 +24,12 @@ import { totais, doMes as doMesP, serieMensal, calendario, compromissos, rendaMe
 import { compraDoEstorno, estornosForaDaCategoria } from './estornos.js';
 import { preverOrcamento, sugerirOrcamento } from './orcador.js';
 import { desenharBarras, desenharLinha, desenharLinhas, desenharRitmo } from './grafpainel.js';
+import { normalizarAgenda, valorEm, reajustar, ocorrencia, doMes as doMesAg, acharLancamento, ligados, programados, cobertosNoMes, automaticas, marcarOc, marcarFatura, juntarAgendas, dataNoMes } from './agenda.js';
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.59.0';
-const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'patrimonio', 'ajustes'];
+const VERSAO = '2.60.0';
+const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'pagar', 'receber', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -86,7 +87,7 @@ const st = {
   aba: 'painel',
   tx: [],
   caps: [],
-  prefs: { categorias: [...CATEGORIAS_PADRAO], categoriasEntrada: [...CATEGORIAS_ENTRADA_PADRAO], regras: [], orcamento: {}, orcamentoMes: {}, patrimonio: normalizarPatrimonio(null) },
+  prefs: { categorias: [...CATEGORIAS_PADRAO], categoriasEntrada: [...CATEGORIAS_ENTRADA_PADRAO], regras: [], orcamento: {}, orcamentoMes: {}, patrimonio: normalizarPatrimonio(null), agenda: normalizarAgenda(null) },
   orcEditando: false,
   patEditando: false,
   token: '',
@@ -110,6 +111,7 @@ const st = {
 // ------------------------------------------------------------ dados
 
 async function carregar({ silencioso = false } = {}) {
+  let aviso = '';
   if (store instanceof NuvemStore && !store.pronto()) {
     st.tx = []; st.caps = []; st.estado = 'erro';
     st.erro = 'Modo nuvem sem login. Entre na sua conta em Ajustes.';
@@ -125,6 +127,7 @@ async function carregar({ silencioso = false } = {}) {
       orcamento: prefs.orcamento && typeof prefs.orcamento === 'object' ? prefs.orcamento : {},
       orcamentoMes: prefs.orcamentoMes && typeof prefs.orcamentoMes === 'object' ? prefs.orcamentoMes : {},
       patrimonio: normalizarPatrimonio(prefs.patrimonio),
+      agenda: normalizarAgenda(prefs.agenda),
       importacao: prefs.importacao && typeof prefs.importacao === 'object' ? prefs.importacao : {},
       naoDuplicados: Array.isArray(prefs.naoDuplicados) ? prefs.naoDuplicados : [],
       estornosOk: Array.isArray(prefs.estornosOk) ? prefs.estornosOk : [],
@@ -158,12 +161,14 @@ async function carregar({ silencioso = false } = {}) {
     }
     st.estado = 'ok'; st.erro = '';
     fotografar();
+    aviso = await rodarAgenda();
   } catch (e) {
     st.estado = 'erro'; st.erro = e.message || String(e);
     if (!silencioso) toast(st.erro, true);
   }
   st.carregou = true;
   render();
+  if (aviso) toast(aviso);
   if (st.estado === 'ok') { talvezInicio(); avisarVencidos(); }
 }
 
@@ -194,7 +199,7 @@ function descreverPasso(p) {
   if (p.prefs !== undefined && !partes.length) {
     const a = JSON.parse(p.prefs), b = JSON.parse(hist.prefs);
     const mudou = k => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
-    partes.push(mudou('orcamento') || mudou('orcamentoMes') ? 'mudança no orçamento' : mudou('patrimonio') ? 'mudança no patrimônio'
+    partes.push(mudou('orcamento') || mudou('orcamentoMes') ? 'mudança no orçamento' : mudou('agenda') ? 'mudança em contas a pagar e recebimentos' : mudou('patrimonio') ? 'mudança no patrimônio'
       : mudou('regras') ? 'mudança nas regras de categoria' : mudou('categorias') || mudou('categoriasEntrada') ? 'mudança nas categorias' : mudou('metaPoupanca') ? 'mudança na meta de poupança' : 'mudança nos ajustes');
   }
   return partes.join(' e ') || 'última ação';
@@ -357,19 +362,20 @@ function render() {
   atualizarVoltar();
   // ao trocar de aba ou de mês o botão Lançar volta a aparecer; atualizações automáticas não mexem nele
   if (st.telaFab !== st.aba + st.mes) { st.telaFab = st.aba + st.mes; $('#btnNovo').classList.remove('fab-oculto'); }
-  const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'contas', 'patrimonio'].includes(st.aba);
+  const mesTela = ['resumo', 'painel', 'lancamentos', 'orcamento', 'contas', 'pagar', 'receber', 'patrimonio'].includes(st.aba);
   const recAno = st.aba === 'lancamentos' && recorte()?.per.length === 4 ? st.recorte.per : ''; // recorte do ano inteiro: o mês do topo não vale
   $('#mesNome').textContent = recAno ? `Ano de ${recAno}` : mesTela ? nomeMes(st.mes) : st.aba === 'dashboard' ? 'Dashboard Anual' : 'Ajustes';
   $('#mesAnt').hidden = $('#mesProx').hidden = !mesTela || !!recAno;
-  $('#btnNovo').hidden = !mesTela || st.aba === 'patrimonio' || st.aba === 'contas';
-  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.aba === st.aba));
+  $('#btnNovo').hidden = !mesTela || ['patrimonio', 'contas', 'pagar', 'receber'].includes(st.aba);
+  document.querySelectorAll('.tab').forEach(b => { b.classList.toggle('on', b.dataset.aba === st.aba); b.classList.toggle('on-cel', b.dataset.aba === 'contas' && ['pagar', 'receber'].includes(st.aba)); });
+  selosAgenda();
 
   if (st.aba !== 'patrimonio' && $('#dlgInv').open) $('#dlgInv').close();
   const view = $('#view');
   const animarAba = movimento() && !st.abaAnimada.has(st.aba) && st.carregou;
   if (!st.carregou) { view.innerHTML = '<div class="card"><p class="texto">Carregando…</p></div>'; return; }
-  ({ painel: renderPainel, dashboard: renderDashboard, lancamentos: renderLancamentos, orcamento: renderOrcamento, contas: renderContas, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
-  if (st.aba === 'painel') view.insertAdjacentHTML('afterbegin', cartaoInicioHTML());
+  ({ painel: renderPainel, dashboard: renderDashboard, lancamentos: renderLancamentos, orcamento: renderOrcamento, contas: renderContas, pagar: renderPagar, receber: renderReceber, patrimonio: renderPatrimonio, ajustes: renderAjustes })[st.aba]();
+  if (st.aba === 'painel') view.insertAdjacentHTML('afterbegin', cartaoInicioHTML() + (st.mes === mesISO() ? avisoAgendaHTML() : ''));
   restaurarRascunhos();
   if ($('#dobraRegras') && $('#rgTermo')?.value) $('#dobraRegras').open = true; // regra começada fica à vista
   if (animarAba) {
@@ -1184,7 +1190,7 @@ function opPrevisao() {
   const ks = chavesCartao();
   const porId = new Map(st.tx.map(t => [t.id, t]));
   const faturaImportada = mm => (st.prefs.importacoes || []).some(r => r.mes === mm && (r.ids || []).some(id => porId.get(id)?.pagamento === 'credito'));
-  return { ehEstornoCartao: t => ehEstornoCartao(t, ks), faturaImportada };
+  return { ehEstornoCartao: t => ehEstornoCartao(t, ks), faturaImportada, ...opAgenda() };
 }
 
 /**
@@ -1276,7 +1282,7 @@ function renderConsultor(alvo, saldoInicial = null) {
         <tfoot><tr><td>Resultado</td>${prox.map(x => `<td class="${clsValor(x.resultado)}">${inteiro(x.resultado, true)}</td>`).join('')}</tr>
           ${cortados ? `<tr><td>Com corte</td>${prox.map(x => `<td class="${clsValor(x.comCorte)}">${inteiro(x.comCorte, true)}</td>`).join('')}</tr>` : ''}
           <tr class="cs-conf"><td>Confiança</td>${prox.map(x => `<td>${x.confianca}</td>`).join('')}</tr></tfoot></table>
-      <p class="nota">Entradas: mediana dos meses fechados (sem transferências e rendimentos). Parcelas: as que de fato restam em cada mês. Contas fixas: as agendadas e as que se repetem. Dia a dia e cartão: o ritmo deste mês e o normal do cartão fora das parcelas. <span class="etq etq-agend">estimado</span> Quanto mais longe, menos confiável.</p>
+      <p class="nota">${op.temFixo ? 'Entradas: os recebimentos fixos programados e as entradas que se repetem.' : 'Entradas: mediana dos meses fechados (sem transferências e rendimentos).'} Parcelas: as que de fato restam em cada mês. Contas fixas: as de Contas a pagar, as agendadas e as que se repetem. Dia a dia e cartão: o ritmo deste mês e o normal do cartão fora das parcelas. <span class="etq etq-agend">estimado</span> Quanto mais longe, menos confiável.</p>
     </section>` : '';
 
   const parcHTML = parcs.length ? `<section class="card meia">
@@ -2755,7 +2761,8 @@ async function salvarPatrimonio(itens, msg) {
 function movDesdeSaldo(c, m) {
   // o dinheiro de um investimento vencido, já somado ao saldo, também vem no extrato (às vezes no dia útil seguinte)
   const finais = st.prefs.patrimonio.itens.filter(i => i.final?.paraId === c.item.id);
-  const jaSomado = t => (c.item.creditos || []).some(x => Math.abs(x.valor - t.valor) < 0.005 && t.data >= x.data && diasEntre(x.data, t.data) <= 5) || finais.some(i => Math.abs(i.final.valor - t.valor) < 0.005 && t.data >= i.fim && diasEntre(i.fim, t.data) <= 5);
+  const pagos = new Set((c.item.pagos || []).map(p => p.tx).filter(Boolean));
+  const jaSomado = t => pagos.has(t.id) || (c.item.creditos || []).some(x => Math.abs(x.valor - t.valor) < 0.005 && t.data >= x.data && diasEntre(x.data, t.data) <= 5) || finais.some(i => Math.abs(i.final.valor - t.valor) < 0.005 && t.data >= i.fim && diasEntre(i.fim, t.data) <= 5);
   const hoje = hojeISO(), fim = m < mesISO() ? `${m}-31` : hoje, dia = diaDoSaldo(c.item, c.mesRef, hoje);
   const ks = chavesCartao(), nomes = new Set([c.item.nome, c.item.instituicao].filter(Boolean).map(chaveConta));
   const ts = st.tx.filter(t => t.data > dia && t.data <= fim && tipoDin(t, ks) && nomes.has(chaveConta(t.conta)) && !jaSomado(t));
@@ -2849,7 +2856,7 @@ function renderContas() {
   const m = st.mes, itens = st.prefs.patrimonio.itens, { contas, total, dif, novas } = contasCorrentes(itens, m), futuro = m > mesISO();
   if (!contas.length) {
     const ini = primeiroMes(itens.filter(ehContaCorrente));
-    $('#view').innerHTML = `<section class="card"><h2 class="sec">Conta Corrente</h2>
+    $('#view').innerHTML = `${trocaContas()}<section class="card"><h2 class="sec">Conta Corrente</h2>
       ${ini ? `<p class="texto"><strong>Não há saldo de conta corrente até ${esc(nomeMes(m))}.</strong> O primeiro é de ${esc(nomeMes(ini))}.</p>
         <div class="btns"><button class="btn" data-acao="ir-mes" data-mes="${ini}">Ir para ${esc(nomeMes(ini))}</button><button class="btn btn-prim" data-acao="cc-nova">Adicionar conta</button></div>`
       : `<p class="texto"><strong>Veja quanto você tem em cada banco.</strong> Cadastre suas contas correntes com o saldo de hoje. Elas entram sozinhas no Patrimônio, em Contas e dinheiro.</p>
@@ -2864,7 +2871,7 @@ function renderContas() {
   for (let k = m; k >= ini && evo.length < 6; k = somarMes(k, -1)) evo.unshift({ m: k, total: contasCorrentes(itens, k).total });
   const maxEvo = Math.max(1, ...evo.map(x => Math.abs(x.total)));
   const outras = resumoMes(itens, m).linhas.filter(l => l.item.grupo === 'conta' && !ehContaCorrente(l.item) && l.valor > 0);
-  $('#view').innerHTML = `
+  $('#view').innerHTML = `${trocaContas()}
     <section class="card cc-topo">
       <p class="kpi-rot">Saldo em contas correntes${futuro ? ' (último informado)' : ''}</p>
       <p class="kpi-big ${total < 0 ? 'neg' : ''}"><span class="conta-num" id="kCC">${moeda(total)}</span></p>
@@ -2881,17 +2888,425 @@ function renderContas() {
           return `<div class="cc-item"><button class="cartao cc-cartao ${k.cls}" style="${k.estilo}" data-acao="cc-editar" data-id="${esc(c.item.id)}" aria-label="${esc(`${c.item.nome}, saldo ${moedaSinal(c.valor)}. Atualizar`)}">
             <span class="cartao-topo"><span class="cartao-nome">${esc(c.item.nome)}</span></span>
             <span class="cartao-num cartao-txt">${esc(c.item.agencia && c.item.numero ? `ag. ${c.item.agencia} · conta •••• ${finalConta(c.item.numero)}` : 'conta corrente')}</span>
-            <span class="cartao-pe"><span class="cartao-total cc-saldo">${moeda(c.valor)}</span><span class="cartao-n">${c.valor < 0 ? 'no negativo · ' : ''}${c.item.dias?.[c.mesRef] ? `saldo de ${dataCurta(mv.dia)}` : `saldo de ${mesCurtoPat(c.mesRef)}`}</span></span></button>
+            <span class="cartao-pe"><span class="cartao-total cc-saldo">${moeda(c.valor)}</span><span class="cartao-n">${c.valor < 0 ? 'no negativo · ' : ''}${c.item.dias?.[c.mesRef] || c.item.desde?.[c.mesRef] ? `saldo de ${dataCurta(mv.dia)}` : `saldo de ${mesCurtoPat(c.mesRef)}`}</span></span></button>
             ${mv.n ? `<div class="cc-mov"><span>Depois disso, nos lançamentos: <b class="pos">+${moeda(mv.ent)}</b> <b class="neg">−${moeda(mv.sai)}</b></span><span>Saldo estimado <b>${moeda(mv.estimado)}</b> <button class="link" data-acao="cc-usar" data-id="${esc(c.item.id)}">Usar este saldo</button></span></div>` : ''}</div>`; }).join('')}
       </div>
       <div class="cc-botoes"><button class="btn btn-prim" data-acao="cc-extrato">Importar saldo do extrato</button><button class="btn" data-acao="cc-nova">Adicionar à mão</button></div>
       <p class="nota">O extrato pode ser PDF, OFX ou CSV e precisa trazer agência, conta e saldo. Só o saldo entra aqui.</p>
-      <p class="nota">As mesmas contas aparecem no Patrimônio, em Contas e dinheiro (${moeda(resumoMes(itens, m).grupos.conta)}${outras.length ? `, com ${esc(outras.map(l => `${l.item.nome} ${moeda(l.valor)}`).join(' e '))}` : ''}). O que você muda aqui muda lá, e vice-versa. O saldo estimado não inclui pagamento de fatura nem transferência entre contas suas: confira com o banco antes de usar.</p>
+      <p class="nota">As mesmas contas aparecem no Patrimônio, em Contas e dinheiro (${moeda(resumoMes(itens, m).grupos.conta)}${outras.length ? `, com ${esc(outras.map(l => `${l.item.nome} ${moeda(l.valor)}`).join(' e '))}` : ''}). O que você muda aqui muda lá, e vice-versa. Os pagamentos e recebimentos confirmados pelo app já estão no saldo. O saldo estimado não inclui pagamento de fatura nem transferência entre contas suas: confira com o banco antes de usar.</p>
     </section>
     ${evo.length > 1 ? `<section class="card"><h2 class="sec">Saldo mês a mês</h2>
       <div class="bars">${evo.map(x => `<button class="bar ${x.m === m ? 'bar-atual' : ''}" data-acao="ir-mes" data-mes="${x.m}" aria-label="${esc(nomeMes(x.m))}: ${moeda(x.total)}"><span class="bar-nome">${mesCurtoPat(x.m)}</span><span class="bar-trilha"><span class="bar-fill ${x.total >= 0 ? 'pat' : ''}" style="--w:${(Math.abs(x.total) / maxEvo * 100).toFixed(1)}%"></span></span><span class="bar-val ${x.total < 0 ? 'neg' : ''}">${moeda(x.total)}</span></button>`).join('')}</div>
       <p class="nota">Mês sem atualização repete o último saldo de cada conta. Toque num mês para abrir.</p></section>` : ''}`;
   contaAte($('#kCC'), total, 'cc', moeda);
+}
+
+// ------------------------------------------------------------ Contas a pagar e recebimentos
+// As regras (quando cai, o que é automático, o que entra na projeção) estão em agenda.js; o saldo das contas, em patrimonio.js.
+
+const AG = {
+  pagar: { nova: 'Nova conta a pagar', feito: 'paga', acao: 'Pagar', cat: 'saida' },
+  receber: { nova: 'Programar recebimento', feito: 'recebido', acao: 'Receber', cat: 'entrada' },
+};
+let agCtx = null; // { modo: 'nova' | 'editar' | 'baixa' | 'cartao', tipo, id, m, k }
+const agItem = id => st.prefs.agenda.itens.find(i => i.id === id);
+const refAg = (id, m) => `${id}|${m}`;
+const nomeDaConta = id => itemPat(id)?.nome || '';
+const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
+/** No celular, saldos, contas a pagar e recebimentos ficam na mesma aba; no computador, cada um tem item no menu. */
+const trocaContas = () => `<div class="seg seg-modo ag-troca" role="group" aria-label="Contas">${[['contas', 'Saldos'], ['pagar', 'A pagar'], ['receber', 'A receber']]
+  .map(([a, t]) => `<button type="button" class="${st.aba === a ? 'on' : ''}" ${st.aba === a ? 'aria-current="page"' : ''} data-acao="ir" data-aba="${a}">${t}</button>`).join('')}</div>`;
+
+/** Faturas do mês: o total vem dos lançamentos do cartão; o vencimento é informado uma vez. */
+function faturasDoMes(m) {
+  const cs = st.prefs.agenda.cartoes, out = [];
+  for (const c of cartoesDoMes(txDoMes(m))) {
+    if (c.sem) continue;
+    const cfg = cs[c.k], oc = cfg?.oc[m];
+    if (!(c.total > 0) && !oc) continue;
+    if (cfg ? m < cfg.desde.slice(0, 7) : m < mesISO()) continue; // meses de antes de o app cuidar da fatura
+    out.push({ fatura: c.k, m, item: { id: `fatura|${c.k}`, nome: `Fatura ${c.nome}${c.final ? ` •••• ${c.final}` : ''}`, contaId: cfg?.contaId || '', tipo: 'pagar' }, venc: cfg ? dataNoMes(m, cfg.dia) : '', valor: oc ? oc.valor : c.total, st: oc ? 'ok' : 'aberta', oc });
+  }
+  return out;
+}
+/** Contas a pagar do mês, com as faturas; no mês atual, também as que ficaram em aberto. */
+function contasAPagar(m) {
+  const hoje = hojeISO(), fat = faturasDoMes(m);
+  if (m === mesISO()) {
+    const ini = Object.values(st.prefs.agenda.cartoes).map(c => c.desde.slice(0, 7)).sort()[0];
+    for (let x = ini; x && x < m; x = somarMes(x, 1)) fat.push(...faturasDoMes(x).filter(f => f.st === 'aberta' && f.venc));
+  }
+  return [...doMesAg(st.prefs.agenda, 'pagar', m, hoje), ...fat].sort((a, b) => (a.venc || '9').localeCompare(b.venc || '9') || a.item.nome.localeCompare(b.item.nome, 'pt-BR'));
+}
+const somaAg = l => arred(l.reduce((s, o) => s + o.valor, 0));
+/** Quantas contas estão atrasadas ou vencem hoje, e quantos recebimentos esperam confirmação. */
+function avisosAgenda() {
+  const hoje = hojeISO(), l = contasAPagar(mesISO()).filter(o => o.st === 'aberta' && o.venc);
+  return { atrasadas: l.filter(o => o.venc < hoje), hoje: l.filter(o => o.venc === hoje), confirmar: doMesAg(st.prefs.agenda, 'receber', mesISO(), hoje).filter(o => o.st === 'aberta' && o.venc <= hoje) };
+}
+function avisoAgendaHTML() {
+  const a = avisosAgenda(), n = a.atrasadas.length + a.hoje.length;
+  if (!n && !a.confirmar.length) return '';
+  const p = [a.atrasadas.length && `<b class="neg">${plural(a.atrasadas.length, 'conta atrasada', 'contas atrasadas')}</b> (${moeda(somaAg(a.atrasadas))})`, a.hoje.length && `<b>${plural(a.hoje.length, 'conta vence', 'contas vencem')} hoje</b> (${moeda(somaAg(a.hoje))})`,
+    a.confirmar.length && `<b>${plural(a.confirmar.length, 'recebimento', 'recebimentos')} a confirmar</b>`].filter(Boolean);
+  return `<section class="card ag-aviso"><p>${p.join(' · ')}</p><button class="btn btn-peq" data-acao="ir" data-aba="${n ? 'pagar' : 'receber'}">Ver</button></section>`;
+}
+function selosAgenda() {
+  const a = st.carregou ? avisosAgenda() : null, n = a ? a.atrasadas.length + a.hoje.length : 0;
+  const por = (aba, q, txt, cls = '') => { const b = $(`.tab[data-aba=${aba}]`); b.querySelector('.tab-badge')?.remove(); if (q) b.insertAdjacentHTML('beforeend', `<span class="tab-badge ${cls}" role="img" aria-label="${esc(txt)}">${numero(q)}</span>`); };
+  por('pagar', n, plural(n, 'conta para pagar agora', 'contas para pagar agora'));
+  por('receber', a?.confirmar.length || 0, 'recebimentos a confirmar');
+  const t = n + (a?.confirmar.length || 0);
+  por('contas', t, `${numero(t)} em contas a pagar e a receber`, 'ag-cel');
+}
+
+function linhaAg(o, hoje) {
+  const { item, m } = o, pg = item.tipo === 'pagar', ok = o.st === 'ok', atrasada = o.st === 'aberta' && o.venc && o.venc < hoje, ehHoje = o.st === 'aberta' && o.venc === hoje;
+  const data = ok ? o.oc.data : o.venc, dia = data ? `<b>${Number(data.slice(8))}</b>${esc(mesAbrev(Number(data.slice(5, 7))))}` : '<b>?</b>dia';
+  const alvo = o.fatura ? `data-k="${esc(o.fatura)}" data-m="${m}"` : `data-id="${esc(item.id)}" data-m="${m}"`, d = o.venc ? diasEntre(o.venc, hoje) : 0;
+  const rep = o.fatura ? '' : item.rep === 'parc' ? `parcela ${o.parcela} de ${item.parcelas}` : item.rep === 'uma' ? 'uma vez' : item.fim ? `todo mês até ${mesCurtoPat(item.fim)}` : 'todo mês';
+  const conta = nomeDaConta(ok ? o.oc.contaId : item.contaId);
+  const sub = ok ? [pg ? 'paga' : 'recebido', conta && (pg ? `saiu de ${conta}` : `entrou em ${conta}`), item.auto && o.oc.criou && 'lançado sozinho']
+    : o.st === 'pulada' ? ['não tem neste mês'] : [atrasada && (pg ? `atrasada há ${plural(d, 'dia', 'dias')}` : `esperado há ${plural(d, 'dia', 'dias')}`), o.fatura ? (o.venc ? 'total dos lançamentos até agora' : 'informe o dia do vencimento') : '', !o.fatura && item.categoria, rep, item.auto && !o.oc && (pg ? 'débito automático' : `entra sozinho${conta ? ` em ${conta}` : ''}`)];
+  const botao = ok || o.st === 'pulada' ? `<button class="link" data-acao="ag-desfazer" ${alvo}>${ok && !pg && item.auto ? 'Não caiu' : 'Desfazer'}</button>`
+    : o.fatura && !o.venc ? `<button class="btn btn-peq" data-acao="ag-cartao" ${alvo}>Informar dia</button>`
+    : m > hoje.slice(0, 7) ? '' : `<button class="btn btn-peq ${!item.auto || o.venc <= hoje ? 'btn-prim' : ''}" data-acao="ag-baixa" ${alvo} aria-label="${esc(`${AG[item.tipo].acao} ${item.nome}`)}">${!pg && item.auto && o.venc > hoje ? 'Já caiu' : AG[item.tipo].acao}</button>`;
+  return `<div class="ag-lin ${atrasada && pg ? 'ag-atr' : atrasada || ehHoje ? 'ag-hoje' : ''} ${o.st === 'pulada' ? 'ag-pul' : ''}">
+    <span class="ag-data">${dia}</span>
+    <span class="ag-nome"><button type="button" class="ag-ed" data-acao="${o.fatura ? 'ag-cartao' : 'ag-editar'}" ${alvo} title="Editar">${esc(item.nome)}</button>${o.fatura ? '' : `<span class="${item.varia ? 'et-v' : 'et-f'}">${item.varia ? 'variável' : pg ? 'fixa' : 'fixo'}</span>`}</span>
+    <span class="ag-val">${item.varia && o.st === 'aberta' ? '<span aria-label="cerca de">≈</span> ' : ''}${moeda(o.valor)}</span>
+    <span class="ag-sub">${esc(sub.filter(Boolean).join(' · '))}</span><span class="ag-bt">${botao}</span></div>`;
+}
+const grupoAg = (t, l, hoje, cls = '', total = true) => (l.length ? `<h3 class="ag-grupo ${cls}"><span>${t}</span>${total ? `<span>${moeda(somaAg(l))}</span>` : ''}</h3>${l.map(o => linhaAg(o, hoje)).join('')}` : '');
+
+function renderPagar() {
+  const m = st.mes, hoje = hojeISO(), atual = m === mesISO(), todas = contasAPagar(m), em7 = new Date(Date.parse(hoje) + 7 * 864e5).toISOString().slice(0, 10);
+  const nome = esc(nomeMes(m).split(' ')[0]);
+  if (!todas.length) {
+    $('#view').innerHTML = `${trocaContas()}<section class="card"><h2 class="sec">Contas a pagar</h2><p class="texto"><strong>${st.prefs.agenda.itens.some(i => i.tipo === 'pagar') ? `Nada para pagar em ${esc(nomeMes(m))}.` : 'Cadastre aluguel, internet, energia e outras contas.'}</strong> O app avisa o que vence, pergunta de qual conta saiu e acerta o saldo. A fatura do cartão aparece sozinha.</p>
+      <div class="btns"><button class="btn btn-prim" data-acao="ag-nova" data-tipo="pagar">Nova conta a pagar</button></div></section>`;
+    return;
+  }
+  const ab = todas.filter(o => o.st === 'aberta'), com = ab.filter(o => o.venc), semDia = ab.filter(o => !o.venc), pagas = todas.filter(o => o.st === 'ok'), pul = todas.filter(o => o.st === 'pulada');
+  const f = fn => com.filter(o => fn(o.venc)), falta = somaAg(com), pago = somaAg(pagas), s = contasCorrentes(st.prefs.patrimonio.itens, m);
+  const grupos = m < mesISO() ? grupoAg('Ficaram em aberto', com, hoje, 'a') : atual ? grupoAg('Atrasadas', f(v => v < hoje), hoje, 'a') + grupoAg('Vence hoje', f(v => v === hoje), hoje, 'h') + grupoAg('Próximos 7 dias', f(v => v > hoje && v <= em7), hoje) + grupoAg('Depois', f(v => v > em7), hoje) : grupoAg('A pagar', com, hoje);
+  $('#view').innerHTML = `${trocaContas()}<section class="card">
+      <p class="kpi-rot">Falta pagar em ${nome}</p><p class="kpi-big"><span class="conta-num" id="kPagar">${moeda(falta)}</span></p>
+      <div class="ag-barra" aria-hidden="true"><i style="width:${falta + pago ? pago / (falta + pago) * 100 : 100}%"></i></div>
+      <p class="nota ag-n0">${numero(pagas.length)} de ${plural(pagas.length + com.length, 'conta paga', 'contas pagas')} · ${moeda(pago)}</p>
+      ${atual ? `<div class="ag-kpis"><div><small>Atrasadas</small><b class="${f(v => v < hoje).length ? 'neg' : ''}">${moeda(somaAg(f(v => v < hoje)))}</b></div><div><small>Até 7 dias</small><b>${moeda(somaAg(f(v => v >= hoje && v <= em7)))}</b></div><div><small>Depois</small><b>${moeda(somaAg(f(v => v > em7)))}</b></div></div>` : ''}
+      ${atual && falta > 0 && s.contas.length ? `<div class="alerta ${s.total >= falta ? 'alerta-ok' : 'alerta-crit'}"><span>Você tem <b>${moeda(s.total)}</b> nas contas correntes. ${s.total >= falta ? `Dá para pagar tudo e ${s.total > falta ? `sobram <b>${moeda(arred(s.total - falta))}</b>` : 'não sobra nada'}.` : `Faltam <b>${moeda(arred(falta - s.total))}</b> para pagar tudo.`}</span></div>` : ''}
+    </section>
+    <section class="card"><div class="sec-linha"><h2 class="sec">Contas</h2><button class="btn btn-peq" data-acao="ag-nova" data-tipo="pagar">+ Nova conta</button></div>
+      ${grupos}${grupoAg('Faturas sem dia de vencimento', semDia, hoje)}${grupoAg('Pagas', pagas, hoje)}${grupoAg('Sem cobrança neste mês', pul, hoje, '', false)}
+      <p class="nota">Toque no nome para editar. A conta só vira despesa quando é paga.${semDia.length ? ' As faturas sem dia não entram no total até você informar o vencimento.' : ''}</p></section>`;
+  contaAte($('#kPagar'), falta, 'agp', moeda);
+}
+
+/** Seis meses: recebimentos fixos contra contas a pagar e faturas já lançadas. O variável aparece, mas não entra na sobra. */
+function projecaoAgenda() {
+  const ag = st.prefs.agenda, hoje = hojeISO();
+  return Array.from({ length: 6 }, (_, k) => somarMes(mesISO(), k)).map(m => {
+    const rec = doMesAg(ag, 'receber', m, hoje).filter(o => o.st !== 'pulada' && (o.m === m || o.st === 'aberta')), certo = o => !o.item.varia || o.st === 'ok';
+    return { m, fixo: somaAg(rec.filter(certo)), varia: somaAg(rec.filter(o => !certo(o))), sai: somaAg(contasAPagar(m).filter(o => o.st !== 'pulada')) };
+  });
+}
+function renderReceber() {
+  const m = st.mes, hoje = hojeISO(), todas = doMesAg(st.prefs.agenda, 'receber', m, hoje), tem = st.prefs.agenda.itens.some(i => i.tipo === 'receber');
+  if (!tem) {
+    $('#view').innerHTML = `${trocaContas()}<section class="card"><h2 class="sec">Recebimentos</h2><p class="texto"><strong>Programe salário, aluguel, comissão e o que mais você recebe.</strong> O fixo entra sozinho no dia e conta nas projeções. No variável, o app pergunta quanto entrou.</p>
+      <div class="btns"><button class="btn btn-prim" data-acao="ag-nova" data-tipo="receber">Programar recebimento</button></div></section>`;
+    return;
+  }
+  const ab = todas.filter(o => o.st === 'aberta'), rec = todas.filter(o => o.st === 'ok'), pul = todas.filter(o => o.st === 'pulada'), fx = ab.filter(o => !o.item.varia), va = ab.filter(o => o.item.varia);
+  const entrou = somaAg(rec), prev = arred(entrou + somaAg(fx)), conf = ab.filter(o => o.venc <= hoje), P = projecaoAgenda(), mx = Math.max(1, ...P.map(p => Math.max(p.fixo + p.varia, p.sai)));
+  $('#view').innerHTML = `${trocaContas()}<section class="card">
+      <p class="kpi-rot">Entradas previstas em ${esc(nomeMes(m).split(' ')[0])}</p><p class="kpi-big pos"><span class="conta-num" id="kReceber">${moeda(prev)}</span></p>
+      <div class="ag-barra" aria-hidden="true"><i style="width:${prev ? entrou / prev * 100 : 0}%"></i></div><p class="nota ag-n0">Já entrou ${moeda(entrou)}</p>
+      <div class="ag-kpis ag-2"><div><small>Fixo a receber</small><b>${moeda(somaAg(fx))}</b></div><div><small>Variável, se vier</small><b>≈ ${moeda(somaAg(va))}</b></div></div></section>
+    <section class="card"><div class="sec-linha"><h2 class="sec">Recebimentos</h2><button class="btn btn-peq" data-acao="ag-nova" data-tipo="receber">+ Programar</button></div>
+      ${todas.length ? '' : `<p class="texto">Nada programado para ${esc(nomeMes(m))}.</p>`}${grupoAg('A confirmar', conf, hoje, 'h')}${grupoAg('A receber', ab.filter(o => o.venc > hoje), hoje)}${grupoAg('Recebidos', rec, hoje)}${grupoAg('Sem recebimento neste mês', pul, hoje, '', false)}
+      <p class="nota">Toque no nome para editar. Só entra aqui o que foi programado: outras entradas ficam em Lançamentos.</p></section>
+    <section class="card"><h2 class="sec">Próximos 6 meses</h2><p class="ag-leg"><span><i class="ag-f"></i>fixo</span><span><i class="ag-v"></i>variável</span><span><i class="ag-s"></i>contas a pagar</span></p>
+      ${P.map(p => { const d = arred(p.fixo - p.sai), w = v => `style="width:${v / mx * 100}%"`; return `<button class="ag-mes" data-acao="ir-mes" data-mes="${p.m}" aria-label="${esc(`${nomeMes(p.m)}: entradas fixas ${moeda(p.fixo)}, variáveis ${moeda(p.varia)}, contas a pagar ${moeda(p.sai)}, sobra ${moedaSinal(d)}`)}"><b>${esc(mesAbrev(Number(p.m.slice(5))))}</b><span><span class="ag-b">${p.fixo ? `<i class="ag-f" ${w(p.fixo)}></i>` : ''}${p.varia ? `<i class="ag-v" ${w(p.varia)}></i>` : ''}</span><span class="ag-b">${p.sai ? `<i class="ag-s" ${w(p.sai)}></i>` : ''}</span></span><b class="${clsValor(d)}">${moedaSinal(d)}</b></button>`; }).join('')}
+      <p class="nota">À direita, o que sobra só com o que é fixo (e o variável já recebido), menos as contas a pagar e as faturas já lançadas. Mercado e outros gastos do dia a dia não entram aqui: para isso, veja o Consultor no Dashboard Mensal.</p></section>`;
+  contaAte($('#kReceber'), prev, 'agr', moeda);
+}
+
+// ---- janela: cadastrar, editar, pagar ou receber
+const cabAg = t => `<div class="sheet-cab"><h2 id="agTitulo">${esc(t)}</h2><button type="button" class="btn-icone" data-ag="fechar" aria-label="Fechar">×</button></div>`;
+const peAg = rot => `<p class="erro-campo" id="agErro" role="alert" hidden></p><div class="sheet-acoes"><button type="button" class="btn" data-ag="fechar">Cancelar</button><button type="submit" class="btn btn-prim">${rot}</button></div>`;
+const campoValorAg = (rot, v) => `<label class="campo"><span id="agValorRot">${rot}</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${v ? esc(formatarValorCampo(v)) : ''}"></label>`;
+const opcoesContaAg = (sel, vazio) => `<option value="">${vazio}</option>${contasDestino().map(c => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}`;
+function abrirDlgAg(html) { $('#formAg').innerHTML = html; const d = $('#dlgAg'); if (!d.open) d.showModal(); d.scrollTop = 0; }
+const falhaAg = (m, c) => { const e = $('#agErro'); e.textContent = m; e.hidden = false; c?.focus(); };
+
+function abrirItemAg(tipo, id = '', m = st.mes) {
+  const i = id ? agItem(id) : null, pg = tipo === 'pagar', mes = i ? m : st.mes < mesISO() ? mesISO() : st.mes, o = i && ocorrencia(i, m);
+  agCtx = { modo: i ? 'editar' : 'nova', tipo, id, m: mes };
+  const cats = categoriasDoTipo(st.prefs, AG[tipo].cat), cat = i?.categoria || (pg ? 'Moradia' : 'Salário'), lista = cats.includes(cat) || !i ? cats : [...cats, cat];
+  const tp = (v, t, s) => `<label><input type="radio" name="varia" value="${v}" ${(i ? i.varia : false) === (v === '1') ? 'checked' : ''}><b>${t}</b><small>${s}</small></label>`;
+  abrirDlgAg(`${cabAg(i ? `Editar ${i.nome}` : AG[tipo].nova)}
+    <div class="ag-tipo" role="radiogroup" aria-label="Tipo">${pg ? tp('0', 'Fixa', 'Mesmo valor: aluguel, internet') + tp('1', 'Variável', 'O valor muda: energia, água') : tp('0', 'Fixo', 'Mesmo valor: salário, aluguel') + tp('1', 'Variável', 'O valor muda: comissão, freelance')}</div>
+    <label class="campo"><span>O que é</span><input name="nome" maxlength="60" autocomplete="off" value="${esc(i?.nome || '')}" placeholder="${pg ? 'Ex.: Internet' : 'Ex.: Salário'}"></label>
+    <div class="ag-duas">${campoValorAg('Valor', i ? valorEm(i, mes) : 0)}
+      ${i && i.rep !== 'uma' ? `<label class="campo"><span>${pg ? 'Dia do vencimento' : 'Dia do mês'}</span><input name="dia" inputmode="numeric" maxlength="2" autocomplete="off" value="${i.dia}"></label>`
+      : `<label class="campo"><span>${pg ? 'Vencimento' : 'Próxima data'}</span><input name="data" type="date" min="${mesISO()}-01" value="${i ? dataNoMes(i.inicio, i.dia) : mes === mesISO() ? '' : `${mes}-01`}"></label>`}</div>
+    ${i ? '' : `<div class="seg seg-modo ag-rep" role="radiogroup" aria-label="Repetição">${[['mes', 'Todo mês'], ['uma', 'Uma vez'], ...(pg ? [['parc', 'Parcelada']] : [])].map(([v, t], k) => `<label class="seg-op"><input type="radio" name="rep" value="${v}" ${k ? '' : 'checked'}><span>${t}</span></label>`).join('')}</div>`}
+    ${i ? '' : '<div class="ag-duas" id="agParc" hidden><label class="campo"><span>Esta é a parcela</span><input name="parcela" inputmode="numeric" maxlength="3" value="1"></label><label class="campo"><span>De quantas</span><input name="parcelas" inputmode="numeric" maxlength="3" placeholder="10"></label></div>'}
+    <label class="campo" id="agFim" ${i && i.rep !== 'mes' ? 'hidden' : ''}><span>Por quantos meses (vazio = sem fim)</span><input name="meses" inputmode="numeric" maxlength="3" autocomplete="off" value="${i?.fim ? Math.max(1, mesesEntre(i.inicio, i.fim) + 1) : ''}"></label>
+    <div class="ag-duas"><label class="campo"><span>Categoria</span><select name="categoria">${lista.map(c => `<option ${c === cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label class="campo"><span>${pg ? 'Sai de' : 'Entra em'}</span><select name="conta">${opcoesContaAg(i?.contaId, pg ? 'Decidir ao pagar' : 'Não informar')}</select></label></div>
+    ${pg ? `<label class="aporte-soma" id="agAuto"><input type="checkbox" name="auto" ${i?.auto ? 'checked' : ''}> <span>Débito automático: no vencimento, dar como paga e descontar da conta</span></label>` : ''}
+    <p class="pat-conta" id="agTxt" aria-live="polite"></p>
+    ${i ? `<p class="vc-pe vc-pe2 ag-mais">${o?.st === 'aberta' ? `<button type="button" class="link" data-ag="pular">Não tem em ${esc(nomeMes(mes).split(' ')[0])}</button>` : ''}${i.rep !== 'uma' && !(i.fim && i.fim < mes) ? '<button type="button" class="link" data-ag="parar">Parar de repetir</button>' : ''}<button type="button" class="link" data-ag="excluir">Excluir</button></p>` : ''}
+    ${peAg(i ? 'Salvar' : pg ? 'Salvar conta' : 'Programar')}`);
+  textoItemAg();
+}
+const mesesEntre = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
+function textoItemAg() {
+  const f = $('#formAg'), i = agCtx.id && agItem(agCtx.id), pg = agCtx.tipo === 'pagar', varia = f.varia.value === '1', rep = i ? i.rep : f.rep.value, auto = pg && !varia && f.auto.checked;
+  $('#agValorRot').textContent = varia ? 'Valor esperado' : 'Valor';
+  if (pg) $('#agAuto').hidden = varia;
+  if (!i) { $('#agParc').hidden = rep !== 'parc'; $('#agFim').hidden = rep !== 'mes'; }
+  const v = parseValorBR(f.valor.value), novo = i && v > 0 && Math.abs(v - valorEm(i, agCtx.m)) >= 0.005 && i.rep !== 'uma';
+  $('#agTxt').textContent = (novo ? `O novo valor vale de ${nomeMes(agCtx.m)} em diante. ` : '') + (pg ? auto ? 'No vencimento, entra sozinha em Lançamentos. Se o banco não debitar, dá para desfazer.' : varia ? 'Entra nas projeções com o valor esperado. Ao pagar, você informa o valor certo.' : 'Fica "a pagar" até você confirmar. Entra nas projeções dos próximos meses.'
+    : varia ? 'No dia, o app pergunta quanto entrou. Até confirmar, fica fora do total e das projeções.' : 'No dia, entra sozinho em Lançamentos e no saldo da conta. Conta nas projeções dos próximos meses.');
+}
+async function salvarItemAg() {
+  const f = $('#formAg'), { tipo, id, m } = agCtx, pg = tipo === 'pagar', velho = id ? agItem(id) : null, inteiroDe = c => (/^\d+$/.test(c.value.trim()) ? Number(c.value) : NaN);
+  const nome = f.nome.value.replace(/\s+/g, ' ').trim(), valor = parseValorBR(f.valor.value), varia = f.varia.value === '1', auto = pg && !varia && f.auto.checked, contaId = f.conta.value;
+  if (!nome) return falhaAg(pg ? 'Diga o que é a conta, como Internet.' : 'Diga o que é, como Salário.', f.nome);
+  if (!(valor > 0)) return falhaAg('Informe o valor, como 1.200,00.', f.valor);
+  if (auto && !contaId) return falhaAg('No débito automático, escolha de qual conta sai.', f.conta);
+  let inicio = velho?.inicio, dia = velho?.dia;
+  if (f.dia) { dia = inteiroDe(f.dia); if (!(dia >= 1 && dia <= 31)) return falhaAg('O dia vai de 1 a 31.', f.dia); }
+  else {
+    const d = f.data.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return falhaAg(pg ? 'Escolha o vencimento.' : 'Escolha a data.', f.data);
+    if (d.slice(0, 7) < mesISO() && !(velho && d.slice(0, 7) === velho.inicio)) return falhaAg('Comece por uma data deste mês em diante. O que já passou fica em Lançamentos.', f.data);
+    inicio = d.slice(0, 7); dia = Number(d.slice(8));
+  }
+  const rep = velho ? velho.rep : f.rep.value, extra = {};
+  if (rep === 'parc' && !velho) {
+    extra.parcela = inteiroDe(f.parcela); extra.parcelas = inteiroDe(f.parcelas);
+    if (!(extra.parcelas >= 1 && extra.parcelas <= 480)) return falhaAg('Informe o total de parcelas.', f.parcelas);
+    if (!(extra.parcela >= 1 && extra.parcela <= extra.parcelas)) return falhaAg('Confira o número desta parcela.', f.parcela);
+  }
+  let fim = '';
+  if (rep === 'mes' && f.meses.value.trim()) { const n = inteiroDe(f.meses); if (!(n >= 1 && n <= 480)) return falhaAg('Informe quantos meses, ou deixe vazio.', f.meses); fim = somarMes(inicio, n - 1); }
+  const comum = { nome, categoria: f.categoria.value, varia, auto: !varia && (!pg || auto), contaId, dia, inicio, fim };
+  let novo;
+  if (velho) {
+    novo = reajustar({ ...velho, ...comum }, m, arred(valor));
+    if (inicio !== velho.inicio) { novo.precos = [{ de: inicio, valor: arred(valor) }]; novo.oc = {}; } // só a de uma vez muda de mês, e só enquanto está em aberto
+    if (novo.auto && !velho.auto) novo.criado = hojeISO(); // passou a ser automática agora: o que já venceu continua para confirmar
+  } else novo = { id: gerarId(), tipo, rep, ...comum, ...extra, criado: hojeISO(), precos: [{ de: inicio, valor: arred(valor) }], oc: {} };
+  if (velho && velho.rep === 'uma' && velho.oc[velho.inicio]?.st === 'ok' && inicio !== velho.inicio) return falhaAg('Esta já foi confirmada. Desfaça antes de mudar a data.', f.data);
+  const ag = st.prefs.agenda;
+  st.prefs.agenda = { ...ag, itens: velho ? ag.itens.map(i => (i.id === id ? novo : i)) : [...ag.itens, novo] };
+  $('#dlgAg').close();
+  await salvarPrefs();
+  if (!velho && inicio > st.mes) st.mes = inicio;
+  await carregar({ silencioso: true });
+  toast(velho ? `"${nome}" atualizada` .replace('atualizada', pg ? 'atualizada' : 'atualizado') : pg ? `"${nome}" cadastrada` : `"${nome}" programado`);
+}
+async function mudarItemAg(acao) {
+  const { id, m } = agCtx, i = agItem(id); if (!i) return;
+  const ag = st.prefs.agenda, nMes = nomeMes(m).split(' ')[0];
+  if (acao === 'excluir' && !confirmar(`Excluir "${i.nome}"? Os lançamentos já feitos continuam no app.`)) return;
+  if (acao === 'pular') st.prefs.agenda = marcarOc(ag, id, m, { st: 'pulada' });
+  else if (acao === 'excluir') st.prefs.agenda = { ...ag, itens: ag.itens.filter(x => x.id !== id) };
+  else {
+    // para no mês aberto; se ele ainda não foi pago, o último passa a ser o anterior
+    const ult = i.oc[m]?.st === 'ok' ? m : somarMes(m, -1);
+    if (!confirmar(`Parar de repetir "${i.nome}"? ${ult < i.inicio ? 'Ela sai da lista.' : `O último mês é ${nomeMes(ult)}.`}`.replace('Ela sai', 'Sai'))) return;
+    const feitas = i.rep === 'parc' ? { parcelas: i.parcela + mesesEntre(i.inicio, ult) } : { fim: ult };
+    st.prefs.agenda = { ...ag, itens: ult < i.inicio ? ag.itens.filter(x => x.id !== id) : ag.itens.map(x => (x.id === id ? { ...x, ...feitas } : x)) };
+  }
+  $('#dlgAg').close();
+  await salvarPrefs(); render();
+  toast(acao === 'pular' ? `"${i.nome}" fora de ${nMes}` : acao === 'excluir' ? `"${i.nome}" ${i.tipo === 'pagar' ? 'excluída' : 'excluído'}` : `"${i.nome}" não se repete mais`);
+}
+
+/** Vencimento da fatura de um cartão: informado uma vez, vale todo mês. */
+function abrirCartaoAg(k) {
+  const c = cartaoPorChave(k), cfg = st.prefs.agenda.cartoes[k];
+  if (!c) return;
+  agCtx = { modo: 'cartao', tipo: 'pagar', k };
+  abrirDlgAg(`${cabAg(`Fatura ${rotuloCartao(c)}`)}
+    <div class="ag-duas"><label class="campo"><span>Dia do vencimento</span><input name="dia" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="10" value="${cfg?.dia || ''}"></label>
+      <label class="campo"><span>Sai de</span><select name="conta">${opcoesContaAg(cfg?.contaId, 'Decidir ao pagar')}</select></label></div>
+    <p class="pat-conta">Vale para todos os meses. O valor é o total dos lançamentos do cartão em cada mês.</p>${peAg('Salvar')}`);
+}
+async function salvarCartaoAg() {
+  const f = $('#formAg'), dia = Number(f.dia.value), { k } = agCtx, ag = st.prefs.agenda;
+  if (!(Number.isInteger(dia) && dia >= 1 && dia <= 31)) return falhaAg('O dia vai de 1 a 31.', f.dia);
+  st.prefs.agenda = { ...ag, cartoes: { ...ag.cartoes, [k]: { oc: {}, desde: hojeISO(), ...ag.cartoes[k], dia, contaId: f.conta.value } } };
+  $('#dlgAg').close(); await salvarPrefs(); render(); toast('Vencimento da fatura salvo');
+}
+
+/** A conta (ou fatura) escolhida na lista. */
+const ocAg = ({ id, k, m }) => (k ? faturasDoMes(m).find(f => f.fatura === k) : agItem(id) && ocorrencia(agItem(id), m)) || null;
+function abrirBaixaAg({ id, k, m }) {
+  const o = ocAg({ id, k, m }); if (!o || o.st !== 'aberta') return;
+  const { item } = o, pg = item.tipo === 'pagar', hoje = hojeISO(), contas = contasDestino();
+  const ja = o.fatura ? null : acharLancamento(o, st.tx, ligados(st.prefs.agenda)), sel = itemPat(item.contaId) ? item.contaId : contas.length === 1 ? contas[0].id : '';
+  agCtx = { modo: 'baixa', tipo: item.tipo, id, k, m, ja, mexeu: false };
+  const op = (v, nome, sub, ic = '') => `<label class="vc-op"><i ${ic} aria-hidden="true"></i><span><b>${esc(nome)}</b><small>${esc(sub)}</small></span><input type="radio" name="conta" value="${esc(v)}" ${v === sel && sel ? 'checked' : ''}></label>`;
+  abrirDlgAg(`${cabAg(`${AG[item.tipo].acao} ${item.nome}`)}
+    ${ja ? `<label class="aporte-soma ag-ja"><input type="checkbox" name="ja" checked> <span>${ja.data <= hoje ? 'Já está em Lançamentos' : 'Já está agendado em Lançamentos'}: <b>${esc(ja.descricao || ja.categoria)}</b>, ${esc(dataCurta(ja.data))}, ${esc(moeda(Math.abs(ja.valor)))}. Usar este, sem criar outro</span></label>` : ''}
+    <div id="agCampos"><div class="ag-duas">${campoValorAg(pg ? 'Valor pago' : 'Valor recebido', o.valor)}<label class="campo"><span>${pg ? 'Data do pagamento' : 'Data'}</span><input name="data" type="date" max="${hoje}" value="${hoje}"></label></div>
+      <fieldset class="vc-ops"><legend>${pg ? 'De qual conta sai?' : 'Em qual conta entrou?'}</legend>
+      ${contas.map(i => { const s = saldoDestino(i, 0, hoje, hoje), c = corConta(i); return op(i.id, i.nome, `${s.mesRef ? `saldo ${moeda(s.saldo)}` : 'sem saldo informado'}${i.id === item.contaId ? ' · a de sempre' : ''}`, c.fundo ? `style="background:${c.fundo}"` : `class="cc-${c.cls}"`); }).join('')}
+      ${op('__nao', 'Outra', contas.length ? 'não mexer em nenhum saldo' : 'cadastre suas contas em Saldos para o app acertar o saldo')}</fieldset>
+      <label class="aporte-soma vc-soma" id="agSomaWrap" hidden><input type="checkbox" name="somar"> <span></span></label>
+      <p class="pat-conta" id="agConta" aria-live="polite" hidden></p><div id="agAviso"></div></div>
+    <p class="nota ag-n0" id="agNota"></p>${peAg(pg ? 'Confirmar pagamento' : 'Confirmar')}`);
+  atualizarBaixaAg(true);
+}
+function atualizarBaixaAg(sugerir = false) {
+  const f = $('#formAg'), o = ocAg(agCtx); if (!o) return;
+  const pg = o.item.tipo === 'pagar', usarJa = !!f.ja?.checked && agCtx.ja.data <= hojeISO(), v = parseValorBR(f.valor.value), data = f.data.value, c = itemPat(f.conta.value), rot = $('#agSomaWrap'), nota = $('#agConta'), av = [];
+  $('#agCampos').hidden = usarJa;
+  $('#agNota').textContent = usarJa ? 'O lançamento fica como está, e o saldo da conta não muda.' : o.fatura ? 'As compras já estão nos lançamentos, então a fatura só desconta da conta. Não vira despesa de novo.' : `Entra em Lançamentos como ${pg ? 'despesa' : 'entrada'} de ${o.item.categoria}.`;
+  const tem = v > 0 && data && data <= hojeISO(), s = c && tem ? saldoDestino(c, v, data, hojeISO()) : null;
+  rot.hidden = nota.hidden = true;
+  if (s?.mesRef) {
+    rot.hidden = false;
+    if (sugerir && !agCtx.mexeu) f.somar.checked = s.somar;
+    const verbo = pg ? 'Descontar do saldo' : 'Somar ao saldo';
+    rot.querySelector('span').textContent = f.somar.checked ? verbo : `${verbo}: marque se o saldo de ${s.dia ? dataCurta(s.dia) : mesCurtoPat(s.mesRef)} ainda não inclui este valor`;
+    const fica = arred(s.saldo + (pg ? -v : v));
+    nota.hidden = false;
+    nota.textContent = semQuebra(f.somar.checked ? `${c.nome}: ${moeda(s.saldo)} ${pg ? '−' : '+'} ${moeda(v)} = ${moeda(fica)}` : `O saldo de ${c.nome} não muda: ${moeda(s.saldo)}`);
+    if (pg && f.somar.checked && fica < 0) av.push(`<div class="alerta alerta-crit"><span>O saldo de <b>${esc(c.nome)}</b> não cobre este pagamento.</span></div>`);
+  }
+  const dif = tem ? arred(v - o.valor) : 0;
+  if (dif) av.push(`<p class="nota ag-n0">${moeda(Math.abs(dif))} ${dif > 0 ? 'a mais' : 'a menos'} que o previsto${pg && dif > 0 && o.venc && data > o.venc && !o.item.varia ? ' (juros ou multa)' : ''}.</p>`);
+  $('#agAviso').innerHTML = av.join('');
+}
+async function salvarBaixaAg() {
+  const f = $('#formAg'), o = ocAg(agCtx), hoje = hojeISO(); if (!o || o.st !== 'aberta') { $('#dlgAg').close(); return; }
+  const ja = f.ja?.checked ? agCtx.ja : null;
+  if (ja && ja.data <= hoje) {
+    $('#dlgAg').close();
+    const conta = contasDestino().find(c => chaveConta(c.nome) === chaveConta(ja.conta));
+    st.prefs.agenda = marcarOc(st.prefs.agenda, o.item.id, o.m, { st: 'ok', tx: ja.id, criou: false, valor: Math.abs(ja.valor), data: ja.data, contaId: conta?.id || '' });
+    await salvarPrefs(); await carregar({ silencioso: true }); toast(`${o.item.nome}: ligado ao lançamento que já existia`); return;
+  }
+  const valor = parseValorBR(f.valor.value), data = f.data.value, sel = f.conta.value;
+  if (!(valor > 0)) return falhaAg('Informe o valor, como 1.200,00.', f.valor);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return falhaAg('Escolha a data.', f.data);
+  if (data > hoje) return falhaAg('A data não pode ser futura: confirme no dia em que acontecer.', f.data);
+  if (!sel) return falhaAg(o.item.tipo === 'pagar' ? 'Escolha de qual conta saiu.' : 'Escolha em qual conta entrou.', f.querySelector('[name=conta]'));
+  const contaId = itemPat(sel) ? sel : '', bt = f.querySelector('[type=submit]');
+  bt.disabled = true;
+  try {
+    await gravarBaixaAg(o, { valor: arred(valor), data, contaId, somar: !!contaId && f.somar.checked, troca: ja });
+    $('#dlgAg').close();
+    await carregar({ silencioso: true });
+    toast(`${o.item.nome}: ${moeda(valor)} ${o.item.tipo === 'pagar' ? `${contaId ? `saiu de ${nomeDaConta(contaId)}` : 'pago'}` : `${contaId ? `entrou em ${nomeDaConta(contaId)}` : 'recebido'}`}`);
+  } catch (e) { falhaAg(e.message || 'Não foi possível salvar. Tente de novo.'); } finally { bt.disabled = false; }
+}
+/** Lança (a fatura não: as compras já estão lá), marca como paga e acerta o saldo. troca: lançamento agendado à mão que vira este. */
+async function gravarBaixaAg(o, { valor, data, contaId, somar, troca = null }) {
+  const pg = o.item.tipo === 'pagar', sinal = pg ? -1 : 1, ref = refAg(o.item.id, o.m);
+  let tx = '';
+  if (!o.fatura) {
+    const t = { ...(troca || { id: await uuidDe(`agenda|${ref}`), descricao: `${o.item.nome}${o.item.rep === 'parc' ? ` ${o.parcela}/${o.item.parcelas}` : ''}`, categoria: o.item.categoria, origem: 'manual', captura_id: null }), data, valor: sinal * valor, conta: nomeDaConta(contaId), pagamento: pg ? 'dinheiro' : null };
+    await store.salvarTransacoes([t]); tx = t.id;
+  }
+  const oc = { st: 'ok', tx, criou: !troca, valor, data, contaId };
+  st.prefs.agenda = o.fatura ? marcarFatura(st.prefs.agenda, o.fatura, o.m, oc) : marcarOc(st.prefs.agenda, o.item.id, o.m, oc);
+  if (somar) st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: aplicarPago(st.prefs.patrimonio.itens, contaId, { ref, tx, data, valor: sinal * valor }) };
+  await salvarPrefs();
+}
+/** Volta a ficar em aberto: tira o lançamento que o app criou e devolve o saldo. */
+async function desfazerBaixaAg({ id, k, m }) {
+  const i = id && agItem(id), oc = k ? st.prefs.agenda.cartoes[k]?.oc[m] : i?.oc[m];
+  if (!oc) return;
+  const nome = k ? 'Fatura' : i.nome, ref = refAg(k ? `fatura|${k}` : id, m);
+  try { if (oc.criou && oc.tx && st.tx.some(t => t.id === oc.tx)) await store.excluirTransacoes([oc.tx]); } catch (e) { toast(e.message, true); return; }
+  st.prefs.agenda = k ? marcarFatura(st.prefs.agenda, k, m, null) : marcarOc(st.prefs.agenda, id, m, i.auto && oc.st === 'ok' ? { st: 'nao' } : null);
+  st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: desfazerPago(st.prefs.patrimonio.itens, ref) };
+  await salvarPrefs(); await carregar({ silencioso: true });
+  toast(oc.st === 'pulada' ? `"${nome}" voltou para a lista` : `${nome}: voltou a ficar em aberto${oc.criou && oc.tx ? ', sem o lançamento' : ''}`);
+}
+
+/**
+ * Depois de ler os dados: acerta o que mudou em Lançamentos (apagado ou editado) e lança o que é automático e já venceu.
+ * Devolve o aviso a mostrar. O id do lançamento é fixo por conta e mês: dois aparelhos ao mesmo tempo não lançam em dobro.
+ */
+let agRodando = false;
+async function rodarAgenda() {
+  if (agRodando) return '';
+  agRodando = true;
+  try {
+    const porId = new Map(st.tx.map(t => [t.id, t])), hoje = hojeISO();
+    let ag = st.prefs.agenda, itens = st.prefs.patrimonio.itens, mudou = false;
+    for (const i of ag.itens) for (const [m, oc] of Object.entries(i.oc)) {
+      if (oc.st !== 'ok' || !oc.tx) continue;
+      const t = porId.get(oc.tx), ref = refAg(i.id, m), sinal = i.tipo === 'pagar' ? -1 : 1, conta = nomeDaConta(oc.contaId);
+      if (!t) { ag = marcarOc(ag, i.id, m, i.auto ? { st: 'nao' } : null); itens = desfazerPago(itens, ref); mudou = true; continue; }
+      const outra = !!conta && chaveConta(t.conta) !== chaveConta(conta), v = Math.abs(t.valor);
+      if (Math.sign(t.valor) !== sinal || (Math.abs(v - oc.valor) < 0.005 && t.data === oc.data && !outra)) continue;
+      const somado = pagoSomado(itens, ref), dest = outra ? contasDestino().find(c => chaveConta(c.nome) === chaveConta(t.conta)) : itens.find(c => c.id === oc.contaId);
+      itens = desfazerPago(itens, ref);
+      if (somado && dest && t.data <= hoje) itens = aplicarPago(itens, dest.id, { ref, tx: t.id, data: t.data, valor: t.valor });
+      ag = marcarOc(ag, i.id, m, { ...oc, valor: v, data: t.data, contaId: dest?.id || '' }); mudou = true;
+    }
+    if (mudou) { st.prefs.agenda = ag; st.prefs.patrimonio = { ...st.prefs.patrimonio, itens }; await salvarPrefs(); }
+    const auto = automaticas(st.prefs.agenda, hoje);
+    if (!auto.length) return '';
+    hist.pausa++; // não é uma ação da pessoa: fica fora do Voltar
+    const feitas = [];
+    try {
+      for (const o of auto) {
+        const id = await uuidDe(`agenda|${refAg(o.item.id, o.m)}`), meu = st.tx.find(t => t.id === id), ja = meu || acharLancamento(o, st.tx, ligados(st.prefs.agenda)), conta = itemPat(o.item.contaId);
+        if (ja) {
+          // já veio do extrato (ou de outro aparelho): só liga
+          st.prefs.agenda = marcarOc(st.prefs.agenda, o.item.id, o.m, { st: 'ok', tx: ja.id, criou: !!meu, valor: Math.abs(ja.valor), data: ja.data, contaId: conta?.id || '' });
+          await salvarPrefs(); continue;
+        }
+        const s = conta && saldoDestino(conta, o.valor, o.venc, hoje);
+        await gravarBaixaAg(o, { valor: o.valor, data: o.venc, contaId: conta?.id || '', somar: !!s?.mesRef && s.somar });
+        feitas.push(o); st.tx = await store.listarTransacoes();
+      }
+    } finally { hist.pausa--; fotografar(); }
+    if (!feitas.length) return '';
+    const o = feitas[0];
+    return feitas.length > 1 ? `${numero(feitas.length)} contas e recebimentos automáticos lançados` : `${o.item.nome}: ${moeda(o.valor)} ${o.item.tipo === 'pagar' ? 'em débito automático' : 'entrou'}${nomeDaConta(o.item.contaId) ? ` ${o.item.tipo === 'pagar' ? 'saiu de' : 'em'} ${nomeDaConta(o.item.contaId)}` : ''}`;
+  } catch (e) { return ''; } finally { agRodando = false; }
+}
+/** O que as projeções do Consultor usam das contas a pagar e dos recebimentos. */
+function opAgenda() {
+  const ag = st.prefs.agenda, hoje = hojeISO();
+  if (!ag.itens.length) return {};
+  return { programados: m => programados(ag, m, hoje, st.tx), cobertos: m => cobertosNoMes(ag, m), fixos: ligados(ag), temFixo: ag.itens.some(i => i.tipo === 'receber' && !i.varia) };
+}
+/** Linha do extrato que o app já lançou por aqui: mesmo valor, até 4 dias e mesma conta (quando as duas são conhecidas). */
+function lancadoPelaAgenda(it, conta, usados) {
+  const criadas = new Set(st.prefs.agenda.itens.flatMap(i => Object.values(i.oc).filter(o => o.criou && o.tx).map(o => o.tx)));
+  const t = st.tx.find(x => criadas.has(x.id) && !usados.has(x.id) && Math.abs(x.valor - it.valor) < 0.005 && Math.abs(diasEntre(x.data, it.data)) <= 4 && (!x.conta || !conta || chaveConta(x.conta) === chaveConta(conta) || bancoDe(x.conta)?.id === (bancoDe(conta)?.id ?? 0)));
+  if (!t) return null;
+  usados.add(t.id);
+  return { t, nivel: 'alta', motivo: t.valor < 0 ? 'lançado em Contas a pagar' : 'lançado em Recebimentos' };
+}
+function ligarAgenda() {
+  const d = $('#dlgAg'), f = $('#formAg');
+  d.addEventListener('click', e => {
+    if (e.target === d) { d.close(); return; }
+    const a = e.target.closest('[data-ag]')?.dataset.ag;
+    if (a === 'fechar') d.close(); else if (a) mudarItemAg(a);
+  });
+  const muda = e => {
+    if (agCtx.modo === 'baixa') { if (e.target.name === 'somar') agCtx.mexeu = true; if (e.target.name === 'conta') agCtx.mexeu = false; atualizarBaixaAg(true); }
+    else if (agCtx.modo !== 'cartao') textoItemAg();
+    if (e.type === 'input') $('#agErro').hidden = true;
+  };
+  f.addEventListener('input', muda); f.addEventListener('change', muda);
+  f.addEventListener('submit', e => { e.preventDefault(); ({ nova: salvarItemAg, editar: salvarItemAg, cartao: salvarCartaoAg, baixa: salvarBaixaAg })[agCtx.modo](); });
 }
 
 function renderPatrimonio() {
@@ -3873,6 +4288,7 @@ function mesclarPrefs(o) {
     }
     st.prefs.patrimonio = { ...st.prefs.patrimonio, itens: [...atuais.values()] };
   }
+  st.prefs.agenda = juntarAgendas(st.prefs.agenda, o.agenda);
   const imp = migrarCategorias(o);
   st.prefs.categoriasEntrada = [...new Set([...st.prefs.categoriasEntrada, ...imp.categoriasEntrada])];
   st.prefs.categorias = [...new Set([...st.prefs.categorias, ...imp.categorias])].filter(c => !st.prefs.categoriasEntrada.includes(c));
@@ -3935,7 +4351,7 @@ function temAjustes(p) {
   const cheio = x => !!x && typeof x === 'object' && Object.keys(x).length > 0;
   const fab = migrarCategorias({}), cat = migrarCategorias(p);
   const mudouCat = cat.categorias.join('|') !== fab.categorias.join('|') || cat.categoriasEntrada.join('|') !== fab.categoriasEntrada.join('|');
-  return cheio(p.orcamento) || cheio(p.orcamentoMes) || (p.patrimonio?.itens || []).length > 0 || (p.regras || []).length > 0
+  return cheio(p.orcamento) || cheio(p.orcamentoMes) || (p.patrimonio?.itens || []).length > 0 || (p.agenda?.itens || []).length > 0 || (p.regras || []).length > 0
     || mudouCat || (p.importacoes || []).length > 0 || (p.cartoes || []).length > 0;
 }
 
@@ -3962,6 +4378,11 @@ async function importarBackup(e) {
 }
 
 const acoes = {
+  'ag-nova': b => abrirItemAg(b.dataset.tipo),
+  'ag-editar': b => abrirItemAg(agItem(b.dataset.id)?.tipo, b.dataset.id, b.dataset.m),
+  'ag-baixa': b => abrirBaixaAg(b.dataset),
+  'ag-cartao': b => abrirCartaoAg(b.dataset.k),
+  'ag-desfazer': b => desfazerBaixaAg(b.dataset),
   ir: b => irPara(b.dataset.aba),
   'orc-editar': () => { st.orcEditando = true; gravarRascunhoOrc(null); renderOrcamento(); window.scrollTo({ top: 0 }); },
   'orc-usar-padrao': async () => {
@@ -4638,7 +5059,7 @@ async function montarImp() {
   if (imp.manterDatas === undefined) imp.manterDatas = ehExtratoConta && imp.pagamento !== 'credito' && new Set(itens.map(it => it.data.slice(0, 7))).size > 1;
   const mesAlvo = imp.manterDatas ? '' : imp.mes;
   const porId = new Map(st.tx.map(t => [t.id, t]));
-  const usados = new Set();
+  const usados = new Set(), daAgenda = new Set();
   const anteriores = [];
   imp.rows = [];
   for (const [i, it] of itens.entries()) {
@@ -4679,7 +5100,7 @@ async function montarImp() {
     let dup = null, dupArq = null;
     if (status === 'novo') {
       const doApp = outra ? st.tx.filter(x => x.id !== outra.id) : st.tx;
-      dup = acharDuplicado(base, doApp) || (base.data !== it.data ? acharDuplicado({ ...base, data: it.data }, doApp) : null);
+      dup = (deConta && lancadoPelaAgenda({ ...base, data: it.data }, imp.conta, daAgenda)) || acharDuplicado(base, doApp) || (base.data !== it.data ? acharDuplicado({ ...base, data: it.data }, doApp) : null);
       if (dup) status = 'parecido';
       else {
         dupArq = acharDuplicado(base, anteriores);
@@ -5229,6 +5650,7 @@ function iniciar() {
   ligarImp();
   ligarCartao();
   ligarConta();
+  ligarAgenda();
   $('#txFechar').addEventListener('click', () => $('#dlgTx').close());
   $('#fotoBtnCamera').addEventListener('click', () => $('#fotoCamera').click());
   $('#fotoBtnArquivo').addEventListener('click', () => $('#fotoArquivo').click());
@@ -5482,7 +5904,7 @@ function iniciar() {
     if (document.visibilityState === 'visible' && store.pronto()) carregar({ silencioso: true });
   });
   setInterval(() => {
-    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open && !$('#dlgExtConta').open && !$('#dlgVenc').open) {
+    if (document.visibilityState === 'visible' && store instanceof NuvemStore && store.pronto() && !$('#dlgTx').open && !$('#dlgPat').open && !$('#dlgExtConta').open && !$('#dlgVenc').open && !$('#dlgAg').open) {
       carregar({ silencioso: true });
     }
   }, 30000);
@@ -5498,7 +5920,7 @@ function iniciar() {
     let recarregou = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!tinhaControle || recarregou) return;
-      if ($('#dlgTx').open || $('#dlgPat').open || $('#dlgExtConta').open || $('#dlgVenc').open) return; // não perde o que está sendo digitado
+      if ($('#dlgTx').open || $('#dlgPat').open || $('#dlgExtConta').open || $('#dlgVenc').open || $('#dlgAg').open) return; // não perde o que está sendo digitado
       recarregou = true;
       location.reload();
     });

@@ -7,9 +7,12 @@
 //   contas recorrentes que ainda não apareceram (valor normal, no dia delas) + o variável em dinheiro/débito/Pix
 //   esticado pelo ritmo até hoje. O cartão entra pela fatura do mês (no app, as compras ficam no mês da fatura).
 // - Transferências e Investimentos não são consumo; Rendimentos e Transferências não são receita do mês.
+// - Contas a pagar e recebimentos fixos programados (op.programados, op.cobertos, op.fixos) entram com o valor e a data deles, e o
+//   que se repete nos lançamentos e já está programado não é previsto de novo.
 // - Recorrente: mesma descrição em 2 dos 3 últimos meses fechados, com até 4 dias de diferença.
 
 import { arred, somarMes, diasNoMes, semAcento } from './format.js';
+import { descobertos } from './agenda.js';
 
 export const NAO_CONSUMO = new Set(['Transferências', 'Investimentos']);
 export const NAO_RECEITA = new Set(['Transferências', 'Rendimentos']);
@@ -44,7 +47,7 @@ const ehCredito = t => t.pagamento === 'credito';
 function classificador(op = {}) {
   const estorno = op.ehEstornoCartao || (() => false);
   return {
-    receita: t => t.valor > 0 && !estorno(t) && !NAO_RECEITA.has(t.categoria),
+    receita: t => t.valor > 0 && !estorno(t) && (!NAO_RECEITA.has(t.categoria) || (t.categoria !== 'Transferências' && !!op.fixos?.has(t.id))),
     estorno: t => t.valor > 0 && estorno(t),
     // consumo por categoria: gastos e, abatendo, os estornos de cartão
     porCategoria: t => ehConsumo(t) || (t.valor > 0 && estorno(t) && !NAO_CONSUMO.has(t.categoria)),
@@ -118,6 +121,10 @@ export function recorrentes(tx, m, op = {}) {
   return out;
 }
 
+/** Programados do mês que contam como consumo ou receita, e os recorrentes que nenhum deles cobre. */
+const progDoMes = (op, m) => (op.programados?.(m) || []).filter(p => (p.valor < 0 ? !NAO_CONSUMO.has(p.categoria) : p.categoria !== 'Transferências'));
+const semCobertos = (recs, op, m) => descobertos(recs, op.cobertos?.(m) || []);
+
 /** O lançamento t é uma ocorrência do recorrente r? (mesma descrição, tipo e dia com até 4 de diferença) */
 const daRecorrencia = (t, r) => (t.valor > 0) === r.entrada && chaveDesc(t.descricao) === r.chave.split('|')[1] && Math.abs(dia(t.data) - r.dia) <= 4;
 
@@ -156,7 +163,7 @@ export function preverMes(tx, m, hoje, op = {}) {
 
   // ---- caixa: itens do mês
   const itens = []; // {descricao, categoria, valor (com sinal), data, tipo: real|agendado|recorrente|ritmo, natureza}
-  const natureza = t => (ehParcela(t) ? 'Comprometido' : t.recorrencia === 'mensal' || recs.some(r => !r.credito && daRecorrencia(t, r)) ? 'Fixo' : 'Variavel');
+  const natureza = t => (ehParcela(t) ? 'Comprometido' : op.fixos?.has(t.id) || t.recorrencia === 'mensal' || recs.some(r => !r.credito && daRecorrencia(t, r)) ? 'Fixo' : 'Variavel');
   for (const t of doMes) {
     if (ehCredito(t) || C.estorno(t)) continue;
     if (!(C.consumoCaixa(t) || C.receita(t))) continue;
@@ -164,13 +171,19 @@ export function preverMes(tx, m, hoje, op = {}) {
   }
   // recorrentes de caixa que ainda não apareceram neste mês: valor normal, no dia deles (ou amanhã, se o dia passou)
   const faltando = [];
-  for (const r of recs) {
+  for (const r of semCobertos(recs, op, m)) {
     if (r.credito) continue;
     if (doMes.some(t => daRecorrencia(t, r))) continue;
     if (corte === dm) continue;
     const d = Math.max(r.dia, corte + 1);
     if (d > dm) continue;
     const it = { descricao: r.descricao, categoria: r.categoria, valor: r.valor, data: diaISO(m, d), tipo: 'recorrente', natureza: 'Fixo', atrasada: r.dia <= corte };
+    itens.push(it); faltando.push(it);
+  }
+  // contas a pagar e recebimentos fixos em aberto: no vencimento (ou amanhã, se já passou)
+  if (m >= hoje.slice(0, 7)) for (const p of progDoMes(op, m)) {
+    const venc = p.data.slice(0, 7) < m ? 0 : dia(p.data);
+    const it = { descricao: p.descricao, categoria: p.categoria, valor: p.valor, data: diaISO(m, Math.min(dm, Math.max(venc, corte + 1))), tipo: 'agendado', natureza: p.parcelada ? 'Comprometido' : 'Fixo', atrasada: venc <= corte, programada: true };
     itens.push(it); faltando.push(it);
   }
   // variável de caixa: ritmo até o corte esticado para o mês (mês futuro: o normal do variável)
@@ -297,7 +310,11 @@ export function proximosMeses(tx, m, prev, { cortados = 0, n = 3, ...op } = {}) 
   const meses = prev.meses;
   const ent = new Map();
   for (const t of tx) { const mm = t.data.slice(0, 7); if (meses.includes(mm) && C.receita(t)) ent.set(mm, (ent.get(mm) || 0) + t.valor); }
-  const entrada = arred(mediana(meses.map(x => ent.get(x) || 0)));
+  const mediaEnt = arred(mediana(meses.map(x => ent.get(x) || 0)));
+  // com recebimentos fixos programados, valem eles e as entradas que se repetem e ainda não foram programadas
+  const entradaEm = (mm, prog) => (!op.temFixo ? mediaEnt : arred(prog.filter(p => p.valor > 0).reduce((s, p) => s + p.valor, 0)
+    + tx.filter(t => t.data.startsWith(mm) && C.receita(t)).reduce((s, t) => s + t.valor, 0)
+    + semCobertos(prev.recorrentes.filter(r => r.entrada), op, mm).filter(r => !tx.some(t => t.data.startsWith(mm) && daRecorrencia(t, r))).reduce((s, r) => s + r.valor, 0)));
   // variável: o que o mês atual deve fechar de variável no caixa + o cartão fora das parcelas (normal)
   const cartaoSemParc = new Map();
   for (const t of tx) { const mm = t.data.slice(0, 7); if (meses.includes(mm) && (C.consumoCartao(t) || C.estorno(t)) && !ehParcela(t)) cartaoSemParc.set(mm, (cartaoSemParc.get(mm) || 0) - t.valor); }
@@ -306,12 +323,12 @@ export function proximosMeses(tx, m, prev, { cortados = 0, n = 3, ...op } = {}) 
   const fixosRec = prev.recorrentes.filter(r => !r.entrada && !r.credito); // as do cartão já estão no variável do cartão
   const out = [];
   for (let k = 1; k <= n; k++) {
-    const mm = somarMes(m, k);
+    const mm = somarMes(m, k), prog = progDoMes(op, mm), entrada = entradaEm(mm, prog), pagar = f => prog.filter(p => p.valor < 0 && f(p)).reduce((s, p) => s - p.valor, 0);
     const doMes = tx.filter(t => t.data.startsWith(mm) && t.valor < 0 && !NAO_CONSUMO.has(t.categoria));
-    const comprometido = arred(-doMes.filter(ehParcela).reduce((s, t) => s + t.valor, 0));
+    const comprometido = arred(-doMes.filter(ehParcela).reduce((s, t) => s + t.valor, 0) + pagar(p => p.parcelada));
     const agendFixo = doMes.filter(t => !ehParcela(t) && !ehCredito(t));
     const fixo = arred(-agendFixo.reduce((s, t) => s + t.valor, 0)
-      - fixosRec.filter(r => !agendFixo.some(t => daRecorrencia(t, r))).reduce((s, r) => s + r.valor, 0));
+      + pagar(p => !p.parcelada) - semCobertos(fixosRec, op, mm).filter(r => !agendFixo.some(t => daRecorrencia(t, r))).reduce((s, r) => s + r.valor, 0));
     const saidas = arred(comprometido + fixo + variavel);
     out.push({ m: mm, entrada, comprometido, fixo, variavel, saidas, resultado: arred(entrada - saidas), comCorte: arred(entrada - saidas + cortados), confianca: ['alta', 'média', 'baixa'][k - 1] || 'baixa' });
   }
@@ -322,7 +339,7 @@ export function proximosMeses(tx, m, prev, { cortados = 0, n = 3, ...op } = {}) 
  * Aferição: esconde cada um dos 3 últimos meses fechados, projeta a partir do mesmo dia do corte atual e compara com o
  * que aconteceu. Agendados que existiam no mês (parcelas e repetições) contam como conhecidos.
  */
-export function afericao(tx, m, corteDia, op = {}) {
+export function afericao(tx, m, corteDia, { programados, cobertos, ...op } = {}) { // o que está programado hoje não era sabido lá atrás
   const out = [];
   for (const p of mesesFechados(tx, m, 3)) {
     const d = Math.min(Math.max(corteDia, 1), diasNoMes(p));

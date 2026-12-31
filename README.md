@@ -193,8 +193,16 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Conta Corrente**: o saldo de cada conta corrente num cartão com a cor do banco, o total, a fatia de cada uma e o saldo mês a
   mês. É o mesmo cadastro do Patrimônio (Contas e dinheiro › Conta corrente): o que muda numa aba muda na outra. A conta entra à
   mão ou pelo extrato (PDF, OFX ou CSV), que só é aceito quando traz agência (ou cooperativa, como no Sicredi e no Sicoob), número da conta e saldo; o app mostra o que leu e
-  só grava depois da confirmação. O saldo não muda sozinho: os lançamentos feitos depois dele viram um saldo estimado, que não
+  só grava depois da confirmação. O saldo só muda sozinho com o que é confirmado (ou automático) em Contas a pagar e Recebimentos: os outros lançamentos feitos depois dele viram um saldo estimado, que não
   inclui pagamento de fatura nem transferência entre contas próprias. Aceita saldo negativo (cheque especial).
+- **Contas a pagar** (no celular, dentro de Contas): contas fixas, variáveis, de uma vez e parceladas. Ao pagar, o app pergunta valor, data e
+  **de qual conta saiu**, mostra como fica o saldo, avisa se ele não cobre e só então cria a despesa. Com **débito automático**, a conta
+  entra sozinha no vencimento. A fatura do cartão aparece com o total dos lançamentos (o dia do vencimento é informado uma vez) e, ao
+  ser paga, só desconta da conta: as compras já são despesa. Tudo dá para desfazer.
+- **Recebimentos**: o **fixo** entra sozinho no dia, em Lançamentos e no saldo da conta, e conta nas projeções; **Não caiu** desfaz. O
+  **variável** só conta depois de confirmado. Mostra os próximos 6 meses: recebimentos fixos menos contas a pagar.
+  Reajuste vale do mês em diante. O que já veio do extrato é ligado, não lançado de novo, e o extrato importado depois reconhece o que o
+  app lançou. O Consultor usa esses valores e datas. O app só registra: não paga nada, e os avisos aparecem ao abrir.
 - **Patrimônio e investimentos**: cadastre contas, investimentos (renda fixa, Tesouro, ações, FIIs, previdência, cripto…),
   bens e dívidas, e atualize os saldos uma vez por mês. Mostra o patrimônio líquido e sua evolução, a divisão dos
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)
@@ -284,6 +292,7 @@ removidas. Avisos que ainda chegarem por um Atalho antigo ficam guardados como i
 | `parser.js` | Interpretador de avisos de banco e de comprovantes lidos de foto ou print |
 | `ocr.js`, `vendor/tesseract/` | Leitura de texto de imagens no aparelho (tesseract.js, Apache-2.0) |
 | `categorias.js` | Categorias e regras prontas |
+| `agenda.js` | Contas a pagar e recebimentos: quando caem, o que é automático e o que entra nas projeções |
 | `processamento.js` | Histórico de capturas e regras de pagamento |
 | `store.js` | Armazenamento local (localStorage) e nuvem (Supabase via REST, sem bibliotecas) |
 | `grafico.js` | Gráfico de saldo acumulado (SVG) |

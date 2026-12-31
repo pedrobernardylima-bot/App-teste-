@@ -98,6 +98,7 @@ export function movimentosItem(item, ate = '9999') {
 
 /** Dia a que o saldo do mês se refere: o dia em que foi informado ou, sem registro, o último dia do mês (no máximo hoje). */
 export function diaDoSaldo(item, mesRef, hoje = null) {
+  if (item.desde?.[mesRef]) return item.desde[mesRef]; // mês aberto por um pagamento: o saldo do banco é de antes
   if (item.dias?.[mesRef]) return item.dias[mesRef];
   const [a, m] = mesRef.split('-').map(Number);
   const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
@@ -110,6 +111,14 @@ export const destinoResgate = a => (Number(a?.valor) < 0 && a.paraId ? { para: S
 /** Resgates que o app somou ao saldo de uma conta: { de: id do investimento, data, valor, mes, criado, diaAntes }. Permitem desfazer. */
 const creditosValidos = l => (Array.isArray(l) ? l : []).filter(c => c && c.de && DATA.test(c.data || '') && Number(c.valor) > 0 && /^\d{4}-\d{2}$/.test(c.mes || ''))
   .map(c => ({ de: String(c.de), data: c.data, valor: arred(Number(c.valor)), mes: c.mes, criado: !!c.criado, diaAntes: DATA.test(c.diaAntes || '') ? c.diaAntes : '' }));
+
+/**
+ * Pagamentos e recebimentos do app já somados ao saldo de uma conta: { ref, tx, data, valor (com sinal), mes, criado }.
+ * O dia do saldo não muda: ele continua sendo o do banco, e os outros lançamentos depois dele seguem no saldo estimado.
+ */
+const pagosValidos = l => (Array.isArray(l) ? l : []).filter(c => c && c.ref && DATA.test(c.data || '') && Number(c.valor) && /^\d{4}-\d{2}$/.test(c.mes || ''))
+  .map(c => ({ ref: String(c.ref), tx: String(c.tx || ''), data: c.data, valor: arred(Number(c.valor)), mes: c.mes, criado: !!c.criado }));
+const desdeValidos = d => Object.fromEntries(Object.entries(d && typeof d === 'object' ? d : {}).filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && DATA.test(v || '')));
 
 /** O que se recebeu num investimento vencido: { valor, para, paraId } (para = nome da conta ou do investimento que recebeu). */
 function finalValido(f) {
@@ -133,6 +142,8 @@ export function normalizarPatrimonio(p) {
     ...(i.grupo === 'investimento' ? extrasInvestimento(i) : {}),
     ...(i.grupo === 'investimento' && DATA.test(i.fim || '') && finalValido(i.final) ? { final: finalValido(i.final) } : {}),
     ...(i.grupo === 'conta' && creditosValidos(i.creditos).length ? { creditos: creditosValidos(i.creditos) } : {}),
+    ...(i.grupo === 'conta' && pagosValidos(i.pagos).length ? { pagos: pagosValidos(i.pagos) } : {}),
+    ...(i.grupo === 'conta' && Object.keys(desdeValidos(i.desde)).length ? { desde: desdeValidos(i.desde) } : {}),
     ...(ehContaCorrente(i) ? { dias: diasValidos(i.dias), agencia: numeroConta(i.agencia), numero: numeroConta(i.numero) } : {}),
     valores: Object.fromEntries(Object.entries(i.valores || {})
       .filter(([m, v]) => /^\d{4}-\d{2}$/.test(m) && Number.isFinite(Number(v)) && (Number(v) >= 0 || ehContaCorrente(i)))
@@ -292,6 +303,8 @@ export function definirValor(item, m, valor, dia = null) {
   // saldo novo, informado pela pessoa: já inclui os aportes, então nenhum fica marcado como somado pelo app
   if (item.aportes) novo.aportes = item.aportes.map(a => ({ data: a.data, valor: a.valor, ...destinoResgate(a) }));
   if (item.creditos) novo.creditos = item.creditos.filter(c => c.mes !== m);
+  if (item.pagos) novo.pagos = item.pagos.filter(c => c.mes !== m);
+  if (item.desde) { novo.desde = { ...item.desde }; delete novo.desde[m]; }
   return novo;
 }
 
@@ -355,7 +368,7 @@ export function ganhoFinal(item, valor = item.final?.valor) {
  * trava = por que o app não mexe no investimento escolhido ('comecou' depois, 'semInicio', 'registrado'); aporte = registrar como aporte.
  */
 export function saldoDestino(dest, valor, fim, hoje = hojeISO()) {
-  const v = valorNoMes(dest, hoje.slice(0, 7), hoje), dia = v ? dest.dias?.[v.mesRef] || '' : '';
+  const v = valorNoMes(dest, hoje.slice(0, 7), hoje), dia = v ? dest.desde?.[v.mesRef] || dest.dias?.[v.mesRef] || '' : '';
   const base = { saldo: v?.valor || 0, dia, mesRef: v?.mesRef || '', trava: '', aporte: false,
     somar: !v || (dia ? dia < fim : v.mesRef <= fim.slice(0, 7)) };
   if (dest.grupo !== 'investimento') return base;
@@ -370,6 +383,8 @@ const mesDoCredito = (s, data) => (s.mesRef > data.slice(0, 7) ? s.mesRef : data
 function somarNoSaldo(d, valor, data, s) {
   const mes = mesDoCredito(s, data), dia = s.dia > data ? s.dia : data;
   const novo = definirValor(d, mes, s.saldo + valor, dia.startsWith(mes) ? dia : null);
+  if (d.pagos) novo.pagos = d.pagos;
+  if (d.desde?.[mes]) { novo.desde = d.desde; if (novo.dias) { novo.dias = { ...novo.dias }; delete novo.dias[mes]; } }
   if (d.creditos) novo.creditos = d.creditos; // não é saldo novo do banco: o que já foi somado continua podendo ser desfeito
   return novo;
 }
@@ -383,10 +398,49 @@ function descreditar(conta, c) {
   novo.valores[c.mes] = ehContaCorrente(conta) ? v : Math.max(0, v);
   if (i >= 0) { if (conta.creditos.indexOf(c) < conta.creditos.indexOf(novo.creditos[i])) novo.creditos[i] = { ...novo.creditos[i], criado: c.criado, diaAntes: c.diaAntes }; return novo; }
   // era o único: a conta volta a ser como estava antes dele
-  if (c.criado) { delete novo.valores[c.mes]; if (novo.dias) delete novo.dias[c.mes]; }
+  if (c.criado) { const p = (novo.pagos || []).findIndex(x => x.mes === c.mes); if (p >= 0) return herdarMes(novo, c.mes, p); delete novo.valores[c.mes]; if (novo.dias) delete novo.dias[c.mes]; }
   else if (novo.dias) { if (c.diaAntes) novo.dias[c.mes] = c.diaAntes; else delete novo.dias[c.mes]; }
   return novo;
 }
+
+// o mês tinha sido aberto por outro movimento: quem fica passa a responder por ele, com o dia do saldo anterior
+function herdarMes(conta, mes, i) {
+  const ant = ultimoValor(conta, somarMes(mes, -1)), novo = { ...conta, pagos: conta.pagos.map((x, j) => (j === i ? { ...x, criado: true } : x)) };
+  if (novo.dias) { novo.dias = { ...novo.dias }; delete novo.dias[mes]; }
+  if (ant) novo.desde = { ...novo.desde, [mes]: diaDoSaldo(conta, ant.mesRef) };
+  return novo;
+}
+/** Soma (ou desconta, com valor negativo) um pagamento do app no saldo da conta. */
+export function aplicarPago(itens, contaId, { ref, tx = '', data, valor }, hoje = hojeISO()) {
+  return itens.map(i => {
+    if (i.id !== contaId || i.grupo !== 'conta') return i;
+    const v = ultimoValor(i, hoje.slice(0, 7));
+    if (!v) return i; // conta sem saldo informado: nada para descontar
+    const mes = v.mesRef > data.slice(0, 7) ? v.mesRef : data.slice(0, 7), criado = i.valores[mes] === undefined;
+    const base = i.valores[mes] ?? v.valor, soma = arred(base + valor), novo = ehContaCorrente(i) ? soma : Math.max(0, soma);
+    const delta = arred(novo - base);
+    if (!delta) return i;
+    return { ...i, valores: { ...i.valores, [mes]: novo }, pagos: [...(i.pagos || []), { ref, tx, data, valor: delta, mes, criado }],
+      ...(criado ? { desde: { ...i.desde, [mes]: diaDoSaldo(i, v.mesRef) } } : {}) };
+  });
+}
+/** Desfaz o que aplicarPago somou. Saldo informado depois já encerrou a marca: não há o que desfazer. */
+export function desfazerPago(itens, ref) {
+  return itens.map(i => {
+    const c = (i.pagos || []).find(x => x.ref === ref);
+    if (!c) return i;
+    const novo = { ...i, valores: { ...i.valores, [c.mes]: arred((i.valores[c.mes] ?? 0) - c.valor) }, pagos: i.pagos.filter(x => x !== c) };
+    if (!c.criado) return novo;
+    const p = novo.pagos.findIndex(x => x.mes === c.mes);
+    if (p >= 0) { novo.pagos[p] = { ...novo.pagos[p], criado: true }; return novo; }
+    if ((i.creditos || []).some(x => x.mes === c.mes)) { novo.creditos = i.creditos.map((x, k, l) => (k === l.findIndex(y => y.mes === c.mes) ? { ...x, criado: true, diaAntes: '' } : x)); return novo; }
+    delete novo.valores[c.mes];
+    novo.desde = { ...i.desde }; delete novo.desde[c.mes];
+    return novo;
+  });
+}
+/** Este pagamento está somado no saldo de alguma conta? */
+export const pagoSomado = (itens, ref) => itens.find(i => (i.pagos || []).some(p => p.ref === ref)) || null;
 
 /**
  * Leva os resgates de um investimento às contas. querem: [{ data, valor (positivo), paraId }], os que devem estar somados.
@@ -433,7 +487,7 @@ export function encerrarVencido(itens, id, valor, destino, hoje = hojeISO()) {
 export function contasCorrentes(itens, m) {
   const ant = somarMes(m, -1);
   const contas = itens.filter(ehContaCorrente).map(item => ({ item, v: valorNoMes(item, m), antes: valorNoMes(item, ant)?.valor ?? null }))
-    .filter(x => x.v).map(({ item, v, antes }) => ({ item, valor: v.valor, mesRef: v.mesRef, repetido: v.mesRef !== m, antes }))
+    .filter(x => x.v).map(({ item, v, antes }) => ({ item, valor: v.valor, mesRef: v.mesRef, repetido: v.mesRef !== m || !!item.desde?.[m], antes }))
     .sort((a, b) => b.valor - a.valor || a.item.nome.localeCompare(b.item.nome, 'pt-BR'));
   const comAntes = contas.filter(c => c.antes !== null);
   return { contas, total: arred(contas.reduce((s, c) => s + c.valor, 0)), 
