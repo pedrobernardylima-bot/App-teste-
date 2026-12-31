@@ -1292,3 +1292,5 @@ button.gdia{cursor:pointer} button.gdia:hover{outline:2px solid var(--fg);outlin
 .ag-grupo span:last-child:not(:first-child),.ag-kpis+.alerta b{white-space:nowrap} .ag-duas .campo>input,.ag-duas .campo>select{height:46px;box-sizing:border-box}
 @media (min-width:1024px){ .tab .tab-badge{top:50%;left:auto;right:12px;transform:translateY(-50%)} }
 @media (max-width:360px){ .tab .tab-badge{left:calc(50% + 2px)} }
+@media (max-width:480px){ .cartao-mover-acao{flex-wrap:wrap} .cartao-mover-acao select{flex:1 1 100%;max-width:none} .cartao-mover-acao .btn{flex:1} }
+.et-tx{margin-right:6px;line-height:1.35}

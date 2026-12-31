@@ -28,7 +28,7 @@ import { normalizarAgenda, valorEm, reajustar, ocorrencia, doMes as doMesAg, ach
 import { resumoAno, analiseVertical, anosDisponiveis, normalizarRegra, BALDES } from './dashboard.js';
 import { preverMes, diaQueAperta, parcelasAbertas, proximosMeses, afericao, VENC_PADRAO } from './consultor.js';
 
-const VERSAO = '2.60.0';
+const VERSAO = '2.61.0';
 const ABAS = ['dashboard', 'painel', 'resumo', 'lancamentos', 'orcamento', 'contas', 'pagar', 'receber', 'patrimonio', 'ajustes'];
 const $ = s => document.querySelector(s);
 const movimento = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1991,7 +1991,7 @@ function notasHTML() {
         <span class="mover-txt"><span id="moverTxt" aria-live="polite"></span><small id="moverDica"></small>
           <label id="moverTodosWrap" hidden><input type="checkbox" id="moverTodos"><span>Incluir os outros meses (${numero(todas)} ao todo)</span></label></span>
         <span class="cartao-mover-acao"><select data-conta-destino aria-label="Conta de destino"><option value="">${outras.length ? 'Escolha a conta' : 'Nenhuma outra conta'}</option>${outras.map(c => `<option value="${esc(c.k)}">${esc(c.nome)}</option>`).join('')}${sel.sem ? '' : '<option value="sem">Sem conta informada</option>'}<option value="__nova">＋ Adicionar conta…</option></select>
-        <button class="btn btn-peq" data-acao="nota-mover" id="moverBtn">Passar</button></span>
+        <button class="btn btn-peq" data-acao="nota-mover" id="moverBtn">Passar</button><button class="btn btn-peq btn-perigo" data-acao="nota-excluir" id="moverExcluir">Excluir</button></span>
       </div>`;
     } else if (sel.manual && !txDaConta(sel).length) {
       barra = `<div class="cartao-mover"><span>Nenhum lançamento nesta conta ainda.</span><button class="btn btn-peq btn-perigo" data-acao="nota-remover">Remover esta conta</button></div>`;
@@ -2022,11 +2022,13 @@ function atualizarMover() {
   $('#moverTxt').innerHTML = modo === 'sel' ? `Passar <b>${n === 1 ? `a ${NOME_TIPO[st.tipoDin][0]} marcada` : `as ${numero(n)} ${NOME_TIPO[st.tipoDin][1]} marcadas`}</b> para:`
     : !n ? `Nenhuma ${NOME_TIPO[st.tipoDin][0]}${esc(de)}${parcial} em ${esc(mes)}.`
       : `Passar <b>${qt}${parcial}${esc(de)}, ${modo === 'todos' ? 'de todos os meses' : `só de ${esc(mes)}`}</b>, para:`;
-  $('#moverDica').textContent = modo === 'mes' && n > 1 ? 'Para passar só algumas, marque as caixas na lista abaixo.' : '';
+  $('#moverDica').textContent = modo === 'mes' && n > 1 ? 'Para passar ou excluir só algumas, marque as caixas na lista abaixo.' : '';
   const total = origem ? txDaConta(origem, st.tipoDin).length : 0;
   $('#moverTodosWrap').hidden = modo === 'sel' || (modo === 'mes' && total <= n);
   $('#moverBtn').disabled = !n;
   $('#moverBtn').textContent = n ? `Passar ${numero(n)}` : 'Passar';
+  $('#moverExcluir').disabled = !n;
+  $('#moverExcluir').textContent = n ? `Excluir ${numero(n)}` : 'Excluir';
 }
 
 // ---- janela "Adicionar conta": devolve a conta criada (ou null se cancelar)
@@ -2262,6 +2264,7 @@ function renderLista() {
     for (const [i, g] of dupGrupos.entries()) { const ts = g.txs.filter(t => vis.has(t.id)); if (ts.length) grupos.set(`dup${i}`, ts); }
   } else for (const t of l) { if (!grupos.has(t.data)) grupos.set(t.data, []); grupos.get(t.data).push(t); }
   const marcaTodos = (ids) => { const n = ids.filter(id => st.sel.has(id)).length; return n === ids.length ? 'checked' : n ? 'data-misto="1"' : ''; };
+  const etqAg = etiquetasAg();
   el.innerHTML = `
     <div class="sel-barra" id="selBarra">
       <label class="sel-todos"><input type="checkbox" data-sel-todos ${marcaTodos(l.map(t => t.id))} aria-label="Selecionar todos os ${numero(l.length)} lançamentos da lista"><span id="selInfo"></span></label>
@@ -2289,7 +2292,7 @@ function renderLista() {
             <span class="item-ic" aria-hidden="true">${esc((t.categoria || '?').slice(0, 2))}</span>
             <span class="item-meio">
               <span class="item-tit" style="display:block">${esc(t.descricao || t.categoria)}${rotuloParcela(t) ? `<span class="item-parc">${rotuloParcela(t)}</span>` : ''}${ehEstorno(t) ? '<span class="etq etq-cinza">estorno</span>' : ''}${t.origem === 'captura' ? '<span class="etq">auto</span>' : ''}${t.data > hoje ? '<span class="etq etq-agend">agendado</span>' : ''}</span>
-              <span class="item-sub" style="display:block">${esc([modoDup ? `${dataCurta(t.data)} de ${t.data.slice(0, 4)}` : '', t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : '', t.conta, modoDup ? ORIGEM_TXT[t.origem] : ''].filter(Boolean).join(' · '))}</span>
+              <span class="item-sub" style="display:block">${etqAg.get(t.id) || ''}${esc([modoDup ? `${dataCurta(t.data)} de ${t.data.slice(0, 4)}` : '', t.categoria, t.valor < 0 ? PAG_CURTO[t.pagamento] : '', t.conta, modoDup ? ORIGEM_TXT[t.origem] : ''].filter(Boolean).join(' · '))}</span>
             </span>
             <span class="item-val ${clsValor(t.valor)}">${moedaSinal(t.valor)}</span>
           </button></div>`).join('')}
@@ -2917,26 +2920,43 @@ const plural = (n, a, b) => `${numero(n)} ${n === 1 ? a : b}`;
 const trocaContas = () => `<div class="seg seg-modo ag-troca" role="group" aria-label="Contas">${[['contas', 'Saldos'], ['pagar', 'A pagar'], ['receber', 'A receber']]
   .map(([a, t]) => `<button type="button" class="${st.aba === a ? 'on' : ''}" ${st.aba === a ? 'aria-current="page"' : ''} data-acao="ir" data-aba="${a}">${t}</button>`).join('')}</div>`;
 
-/** Faturas do mês: o total vem dos lançamentos do cartão; o vencimento é informado uma vez. */
+/** Mês em que vence a fatura das compras do mês m. */
+const mesDaFatura = (cfg, m) => (cfg?.mesmo ? m : somarMes(m, 1));
+/** Faturas das compras do mês m: o total vem dos lançamentos do cartão; o vencimento é informado uma vez e, em geral, é no mês seguinte. */
 function faturasDoMes(m) {
   const cs = st.prefs.agenda.cartoes, out = [];
   for (const c of cartoesDoMes(txDoMes(m))) {
     if (c.sem) continue;
     const cfg = cs[c.k], oc = cfg?.oc[m];
     if (!(c.total > 0) && !oc) continue;
-    if (cfg ? m < cfg.desde.slice(0, 7) : m < mesISO()) continue; // meses de antes de o app cuidar da fatura
-    out.push({ fatura: c.k, m, item: { id: `fatura|${c.k}`, nome: `Fatura ${c.nome}${c.final ? ` •••• ${c.final}` : ''}`, contaId: cfg?.contaId || '', tipo: 'pagar' }, venc: cfg ? dataNoMes(m, cfg.dia) : '', valor: oc ? oc.valor : c.total, st: oc ? 'ok' : 'aberta', oc });
+    out.push({ fatura: c.k, m, item: { id: `fatura|${c.k}`, nome: `Fatura ${c.nome}${c.final ? ` •••• ${c.final}` : ''}`, contaId: cfg?.contaId || '', tipo: 'pagar' }, venc: cfg ? dataNoMes(mesDaFatura(cfg, m), cfg.dia) : '', valor: oc ? oc.valor : c.total, st: oc ? 'ok' : 'aberta', oc });
   }
   return out;
 }
+/** Faturas para pagar no mês m: as que vencem nele. As que já tinham vencido quando o dia foi informado ficam de fora. */
+function faturasQueVencem(m) {
+  const cs = st.prefs.agenda.cartoes, ant = faturasDoMes(somarMes(m, -1)), deste = faturasDoMes(m);
+  const out = [...ant, ...deste].filter(f => f.venc && f.venc.startsWith(m) && (f.oc || f.venc >= cs[f.fatura].desde));
+  if (m < mesISO()) return out;
+  // cartão sem o dia informado: a fatura das compras do mês anterior; no mês atual, se não houver, a deste mês
+  const sem = ant.filter(f => !f.venc);
+  if (m === mesISO()) sem.push(...deste.filter(f => !f.venc && !sem.some(x => x.fatura === f.fatura)).map(f => ({ ...f, prox: true })));
+  return [...out, ...sem];
+}
 /** Contas a pagar do mês, com as faturas; no mês atual, também as que ficaram em aberto. */
 function contasAPagar(m) {
-  const hoje = hojeISO(), fat = faturasDoMes(m);
+  const hoje = hojeISO(), fat = faturasQueVencem(m);
   if (m === mesISO()) {
     const ini = Object.values(st.prefs.agenda.cartoes).map(c => c.desde.slice(0, 7)).sort()[0];
-    for (let x = ini; x && x < m; x = somarMes(x, 1)) fat.push(...faturasDoMes(x).filter(f => f.st === 'aberta' && f.venc));
+    for (let x = ini; x && x < m; x = somarMes(x, 1)) fat.push(...faturasQueVencem(x).filter(f => f.st === 'aberta'));
   }
   return [...doMesAg(st.prefs.agenda, 'pagar', m, hoje), ...fat].sort((a, b) => (a.venc || '9').localeCompare(b.venc || '9') || a.item.nome.localeCompare(b.item.nome, 'pt-BR'));
+}
+/** Lançamento ligado a uma conta a pagar ou recebimento: id → etiqueta fixa/fixo ou variável. */
+function etiquetasAg() {
+  const m = new Map();
+  for (const i of st.prefs.agenda.itens) for (const o of Object.values(i.oc)) if (o.st === 'ok' && o.tx) m.set(o.tx, `<span class="${i.varia ? 'et-v' : 'et-f'} et-tx">${i.varia ? 'variável' : i.tipo === 'pagar' ? 'fixa' : 'fixo'}</span>`);
+  return m;
 }
 const somaAg = l => arred(l.reduce((s, o) => s + o.valor, 0));
 /** Quantas contas estão atrasadas ou vencem hoje, e quantos recebimentos esperam confirmação. */
@@ -2966,11 +2986,11 @@ function linhaAg(o, hoje) {
   const alvo = o.fatura ? `data-k="${esc(o.fatura)}" data-m="${m}"` : `data-id="${esc(item.id)}" data-m="${m}"`, d = o.venc ? diasEntre(o.venc, hoje) : 0;
   const rep = o.fatura ? '' : item.rep === 'parc' ? `parcela ${o.parcela} de ${item.parcelas}` : item.rep === 'uma' ? 'uma vez' : item.fim ? `todo mês até ${mesCurtoPat(item.fim)}` : 'todo mês';
   const conta = nomeDaConta(ok ? o.oc.contaId : item.contaId);
-  const sub = ok ? [pg ? 'paga' : 'recebido', conta && (pg ? `saiu de ${conta}` : `entrou em ${conta}`), item.auto && o.oc.criou && 'lançado sozinho']
-    : o.st === 'pulada' ? ['não tem neste mês'] : [atrasada && (pg ? `atrasada há ${plural(d, 'dia', 'dias')}` : `esperado há ${plural(d, 'dia', 'dias')}`), o.fatura ? (o.venc ? 'total dos lançamentos até agora' : 'informe o dia do vencimento') : '', !o.fatura && item.categoria, rep, item.auto && !o.oc && (pg ? 'débito automático' : `entra sozinho${conta ? ` em ${conta}` : ''}`)];
+  const sub = ok ? [pg ? 'paga' : 'recebido', o.fatura && `compras de ${nomeMes(m).split(' ')[0]}`, conta && (pg ? `saiu de ${conta}` : `entrou em ${conta}`), item.auto && o.oc.criou && 'lançado sozinho']
+    : o.st === 'pulada' ? ['não tem neste mês'] : [atrasada && (pg ? `atrasada há ${plural(d, 'dia', 'dias')}` : `esperado há ${plural(d, 'dia', 'dias')}`), o.fatura && `compras de ${nomeMes(m).split(' ')[0]}`, o.fatura && !o.venc && 'informe o dia do vencimento', !o.fatura && item.categoria, rep, item.auto && !o.oc && (pg ? 'débito automático' : `entra sozinho${conta ? ` em ${conta}` : ''}`)];
   const botao = ok || o.st === 'pulada' ? `<button class="link" data-acao="ag-desfazer" ${alvo}>${ok && !pg && item.auto ? 'Não caiu' : 'Desfazer'}</button>`
     : o.fatura && !o.venc ? `<button class="btn btn-peq" data-acao="ag-cartao" ${alvo}>Informar dia</button>`
-    : m > hoje.slice(0, 7) ? '' : `<button class="btn btn-peq ${!item.auto || o.venc <= hoje ? 'btn-prim' : ''}" data-acao="ag-baixa" ${alvo} aria-label="${esc(`${AG[item.tipo].acao} ${item.nome}`)}">${!pg && item.auto && o.venc > hoje ? 'Já caiu' : AG[item.tipo].acao}</button>`;
+    : (o.fatura ? m : o.venc.slice(0, 7)) > hoje.slice(0, 7) ? '' : `<button class="btn btn-peq ${!item.auto || o.venc <= hoje ? 'btn-prim' : ''}" data-acao="ag-baixa" ${alvo} aria-label="${esc(`${AG[item.tipo].acao} ${item.nome}`)}">${!pg && item.auto && o.venc > hoje ? 'Já caiu' : AG[item.tipo].acao}</button>`;
   return `<div class="ag-lin ${atrasada && pg ? 'ag-atr' : atrasada || ehHoje ? 'ag-hoje' : ''} ${o.st === 'pulada' ? 'ag-pul' : ''}">
     <span class="ag-data">${dia}</span>
     <span class="ag-nome"><button type="button" class="ag-ed" data-acao="${o.fatura ? 'ag-cartao' : 'ag-editar'}" ${alvo} title="Editar">${esc(item.nome)}</button>${o.fatura ? '' : `<span class="${item.varia ? 'et-v' : 'et-f'}">${item.varia ? 'variável' : pg ? 'fixa' : 'fixo'}</span>`}</span>
@@ -3008,7 +3028,7 @@ function projecaoAgenda() {
   const ag = st.prefs.agenda, hoje = hojeISO();
   return Array.from({ length: 6 }, (_, k) => somarMes(mesISO(), k)).map(m => {
     const rec = doMesAg(ag, 'receber', m, hoje).filter(o => o.st !== 'pulada' && (o.m === m || o.st === 'aberta')), certo = o => !o.item.varia || o.st === 'ok';
-    return { m, fixo: somaAg(rec.filter(certo)), varia: somaAg(rec.filter(o => !certo(o))), sai: somaAg(contasAPagar(m).filter(o => o.st !== 'pulada')) };
+    return { m, fixo: somaAg(rec.filter(certo)), varia: somaAg(rec.filter(o => !certo(o))), sai: somaAg(contasAPagar(m).filter(o => o.st !== 'pulada' && !o.prox)) };
   });
 }
 function renderReceber() {
@@ -3137,13 +3157,16 @@ function abrirCartaoAg(k) {
   abrirDlgAg(`${cabAg(`Fatura ${rotuloCartao(c)}`)}
     <div class="ag-duas"><label class="campo"><span>Dia do vencimento</span><input name="dia" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="10" value="${cfg?.dia || ''}"></label>
       <label class="campo"><span>Sai de</span><select name="conta">${opcoesContaAg(cfg?.contaId, 'Decidir ao pagar')}</select></label></div>
-    <p class="pat-conta">Vale para todos os meses. O valor é o total dos lançamentos do cartão em cada mês.</p>${peAg('Salvar')}`);
+    <label class="campo"><span>As compras de ${esc(nomeMes(mesISO()).split(' ')[0])} são pagas em</span><select name="mesmo"><option value="">${esc(nomeMes(somarMes(mesISO(), 1)))} (mês seguinte)</option><option value="1" ${cfg?.mesmo ? 'selected' : ''}>${esc(nomeMes(mesISO()))} (mesmo mês)</option></select></label>
+    <p class="pat-conta">Vale para todos os meses. O valor é o total dos lançamentos do cartão no mês das compras.</p>${peAg('Salvar')}`);
 }
 async function salvarCartaoAg() {
   const f = $('#formAg'), dia = Number(f.dia.value), { k } = agCtx, ag = st.prefs.agenda;
   if (!(Number.isInteger(dia) && dia >= 1 && dia <= 31)) return falhaAg('O dia vai de 1 a 31.', f.dia);
-  st.prefs.agenda = { ...ag, cartoes: { ...ag.cartoes, [k]: { oc: {}, desde: hojeISO(), ...ag.cartoes[k], dia, contaId: f.conta.value } } };
-  $('#dlgAg').close(); await salvarPrefs(); render(); toast('Vencimento da fatura salvo');
+  st.prefs.agenda = { ...ag, cartoes: { ...ag.cartoes, [k]: { oc: {}, desde: hojeISO(), ...ag.cartoes[k], dia, contaId: f.conta.value, mesmo: !!f.mesmo.value } } };
+  $('#dlgAg').close(); await salvarPrefs(); render();
+  const prox = [-1, 0, 1].flatMap(n => faturasDoMes(somarMes(mesISO(), n))).find(x => x.fatura === k && x.st === 'aberta' && x.venc >= hojeISO());
+  toast(prox ? `Vencimento salvo. A fatura das compras de ${nomeMes(prox.m).split(' ')[0]} vence em ${dataCurta(prox.venc)}` : 'Vencimento da fatura salvo');
 }
 
 /** A conta (ou fatura) escolhida na lista. */
@@ -4614,6 +4637,22 @@ const acoes = {
       st.contaDin = sobra ? fica : dest.k; st.sel.clear();
       toast(`${qt} ${lista.length === 1 ? 'passou' : 'passaram'} para ${dest.nome}`);
       await carregar({ silencioso: true });
+    } catch (ex) { toast(ex.message, true); }
+  },
+  // exclui exatamente o que o texto ao lado diz: as marcadas, as do mês ou as de todos os meses
+  'nota-excluir': async () => {
+    const origem = contasDinheiro().find(c => c.k === st.contaDin), { modo, lista } = alvoMover();
+    if (!origem || !lista.length) return;
+    const n = lista.length, qt = qtTipo(n, st.tipoDin), ms = lista.map(t => t.data.slice(0, 7)).sort(), lig = ligados(st.prefs.agenda);
+    const parcial = modo === 'mes' && (st.busca.trim() || st.filtroCat || diaFiltrado()) ? ' da lista' : '';
+    const quais = modo === 'todos' ? `, de TODOS os meses (${ms[0] === ms.at(-1) ? nomeMes(ms[0]) : `${nomeMes(ms[0])} a ${nomeMes(ms.at(-1))}`})` : modo === 'mes' ? `, só de ${nomeMes(st.mes)}` : n === 1 ? ' marcada' : ' marcadas';
+    const ag = lista.filter(t => lig.has(t.id)).length;
+    if (!confirmar(`Excluir ${modo === 'sel' ? `${qt}${quais}` : `${qt}${parcial} ${origem.sem ? 'sem conta' : `de ${origem.nome}`}${quais}`}? Total: ${moeda(Math.abs(lista.reduce((s, t) => s + t.valor, 0)))}.${ag ? ` ${numero(ag)} ${ag === 1 ? 'está ligada' : 'estão ligadas'} a Contas a pagar ou Recebimentos e ${ag === 1 ? 'volta' : 'voltam'} a ficar em aberto.` : ''} Dá para desfazer com Voltar enquanto o app estiver aberto.`)) return;
+    try {
+      await store.excluirTransacoes(lista.map(t => t.id));
+      st.sel.clear();
+      await carregar({ silencioso: true });
+      toast(`${qt} ${n === 1 ? 'excluída' : 'excluídas'}`, false, { rot: 'Desfazer', fn: () => desfazer() });
     } catch (ex) { toast(ex.message, true); }
   },
   'nota-remover': async () => {

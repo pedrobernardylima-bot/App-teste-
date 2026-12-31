@@ -4,7 +4,8 @@
 // item = { id, tipo: 'pagar' | 'receber', nome, categoria, varia, auto, rep: 'mes' | 'uma' | 'parc', inicio: 'AAAA-MM', dia, fim,
 //          parcela, parcelas, contaId, criado, precos: [{ de: 'AAAA-MM', valor }], oc: { 'AAAA-MM': ocorrência } }
 // ocorrência = { st: 'ok', tx, criou, valor, data, contaId } (paga ou recebida) | { st: 'pulada' } | { st: 'nao' } (automática que não aconteceu)
-// cartoes = { chave do cartão: { dia, contaId, desde, oc } }: o vencimento da fatura e quando foi paga
+// cartoes = { chave do cartão: { dia, contaId, mesmo, desde, oc } }: o vencimento da fatura e quando foi paga. O mês da fatura (e de oc) é
+// o das compras; ela vence no mês seguinte, ou no mesmo mês com mesmo: true
 
 import { arred, somarMes, diasNoMes, semAcento, hojeISO } from './format.js';
 
@@ -36,7 +37,7 @@ export function normalizarAgenda(a) {
       contaId: String(i.contaId || ''), criado: DATA.test(i.criado || '') ? i.criado : `${i.inicio}-01`, precos, oc: ocValidas(i.oc) };
   }).filter(i => i.precos.length);
   const cartoes = {};
-  for (const [k, c] of Object.entries(objeto(a?.cartoes))) if (c && diaValido(c.dia) && DATA.test(c.desde || '')) cartoes[k] = { dia: Number(c.dia), contaId: String(c.contaId || ''), desde: c.desde, oc: ocValidas(c.oc) };
+  for (const [k, c] of Object.entries(objeto(a?.cartoes))) if (c && diaValido(c.dia) && DATA.test(c.desde || '')) cartoes[k] = { dia: Number(c.dia), contaId: String(c.contaId || ''), ...(c.mesmo ? { mesmo: true } : {}), desde: c.desde, oc: ocValidas(c.oc) };
   return { itens, cartoes };
 }
 

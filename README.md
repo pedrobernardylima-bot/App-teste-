@@ -81,7 +81,7 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
 - **Resumo no filtro Todos**: a fileira de cartões (total do mês como na fatura) e, embaixo, um quadro por conta. Tocar num
   cartão abre o filtro Crédito com ele escolhido; tocar nas entradas ou saídas de uma conta abre o filtro Dinheiro nelas.
 - **Contas no filtro Dinheiro**: um quadro por conta, com as entradas e as saídas do mês em dinheiro, débito e Pix (os
-  estornos de cartão ficam no Crédito). Os lançamentos sem conta ficam em "Sem conta informada", e as contas sem movimento
+  estornos de cartão ficam no Crédito). Com uma conta escolhida, **Passar** e **Excluir** valem para os marcados, os do mês ou os de todos os meses. Os lançamentos sem conta ficam em "Sem conta informada", e as contas sem movimento
   no mês numa linha embaixo. Tocar num lado mostra só aqueles lançamentos e permite passá-los para outra
   conta: os marcados na lista ou, sem marcar nada, os do mês aberto (os outros meses só entram marcando a opção). "+ Adicionar conta" cadastra uma conta; uma conta cadastrada sem lançamentos pode ser removida. As contas
   cadastradas aparecem no campo Conta do lançamento e vão no backup e na nuvem.
@@ -197,12 +197,13 @@ App de finanças pessoais para iPhone (e qualquer navegador) com:
   inclui pagamento de fatura nem transferência entre contas próprias. Aceita saldo negativo (cheque especial).
 - **Contas a pagar** (no celular, dentro de Contas): contas fixas, variáveis, de uma vez e parceladas. Ao pagar, o app pergunta valor, data e
   **de qual conta saiu**, mostra como fica o saldo, avisa se ele não cobre e só então cria a despesa. Com **débito automático**, a conta
-  entra sozinha no vencimento. A fatura do cartão aparece com o total dos lançamentos (o dia do vencimento é informado uma vez) e, ao
+  entra sozinha no vencimento. A fatura do cartão aparece com o total dos lançamentos (o dia do vencimento é informado uma vez; as compras de um mês vencem no mês seguinte, ou no mesmo, à escolha) e, ao
   ser paga, só desconta da conta: as compras já são despesa. Tudo dá para desfazer.
 - **Recebimentos**: o **fixo** entra sozinho no dia, em Lançamentos e no saldo da conta, e conta nas projeções; **Não caiu** desfaz. O
   **variável** só conta depois de confirmado. Mostra os próximos 6 meses: recebimentos fixos menos contas a pagar.
   Reajuste vale do mês em diante. O que já veio do extrato é ligado, não lançado de novo, e o extrato importado depois reconhece o que o
-  app lançou. O Consultor usa esses valores e datas. O app só registra: não paga nada, e os avisos aparecem ao abrir.
+  app lançou. O Consultor usa esses valores e datas. Em Lançamentos, o que está ligado a uma conta ou
+  recebimento traz a etiqueta fixa ou variável. O app só registra: não paga nada, e os avisos aparecem ao abrir.
 - **Patrimônio e investimentos**: cadastre contas, investimentos (renda fixa, Tesouro, ações, FIIs, previdência, cripto…),
   bens e dívidas, e atualize os saldos uma vez por mês. Mostra o patrimônio líquido e sua evolução, a divisão dos
   investimentos por classe, o rendimento estimado (descontando as aplicações lançadas na categoria Investimentos)

@@ -96,6 +96,10 @@ test('consultor: usa o programado, sem prever de novo o que se repete', () => {
   assert.ok(preverMes(pago, '2026-01', H).saidas.ritmo > 0);
   assert.deepEqual(descobertos(recorrentes(tx, '2026-01'), cobertosNoMes(a, '2026-01')), []);
 });
+test('fatura: guarda se vence no mesmo mês', () => {
+  const c = normalizarAgenda({ cartoes: { a: { dia: 5, desde: H, mesmo: true }, b: { dia: 5, desde: H } } }).cartoes;
+  assert.deepEqual([c.a.mesmo, c.b.mesmo], [true, undefined]);
+});
 test('dados estranhos e backup', () => {
   assert.deepEqual(normalizarAgenda(null), { itens: [], cartoes: {} });
   assert.deepEqual(normalizarAgenda({ itens: [{}, it({ precos: [] }), it({ dia: 40 }), it({ tipo: 'x' })], cartoes: { k: { dia: 0 } } }), { itens: [], cartoes: {} });
